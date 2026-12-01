@@ -56,7 +56,7 @@ Versions are MAJOR.MINOR.PATCH. The code holds only MAJOR.MINOR, as `__version__
 
 | When | What GitHub Actions does |
 |---|---|
-| Pull request, or push to another branch | Tests on Linux, macOS and Windows (`test.yml`) |
+| Pull request | Tests on Linux, macOS and Windows (`test.yml`) |
 | Merge to `main` | Tests, then releases the next version: GitHub Release with the one file and the package, tag `vX.Y.Z`, and PyPI (`release.yml`). A Windows job then adds the installer to the same release, with the same version and build ID |
 
 PATCH comes from the release tags (`vX.Y.Z`), so numbers have no gaps. Version and build ID are written
