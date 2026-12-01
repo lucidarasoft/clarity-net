@@ -5,7 +5,7 @@
 #   every OS (Linux, macOS, Windows) on the newest Python, for real sockets, files and processes;
 #   every supported Python (3.8, 3.9, newest) on Linux, for language and standard library features.
 # CI runs only the command people run locally; every check (run.py, the one-file build ...) is a unit test.
-# Runs on pull requests and on pushes to other branches; release.yml calls it for main.
+# Runs on pull requests (once each, not again for the branch push); release.yml calls it for main.
 name: test
 
 on:
