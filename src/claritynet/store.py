@@ -63,7 +63,7 @@ class Store:
     def __init__(self, path=STORE_FILE):
         self.path, self.lock, self.devices, self.events = path, threading.RLock(), {}, []
         self.settings, self._fresh = {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": ""}, []   # asked: "Keep watching" was answered
-        self._saved, self._dirty = 0.0, False       # _saved: time.monotonic() of the last write
+        self._saved, self._dirty = float("-inf"), False   # _saved: time.monotonic() of the last write (never yet)
         self._introduced = {}                       # mac -> (name, system) heard from devices not seen yet
 
     def load(self):
