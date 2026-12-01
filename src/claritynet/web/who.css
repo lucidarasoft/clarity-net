@@ -1,0 +1,129 @@
+/* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
+/* ---------- "Who's this?" and "Find it": a dialog on a computer, a sheet from the bottom on a phone ---------- */
+.who-dialog{position:fixed;left:50%;top:50%;z-index:62;display:flex;flex-direction:column;width:min(600px,calc(100vw - 32px));max-height:min(780px,calc(100vh - 40px));
+  border:1px solid var(--line);border-radius:22px;background:var(--panel);box-shadow:0 50px 100px -40px rgba(9,13,22,.6),0 0 0 1px rgba(0,0,0,.02);
+  opacity:0;visibility:hidden;transform:translate(-50%,-47%) scale(.97);transition:opacity .28s var(--ease),transform .5s var(--ease),visibility 0s .5s}
+.who-dialog.open{opacity:1;visibility:visible;transform:translate(-50%,-50%);transition:opacity .28s var(--ease),transform .5s var(--ease)}
+.who-dialog:not(.open) *{animation-play-state:paused!important}
+.who-top{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:12px;padding:14px 14px 0 22px}
+.who-top h2{margin:0;font:600 17px/1.2 var(--sans);letter-spacing:-.02em}
+.who-count{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.who-bar{grid-column:1/-1;height:3px;margin:10px -14px 0 -22px;background:var(--card);overflow:hidden}
+.who-bar i{display:block;height:100%;background:linear-gradient(90deg,var(--navy),var(--accent));transform:scaleX(0);transform-origin:left;transition:transform .6s var(--ease)}
+.who-body{flex:1;min-height:0;overflow-y:auto;padding:18px 22px 6px;overscroll-behavior:contain;scrollbar-width:none}
+.who-body::-webkit-scrollbar{display:none}
+.who-foot{display:flex;align-items:center;gap:10px;padding:12px 22px 14px;border-top:1px solid var(--line)}
+.who-foot .grow{flex:1}
+.who-foot .link{display:inline-flex;align-items:center;gap:6px;padding:6px 2px;border:0;background:none;color:var(--navy);font-weight:500;font-size:14px;cursor:pointer}
+.who-foot .link:hover{text-decoration:underline;text-underline-offset:3px}
+/* a soft ring around the "Find it" icon when the device has no name: the way to find out which one it is */
+.find-hint{position:relative;display:grid}
+.find-hint::before,.find-hint::after{content:"";position:absolute;inset:-4px;border:1.5px solid var(--accent);border-radius:50%;opacity:0;animation:ping 2.6s var(--ease) infinite}
+.find-hint::after{animation-delay:1.3s}
+.who-foot .btn svg{width:16px;height:16px}
+.who-hint{color:var(--muted);font-size:12px}
+.who-hint kbd{padding:1px 6px;border:1px solid var(--line);border-radius:5px;font:500 11px var(--sans)}
+
+/* the device: its type icon */
+.who-hero{display:flex;align-items:center;gap:14px}
+.who-plate{position:relative;display:grid;place-items:center;flex:none;width:50px;height:50px;border-radius:15px;background:var(--card);color:var(--navy);transition:background-color .3s,color .3s}
+.who-plate svg{width:24px;height:24px}
+.who-plate.found,.who-plate.saved{background:var(--navy);color:var(--on)}
+.who-plate.saved{animation:pop-in .35s var(--ease)}
+.who-id{min-width:0}
+.who-id h3{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin:0 0 3px;font:600 19px/1.25 var(--sans);letter-spacing:-.02em;overflow-wrap:anywhere}
+.who-none{color:var(--muted);font-weight:500}
+.who-id p{display:flex;align-items:center;flex-wrap:wrap;gap:3px 7px;margin:0;color:var(--muted);font-size:12.5px;font-variant-numeric:tabular-nums}
+.who-id p .dot{width:7px;height:7px}
+.who-badge{display:inline-flex;align-items:center;gap:3px;padding:2px 8px 2px 6px;border-radius:99px;background:color-mix(in srgb,var(--accent) 15%,transparent);color:var(--accent);font-size:11.5px;font-weight:600;letter-spacing:0;animation:pop-in .4s var(--ease) backwards .15s}
+.who-badge svg{width:12px;height:12px}
+.who-badge.new{padding-left:8px}
+
+/* the clues: one quiet card, small labels over clear values */
+.who-clues{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 16px;margin:16px 0 18px;padding:13px 15px;border-radius:14px;background:var(--bg)}
+.who-clues div{min-width:0;animation:rise .4s var(--ease) backwards;animation-delay:calc(var(--i)*30ms + .05s)}
+.who-clues dt{color:var(--muted);font-size:11.5px;line-height:1.3}
+.who-clues dd{display:flex;align-items:center;margin:2px 0 0;font-size:13.5px;font-weight:500;line-height:1.35;overflow-wrap:anywhere}
+.who-clues small{margin-left:4px;color:var(--muted);font-weight:400}
+
+/* naming: the field, suggestions, and the type picker */
+.who-field{display:flex;align-items:center;gap:6px;margin:0 0 6px;color:var(--muted);font-size:12px;font-weight:500}
+.who-field b{color:var(--ink);font-weight:600}
+.who-input{display:block;width:100%;height:42px;padding:0 13px;border:1px solid var(--line);border-radius:11px;background:var(--bg);font-size:15px;outline:0;transition:border-color .2s,box-shadow .2s}
+.who-input:focus{border-color:var(--navy);box-shadow:0 0 0 3px color-mix(in srgb,var(--navy) 18%,transparent)}
+.who-sugg{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0}
+.who-chip{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px 0 8px;border:1px solid var(--line);border-radius:99px;background:var(--panel);font-size:12.5px;cursor:pointer;transition:border-color .2s,color .2s,transform .15s}
+.who-chip .star{width:10px;height:10px}
+.who-chip:hover{border-color:var(--navy);color:var(--navy)}
+.who-chip:active{transform:scale(.96)}
+.who-sugg+.who-field,.who-input+.who-field{margin-top:16px}
+.who-kinds{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;margin-bottom:8px}
+.who-kinds button{display:grid;place-items:center;height:40px;padding:0;border:1px solid var(--line);border-radius:11px;background:var(--panel);color:var(--muted);cursor:pointer;
+  transition:background-color .2s,border-color .2s,color .2s,transform .15s}
+.who-kinds button svg{width:20px;height:20px}
+.who-kinds button:hover{border-color:var(--navy);color:var(--navy)}
+.who-kinds button:active{transform:scale(.94)}
+.who-kinds button[aria-checked=true]{border-color:var(--navy);background:var(--navy);color:var(--on)}
+
+/* done: the brand star lands, and eight sparks fly out once */
+.who-done{padding:14px 8px 10px;text-align:center}
+.who-done h3{margin:14px 0 4px;font:600 20px/1.2 var(--sans);letter-spacing:-.02em}
+.who-done p{max-width:400px;margin:0 auto;color:var(--muted);font-size:14px}
+.who-done .who-tip{margin-top:14px;padding:10px 14px;border-radius:12px;background:var(--bg);font-size:13px}
+.who-burst{position:relative;width:60px;height:60px;margin:0 auto}
+.who-burst .star{width:60px;height:60px;animation:star-in .8s var(--ease) backwards}
+.who-burst i{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:var(--star-b);opacity:0;
+  --a:0deg;transform:rotate(var(--a)) translateY(-30px);animation:spark .9s var(--ease) .25s}
+.who-burst i:nth-child(2){--a:45deg;background:var(--star-a)}.who-burst i:nth-child(3){--a:90deg}.who-burst i:nth-child(4){--a:135deg;background:var(--star-a)}
+.who-burst i:nth-child(5){--a:180deg}.who-burst i:nth-child(6){--a:225deg;background:var(--star-a)}.who-burst i:nth-child(7){--a:270deg}.who-burst i:nth-child(8){--a:315deg;background:var(--star-a)}
+.who-burst i:nth-child(9){--a:22deg;width:4px;height:4px}
+
+/* "Find it": a small scope that sweeps while it watches */
+.find{text-align:center}
+.find-scope{position:relative;width:132px;height:132px;margin:2px auto 16px;border-radius:50%;background:radial-gradient(var(--plate-a),var(--plate-b));box-shadow:inset 0 0 0 1px var(--line);overflow:hidden}
+.find-scope::before{content:"";position:absolute;inset:24px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--line)}
+.find-sweep{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,transparent 0 290deg,color-mix(in srgb,var(--navy) 30%,transparent) 360deg);animation:spin 3.2s linear infinite}
+.find-ring{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px;border:1.5px solid var(--navy);border-radius:50%;opacity:0;animation:ping 2.4s var(--ease) infinite}
+.find-ring.two{animation-delay:1.2s}
+.find-core{position:absolute;left:50%;top:50%;display:grid;place-items:center;width:50px;height:50px;margin:-25px;border-radius:50%;background:var(--navy);color:var(--on);box-shadow:0 10px 30px -10px var(--navy)}
+.find-core svg{width:22px;height:22px}
+.find.on .find-core{background:var(--accent);box-shadow:0 10px 30px -10px var(--accent)}
+.find.on .find-ring{border-color:var(--accent)}
+.find.over .find-sweep,.find.over .find-ring{animation:none;opacity:0}
+.find.over .find-core{background:var(--card);color:var(--muted);box-shadow:none}
+.find-steps{display:grid;gap:8px;max-width:420px;margin:0 auto;padding:0;list-style:none;text-align:left}
+.find-steps li{display:flex;align-items:flex-start;gap:11px;padding:10px 13px;border:1px solid var(--line);border-radius:14px;color:var(--muted);transition:border-color .3s,background-color .3s,color .3s}
+.find-steps li i{display:grid;place-items:center;flex:none;width:24px;height:24px;border:1.5px solid currentColor;border-radius:50%;font:600 13px/1 var(--sans);font-style:normal}
+.find-steps li b{display:block;font-weight:600;font-size:14px}
+.find-steps li small{display:block;margin-top:1px;font-size:12.5px}
+.find-steps li.now{border-color:var(--navy);background:color-mix(in srgb,var(--navy) 6%,transparent);color:var(--ink)}
+.find-steps li.now i{border-color:var(--navy);color:var(--navy)}
+.find-steps li.done{color:var(--ink)}
+.find-steps li.done i{border-color:var(--navy);background:var(--navy);color:var(--on);animation:pop-in .35s var(--ease)}
+.find-steps li.done i svg{width:14px;height:14px}
+.find-status{display:flex;align-items:center;justify-content:center;gap:7px;margin:14px 0 4px;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.find-live{width:7px;height:7px;border-radius:50%;background:var(--accent);animation:breathe 1.6s ease-in-out infinite}
+.find-over h3{margin:0 0 6px;font:600 20px/1.2 var(--sans)}
+.find-over p{max-width:420px;margin:0 auto 8px;color:var(--muted);font-size:14px}
+.find-lead{margin:4px 0 16px;color:var(--muted)}
+.find-pick{display:grid;gap:8px}
+.find-pick button{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:var(--panel);text-align:left;cursor:pointer}
+.find-pick button:hover{border-color:var(--navy)}
+.find-pick small{color:var(--muted);font-variant-numeric:tabular-nums}
+
+/* phones: a sheet that slides up from the bottom, with the buttons always in reach */
+@media (max-width:760px){
+  .who-dialog{left:0;right:0;top:auto;bottom:0;width:100%;max-height:94vh;max-height:94dvh;border-width:1px 0 0;border-radius:20px 20px 0 0;transform:translateY(102%)}
+  .who-dialog.open{transform:none}
+  .who-dialog::before{content:"";position:absolute;left:50%;top:6px;width:36px;height:4px;margin-left:-18px;border-radius:99px;background:var(--line)}
+  .who-top{padding:16px 10px 0 16px}
+  .who-bar{margin:8px -10px 0 -16px}
+  .who-body{padding:14px 16px 4px}
+  .who-foot{padding:10px 16px calc(12px + env(safe-area-inset-bottom))}
+  .who-hint{display:none}
+  .who-clues{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;margin:14px 0 16px;padding:11px 13px}
+  .who-input{font-size:16px}
+  .who-kinds{gap:5px}
+  .who-kinds button{height:38px;border-radius:10px}
+  .find-scope{width:116px;height:116px}
+}

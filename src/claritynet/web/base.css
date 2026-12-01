@@ -1,0 +1,82 @@
+/* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
+:root{
+  --bg:#F2F3F6; --panel:#FAFBFC; --card:#E8EBF0; --line:#DFE3E9; --ink:#252A34; --muted:#616875;      /* soft light: no pure white or black */
+  --navy:#3A4566; --on:#F7F8FA; --accent:#8B5E3C; --plate-a:#E6E9EF; --plate-b:#F2F3F6; --halo:#ECEEF2; --star-a:#C89035; --star-b:#E8C06A; --bad:#B42318;
+  /* device roles, the same on the radar and in the list (checked for colour blindness, every pair, both themes) */
+  --c-dev:#3C56AC; --c-you:#00958F; --c-hub:#BE7A0B; --c-new:#B72855; --c-wifi:#358AB2; --c-cable:#825EA9;
+  --shadow:0 18px 40px -20px rgba(32,40,62,.22);
+  --sans:Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --ease:cubic-bezier(.2,.7,.2,1);
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme=light]){
+    --bg:#11141A; --panel:#171B23; --card:#1E232D; --line:#2A303B; --ink:#E7E9ED; --muted:#99A0AC;
+    --navy:#AEBCE3; --on:#11141A; --accent:#D9A06F; --plate-a:#1C212A; --plate-b:#11141A; --halo:#171B23; --star-a:#D9A840; --star-b:#F0D49A; --bad:#F97066; --c-dev:#7C90DF; --c-you:#24B4A7; --c-hub:#C98F2B; --c-new:#D04A69; --c-wifi:#70B8DD; --c-cable:#B395D7;
+    --shadow:0 18px 40px -18px rgba(0,0,0,.8); color-scheme:dark;
+  }
+}
+:root[data-theme=dark]{
+  --bg:#11141A; --panel:#171B23; --card:#1E232D; --line:#2A303B; --ink:#E7E9ED; --muted:#99A0AC;
+  --navy:#AEBCE3; --on:#11141A; --accent:#D9A06F; --plate-a:#1C212A; --plate-b:#11141A; --halo:#171B23; --star-a:#D9A840; --star-b:#F0D49A; --bad:#F97066; --c-dev:#7C90DF; --c-you:#24B4A7; --c-hub:#C98F2B; --c-new:#D04A69; --c-wifi:#70B8DD; --c-cable:#B395D7;
+  --shadow:0 18px 40px -18px rgba(0,0,0,.8); color-scheme:dark;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{background:radial-gradient(1000px 560px at 80% -12%,color-mix(in srgb,var(--c-dev) 7%,transparent),transparent 70%) no-repeat,var(--bg)}   /* a soft light behind the radar; painted once */
+body{margin:0;color:var(--ink);font:400 15px/1.5 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:hidden;transition:background-color .3s,color .3s}
+[hidden]{display:none!important}
+::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
+html.vt *{transition:none!important}
+button,input,select,textarea{font:inherit;color:inherit}
+.sr{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wrap{max-width:1180px;margin:0 auto;padding:22px clamp(16px,4vw,48px) 48px}
+svg.i{display:block;flex:none}
+
+/* ---------- top bar ---------- */
+.bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px 18px;min-height:44px}
+.brand{display:flex;align-items:center;gap:10px;margin:0;font:600 12px/1 var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+.brand .cidr{font-weight:500;letter-spacing:0;text-transform:none;color:var(--muted);font-variant-numeric:tabular-nums}
+.actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-left:auto}
+#status{min-width:7ch;margin-right:4px;color:var(--muted);font-size:13px;text-align:right;font-variant-numeric:tabular-nums}
+/* the scanner has stopped: a red chip, so nobody thinks it is still watching */
+#status.stopped,.m-status.stopped{padding:4px 11px 5px 10px;border-radius:99px;background:color-mix(in srgb,var(--bad) 13%,transparent);color:var(--bad);font-weight:500;white-space:nowrap}
+#status.stopped::before,.m-status.stopped::before{content:"";display:inline-block;width:7px;height:7px;margin-right:7px;border-radius:50%;background:currentColor;vertical-align:1px}
+.icon-btn,.ghost{display:grid;place-items:center;width:40px;height:40px;padding:0;border:0;border-radius:10px;cursor:pointer;transition:background-color .2s,color .2s,filter .2s,opacity .2s}
+/* the one solid button (Scan): a gentle top light and a shadow in its own colour, not a flat block */
+.icon-btn{background:linear-gradient(180deg,color-mix(in srgb,var(--navy) 86%,#fff),var(--navy));color:var(--on);box-shadow:0 8px 18px -10px color-mix(in srgb,var(--navy) 80%,transparent),inset 0 1px 0 rgba(255,255,255,.14)}
+.icon-btn:hover:not(:disabled){filter:brightness(1.08)}
+.icon-btn:disabled{cursor:default}
+.icon-btn:disabled:not(.busy){opacity:.5}
+.icon-btn.busy svg{animation:spin .9s linear infinite}
+.ghost{background:none;color:var(--muted);box-shadow:inset 0 0 0 1px var(--line)}
+.ghost:hover{color:var(--ink);background:var(--card)}
+.ghost[aria-pressed=true]{color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.switch{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 4px;border:0;background:none;font-weight:500;font-size:14px;cursor:pointer}
+.track{position:relative;flex:none;width:36px;height:21px;border-radius:99px;background:var(--line);transition:background-color .2s}
+.thumb{position:absolute;left:3px;top:3px;width:15px;height:15px;border-radius:50%;background:var(--panel);box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .25s var(--ease)}
+.switch[aria-checked=true] .track{background:var(--navy)}
+.switch[aria-checked=true] .thumb{transform:translateX(15px);background:var(--on)}
+.drop{position:relative}
+.menu{position:absolute;right:0;top:calc(100% + 6px);z-index:15;min-width:190px;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:var(--shadow);transform-origin:top right;animation:menu .16s var(--ease)}
+.menu button{display:flex;align-items:center;gap:10px;width:100%;height:38px;padding:0 10px;border:0;border-radius:8px;background:none;font-size:14px;text-align:left;cursor:pointer}
+.menu button:hover,.menu button:focus-visible{background:var(--card)}
+.menu small{margin-left:auto;color:var(--muted);font-size:12px}
+
+/* buttons: a quiet outline that tints on hover; .solid is a tinted fill. Nothing flips to a dark block. */
+.btn{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 16px;border:0;border-radius:10px;background:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--navy) 32%,var(--line));font-weight:500;font-size:14px;color:var(--navy);text-decoration:none;cursor:pointer;white-space:nowrap;transition:background-color .2s,box-shadow .2s,color .2s,opacity .2s}
+.btn:hover:not(:disabled){background:color-mix(in srgb,var(--navy) 8%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--navy) 55%,transparent)}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.solid{background:color-mix(in srgb,var(--c-dev) 12%,var(--panel));box-shadow:none;color:var(--c-dev);font-weight:600}
+.btn.solid:hover:not(:disabled){background:color-mix(in srgb,var(--c-dev) 19%,var(--panel));box-shadow:none}
+.btn.sm{height:32px;padding:0 12px;font-size:13px;border-radius:8px;gap:6px}
+.btn.warn{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 45%,var(--line));color:var(--accent)}
+.btn.warn:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 60%,transparent)}
+
+/* the small "i" that reveals an explanation */
+.info{position:relative;display:inline-grid;place-items:center;flex:none;width:17px;height:17px;margin-left:4px;padding:0;border:1px solid var(--line);border-radius:99px;background:var(--panel);color:var(--muted);font:600 italic 10.5px/1 Georgia,"Times New Roman",serif;vertical-align:1px;cursor:help;transition:border-color .15s,color .15s}
+.info::before{content:"";position:absolute;inset:-9px}
+.info:hover,.info[aria-expanded=true]{border-color:var(--navy);color:var(--navy)}
+.pop{position:fixed;z-index:90;max-width:min(290px,calc(100vw - 16px));padding:10px 13px 11px;border-radius:10px;background:var(--ink);color:var(--bg);font-size:13px;line-height:1.5;box-shadow:var(--shadow);opacity:0;transform:translateY(4px);transition:opacity .15s,transform .15s var(--ease);pointer-events:none}
+.pop.show{opacity:1;transform:none}
+.pop kbd{display:inline-block;min-width:20px;margin-right:6px;padding:1px 5px;border-radius:4px;background:rgba(127,127,127,.3);font:500 12px var(--sans);text-align:center}

@@ -1,0 +1,111 @@
+# ClarityNet by LucidaraSoft (https://lucidarasoft.com)
+# Author: Oshan Pitigala
+# SPDX-License-Identifier: Apache-2.0
+# Every push to main (a merged pull request) is tested and released: a GitHub Release (one file, wheel,
+# sdist, tag vX.Y.Z, and the Windows installer from a Windows job) and PyPI. MAJOR.MINOR comes from the code ("1.0.dev0"); PATCH is the next one for that
+# MAJOR.MINOR in the tags (0 after a MINOR or MAJOR change). The build ID (time, run, attempt) is new each
+# build. "Re-run all jobs" keeps the version (the tag on this commit) with a new build ID; PyPI keeps the
+# files it already has. Pushes that change only docs or tests don't run.
+# PyPI uses trusted publishing (no token): CONTRIBUTING.md > Versions and releases.
+name: release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", "tests/**", ".gitignore", ".gitattributes"]
+
+permissions:
+  contents: read
+
+concurrency:                                    # one release at a time, so two never take the same PATCH
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  github-release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write                           # to create the release and its tag
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0                        # the tags, to work out the next PATCH
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"                 # the newest stable Python
+      - name: Work out the version and build ID
+        id: version
+        run: python tools/version.py --release --run "$GITHUB_RUN_NUMBER" --attempt "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Build the package and the one file
+        run: |
+          python -m pip install --upgrade build
+          python -m build
+          python tools/build_pyz.py
+          python dist/claritynet-*.pyz --version
+      - name: Create the GitHub Release (or refresh it on a re-run)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.version.outputs.build }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            body=$(gh release view "$TAG" --json body --jq .body)
+            gh release edit "$TAG" --notes "Build: $BUILD"$'\n'"${body#*$'\n'}"
+          else
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "ClarityNet ${TAG#v}" \
+              --notes "Build: $BUILD" --generate-notes
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pypi-files
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+
+  windows-installer:                            # ClarityNet-Setup-X.Y.Z.exe, added to the same release
+    needs: github-release
+    runs-on: windows-latest
+    permissions:
+      contents: write                           # to add the installer to the release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0                        # the tag the release made, so the version stays the same
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Take the release's version and build ID
+        run: python tools/version.py --release --build "${{ needs.github-release.outputs.build }}"
+      - name: Get the build tools (PyInstaller, Inno Setup)
+        run: |
+          python -m pip install "pyinstaller>=6,<7"
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+      - name: Build the installer
+        run: python tools/installer/make_installer.py
+      - name: Add it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v${{ needs.github-release.outputs.version }}" "dist/ClarityNet-Setup-${{ needs.github-release.outputs.version }}.exe" --clobber
+
+  pypi:
+    needs: github-release
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write                           # trusted publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pypi-files
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true                   # a re-run after a full release: PyPI keeps its files

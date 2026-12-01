@@ -1,0 +1,186 @@
+<!doctype html>
+<!-- ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="author" content="Oshan Pitigala">
+<meta name="color-scheme" content="light dark">
+<title>ClarityNet</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23F4F5F5' stroke='%23353F5D' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='4.5' fill='%238B5E3C'/%3E%3C/svg%3E">
+<script>
+/* Apply the saved theme before the first paint, so a dark page never flashes white. */
+try { const t = localStorage.getItem("claritynet:theme"); if (t === "dark" || t === "light") document.documentElement.dataset.theme = t; } catch (err) {}
+</script>
+<style>
+/*APP_CSS*/
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <p class="brand"><svg class="star" viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0,-11 L2.6,-2.6 L11,0 L2.6,2.6 L0,11 L-2.6,2.6 L-11,0 L-2.6,-2.6 Z"/><circle r="2"/></svg><span id="brand">ClarityNet</span><span class="cidr" id="net"></span><span id="net-info"></span></p>
+    <div class="actions">
+      <span id="status" aria-live="off"></span>
+      <button class="icon-btn busy" id="scan" type="button" aria-label="Scan now (R)" title="Scan now (R)" disabled></button>
+      <div class="drop">
+        <button class="ghost" id="export" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Export" title="Export" disabled></button>
+        <div class="menu" id="export-menu" role="menu" hidden>
+          <button type="button" role="menuitem" data-export="html" id="export-html">Report<small>.html</small></button>
+          <button type="button" role="menuitem" data-export="csv">Spreadsheet<small>.csv</small></button>
+        </div>
+      </div>
+      <button class="ghost" id="theme" type="button" hidden></button>
+      <button class="ghost" id="gear" type="button" aria-label="Settings" title="Settings" aria-haspopup="dialog"></button>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div>
+        <h1 class="count wait" id="count"><b id="n-total">0</b><span id="n-label">devices</span></h1>
+        <p class="first" id="first" hidden></p>
+        <ul class="stats" id="stats" hidden>
+          <li><i class="dot on"></i><b id="n-on">0</b> online</li>
+          <li id="s-quiet"><i class="dot"></i><b id="n-quiet">0</b> quiet<span data-info="quiet"></span></li>
+          <li id="s-away"><i class="dot away"></i><b id="n-away">0</b> away<span data-info="away"></span></li>
+          <li id="s-new"><i class="dot new"></i><b id="n-new">0</b> new<span data-info="new"></span></li>
+        </ul>
+        <p class="m-status" id="m-status" aria-hidden="true"></p>
+        <p class="err" id="err" hidden></p>
+        <div class="hero-acts" id="hero-acts" hidden>
+          <button class="btn" id="find-btn" type="button"></button>
+          <a class="btn" id="router" href="#" target="_blank" rel="noopener noreferrer" hidden></a>
+        </div>
+        <div class="watch-offer" id="watch-offer" hidden></div>
+      </div>
+
+      <figure class="dial" id="dial">
+        <span data-info="radar"></span>
+        <button class="inet" id="inet" type="button" hidden></button>
+        <div class="scope" id="scope" aria-hidden="true">
+          <svg viewBox="-300 -300 600 600">
+            <defs><radialGradient id="plate"><stop offset="0" style="stop-color:var(--plate-a)"/><stop offset="1" style="stop-color:var(--plate-b)"/></radialGradient></defs>
+            <circle r="268" fill="url(#plate)"/>
+            <g transform="rotate(-90)">
+              <circle class="ring" r="84" pathLength="1" style="--d:.1s"/>
+              <circle class="ring" r="140" pathLength="1" style="--d:.2s"/>
+              <circle class="ring" r="196" pathLength="1" style="--d:.3s"/>
+              <circle class="far" r="252"/>
+              <circle class="ring edge" r="268" pathLength="1" style="--d:.46s"/>
+              <circle class="arc" r="268" pathLength="100"/>
+            </g>
+            <circle class="ticks" r="275" stroke-width="6" stroke-dasharray="1 27.798"/>
+            <circle class="ticks" r="277.5" stroke-width="11" stroke-dasharray="1.2 144.099"/>
+            <path class="cross" d="M-7 0h14M0-7v14"/>
+          </svg>
+          <div class="lens"><div class="sweep" id="sweep"></div></div>
+          <div class="blips" id="blips"></div>
+          <svg viewBox="-300 -300 600 600"><g id="sectors"></g><line class="uplink" id="uplink" y2="-286"/>
+            <g class="marks"><text y="-80">1 ms</text><text y="-136">10 ms</text><text y="-192">100 ms</text><text y="-248">no answer</text></g>
+            <g id="arms"></g><g id="hub"></g></svg>
+          <div class="tip" id="tip"></div>
+        </div>
+      </figure>
+    </section>
+
+    <div id="views-anchor"></div>
+    <nav class="views" id="views" hidden aria-label="Views">
+      <div class="views-in">
+        <div class="tabs" role="tablist">
+          <span class="tab-ink" id="tab-ink"></span>
+          <button type="button" role="tab" data-view="devices" aria-controls="view-devices">Devices<i id="t-devices"></i></button>
+          <button type="button" role="tab" data-view="insights" aria-controls="view-insights">Insights</button>
+          <button type="button" role="tab" data-view="activity" aria-controls="view-activity">Activity<i id="t-activity"></i></button>
+        </div>
+        <span data-info="views"></span>
+        <span class="views-mini" id="views-mini"></span>
+      </div>
+    </nav>
+
+    <section class="view" id="view-devices" role="tabpanel" aria-label="Devices">
+      <div class="notice" id="notice" hidden>
+        <p id="notice-text"></p>
+        <div class="acts">
+          <button class="btn sm" id="later" type="button">Not now</button>
+          <button class="btn sm" id="known-all" type="button">Mark as known</button>
+          <button class="btn sm solid" id="review" type="button">Who's this?</button>
+        </div>
+      </div>
+
+      <div class="tools" id="tools" hidden>
+        <label class="search"><span class="sr">Search devices</span>
+          <input id="q" type="search" placeholder="Search" autocomplete="off" spellcheck="false">
+          <kbd>/</kbd>
+        </label>
+        <div class="seg" id="seg" role="group" aria-label="Show"></div>
+        <span class="makers" id="makers" hidden><button class="link" id="get-makers" type="button">Get maker names</button><span data-info="makers"></span></span>
+        <label class="sort" id="group-wrap" hidden>Group
+          <select id="group"></select>
+        </label>
+        <label class="sort">Sort
+          <select id="sort">
+            <option value="status">Status</option>
+            <option value="name">Name</option>
+            <option value="ip">IP address</option>
+            <option value="seen">Last seen</option>
+          </select>
+        </label>
+        <button class="ghost" id="density" type="button" aria-pressed="false"></button>
+      </div>
+
+      <div class="list">
+        <div class="cols head" id="head">
+          <span></span><span>Device</span><span>IP address</span><span>Hardware address</span><span class="trend">Trend<span data-info="trend"></span></span><span>Status</span><span></span>
+        </div>
+        <ol class="rows" id="rows"></ol>
+        <div class="empty" id="empty" hidden>No devices match.<br><button class="btn sm" id="clear" type="button">Clear search</button></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-insights" role="tabpanel" aria-label="Insights" hidden>
+      <div class="ins-grid">
+        <div class="card ins-day" style="--i:0"><h4>Devices online · last 24 hours<span data-info="insights"></span><span class="h4note" id="peak"></span></h4><div class="bars" id="hourly"></div></div>
+        <div class="card ins-week" style="--i:1"><h4>Last 7 days</h4><div class="tiles" id="week-tiles"></div></div>
+        <div class="card ins-top" style="--i:2"><h4>Most online · 7 days<span class="h4note" id="always"></span></h4><ol class="top" id="top"></ol></div>
+        <div class="card ins-mix" style="--i:3"><h4>Connected now, by type<span class="h4note" id="mix-note"></span></h4><div id="mix"></div></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-activity" role="tabpanel" aria-label="Activity" hidden>
+      <div class="act-tools"><div class="seg" id="act-seg" role="group" aria-label="Show"></div><span data-info="activity"></span></div>
+      <div class="card act-card"><div id="act-list"></div></div>
+      <button class="btn sm act-more" id="act-more" type="button" hidden></button>
+    </section>
+  </main>
+
+  <footer class="site">
+    <span>&copy; <span id="year">2026</span> <a class="brandlink" href="https://lucidarasoft.com" target="_blank" rel="noopener"><svg class="star" viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0,-11 L2.6,-2.6 L11,0 L2.6,2.6 L0,11 L-2.6,2.6 L-11,0 L-2.6,-2.6 Z"/><circle r="2"/></svg>LucidaraSoft</a> · Open source under <a class="lic" href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache 2.0</a></span>
+    <span class="foot-meta" id="foot-meta"></span>
+    <span class="tagline">Clarity, engineered.</span>
+  </footer>
+  <p class="made-with" id="made-with" hidden></p>
+  <div class="pop" id="pop" role="tooltip"></div>
+  <datalist id="groups"></datalist>
+  <div class="scrim" id="scrim"></div>
+  <aside class="drawer" id="settings" role="dialog" aria-modal="true" aria-labelledby="set-title" aria-hidden="true">
+    <div class="dr-head"><h2 id="set-title">Settings</h2><button class="ghost" id="set-close" type="button" aria-label="Close settings"></button></div>
+    <div class="dr-body" id="set-body"></div>
+  </aside>
+  <section class="who-dialog" id="who" role="dialog" aria-modal="true" aria-labelledby="who-head" aria-hidden="true" inert>
+    <header class="who-top"><h2 id="who-head">Who's this?</h2><span class="who-count" id="who-count"></span>
+      <button class="ghost" id="who-close" type="button" aria-label="Close"></button><div class="who-bar"><i id="who-progress"></i></div></header>
+    <div class="who-body" id="who-body"></div>
+    <footer class="who-foot" id="who-foot"></footer>
+  </section>
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+</div>
+
+<script>
+(() => {
+"use strict";
+/*APP_JS*/
+})();
+</script>
+</body>
+</html>

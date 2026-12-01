@@ -1,0 +1,40 @@
+/* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
+/* ---------- settings panel ---------- */
+#gear svg{transition:transform .6s var(--ease)}
+#gear:hover svg{transform:rotate(75deg)}
+.brand .star{width:15px;height:15px}
+.scrim{position:fixed;inset:0;z-index:60;background:rgba(9,13,22,.42);opacity:0;visibility:hidden;transition:opacity .35s,visibility 0s .35s}
+.scrim.open{opacity:1;visibility:visible;transition:opacity .35s}
+.drawer{position:fixed;top:0;right:0;bottom:0;z-index:61;display:flex;flex-direction:column;width:min(440px,100vw);border-left:1px solid var(--line);background:var(--panel);
+  box-shadow:-30px 0 70px -35px rgba(0,0,0,.55);transform:translateX(104%);visibility:hidden;transition:transform .5s var(--ease),visibility 0s .5s}
+.drawer.open{transform:none;visibility:visible;transition:transform .5s var(--ease)}
+.dr-head{display:flex;align-items:center;justify-content:space-between;padding:18px 20px 14px;border-bottom:1px solid var(--line)}
+.dr-head h2{margin:0;font:600 19px/1.2 var(--sans);letter-spacing:-.02em}
+.dr-body{flex:1;overflow-y:auto;padding:4px 20px 28px;overscroll-behavior:contain}
+.set-sec{padding:14px 0 0;border-bottom:1px solid var(--line);isolation:isolate}      /* a last row keeps equal space above and below its text */
+.set-sec:last-child{border-bottom:0}
+.drawer.anim .set-sec{animation:rise .55s var(--ease) backwards;animation-delay:calc(var(--i)*70ms + .12s)}
+.set-sec h3{margin:0 0 4px;color:var(--muted);font:600 11px/1.2 var(--sans);letter-spacing:.09em;text-transform:uppercase}
+.set-row{position:relative;display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:46px;padding:6px 0}
+.set-row+.set-row{border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
+/* the row a click elsewhere led to (the internet chip): a soft glow that comes and goes once */
+.set-row.flash::after{content:"";position:absolute;inset:0 -10px;z-index:-1;border-radius:12px;opacity:0;pointer-events:none;background:color-mix(in srgb,var(--star-a) 13%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--star-a) 40%,transparent);animation:flash 2s var(--ease) .45s}
+.set-row b{display:flex;align-items:center;font-weight:500;font-size:14px}
+.set-row small{display:block;margin-top:2px;color:var(--muted);font-size:12.5px}
+.set-row .seg{flex:none}
+.set-row .seg button{height:30px;padding:0 10px}
+.ok{display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:13px}
+.set-path{display:flex;align-items:center;gap:8px;margin:12px 0 12px;padding:8px 8px 8px 12px;border-radius:10px;background:var(--bg);color:var(--muted);font-size:12.5px}
+.set-path span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.set-path .copy{opacity:1}
+.brand:hover .star{transform:rotate(90deg) scale(1.2)}
+/* About: version and build in one small card, the maker in a quiet line under it */
+.set-about{display:flex;align-items:center;gap:12px;margin:10px 0 0;padding:10px 8px 10px 14px;border-radius:12px;background:var(--bg)}
+.ab-ver{flex:1;min-width:0;font-variant-numeric:tabular-nums}
+.ab-ver b{display:block;font-weight:600;font-size:14px}
+.ab-ver small{display:block;margin-top:1px;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
+.set-about .copy{width:32px;height:32px;opacity:1}
+.ab-by{margin:8px 0 10px 2px;color:var(--muted);font-size:12.5px}
+.ab-by .brandlink{color:inherit;font-weight:500}
+.ab-by .brandlink:hover{color:var(--ink)}
+.ab-by .star{width:12px;height:12px;margin-right:4px}

@@ -1,0 +1,72 @@
+/* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
+/* ---------- view tabs ---------- */
+#views-anchor{height:1px;margin-top:-1px}
+.views{position:sticky;top:0;z-index:20;margin:0 calc(-1 * clamp(16px,4vw,48px)) 18px;padding:10px clamp(16px,4vw,48px);
+  background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:saturate(1.4) blur(12px);-webkit-backdrop-filter:saturate(1.4) blur(12px);
+  border-bottom:1px solid transparent;transition:border-color .3s,box-shadow .3s}
+.views.stuck{border-bottom-color:var(--line);box-shadow:0 10px 30px -24px rgba(0,0,0,.5)}
+.views-in{display:flex;align-items:center;gap:16px;max-width:1180px;margin:0 auto}
+.tabs{position:relative;display:flex;gap:2px;padding:4px;border-radius:12px;background:var(--card)}
+.tabs button{position:relative;z-index:1;display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 16px;border:0;border-radius:9px;background:none;
+  font-weight:500;font-size:14px;color:var(--muted);cursor:pointer;transition:color .25s}
+.tabs button:hover,.tabs button[aria-selected=true]{color:var(--ink)}
+.tabs i{min-width:20px;padding:1px 6px;border-radius:99px;background:color-mix(in srgb,var(--muted) 16%,transparent);font-style:normal;font-size:12px;font-variant-numeric:tabular-nums;text-align:center}
+.tabs i:empty{display:none}
+.tab-ink{position:absolute;left:0;top:4px;bottom:4px;width:0;border-radius:9px;background:var(--panel);box-shadow:0 1px 3px rgba(0,0,0,.14);transition:transform .45s var(--ease),width .45s var(--ease)}
+.views-mini{margin-left:auto;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums;opacity:0;transform:translateY(4px);transition:opacity .3s,transform .3s var(--ease)}
+.views.stuck .views-mini{opacity:1;transform:none}
+.view.enter{animation:view-in .45s var(--ease)}
+@keyframes view-in{from{opacity:0;transform:translateY(10px)}}
+
+/* ---------- devices view: sticky tools, away fold, compact rows ---------- */
+.tools{position:sticky;top:62px;z-index:12;margin-inline:-6px;padding:8px 6px;background:var(--bg)}
+.fold{border-top:1px solid var(--line)}
+.fold-btn{display:flex;align-items:center;gap:10px;width:100%;padding:12px 14px;border:0;background:color-mix(in srgb,var(--card) 45%,transparent);
+  font-size:14px;color:var(--ink);text-align:left;cursor:pointer;transition:background-color .2s}
+.fold-btn:hover{background:var(--card)}
+.fold-btn b{font-weight:600}
+.fold-btn>span:last-child{color:var(--muted);font-size:13px}
+.fold-ico{display:grid;place-items:center;width:40px;color:var(--muted)}
+.fold-ico svg{transform:rotate(-90deg);transition:transform .35s var(--ease)}
+.fold.open .fold-ico svg{transform:none}
+.list.compact .main{padding-block:6px}
+.list.compact .ico{width:30px;height:30px;border-radius:9px}
+.list.compact .ico svg{width:18px;height:18px}
+.list.compact .main .sub{display:none}
+.list.compact .cols{grid-template-columns:30px minmax(0,1.7fr) minmax(0,.85fr) minmax(0,1fr) 88px minmax(0,.9fr) 28px}
+.list.compact .main .spark{height:18px}            /* rows only, not the chart in an open device */
+
+/* ---------- insights view ---------- */
+.ins-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px}
+.ins-day{grid-column:span 8}.ins-week{grid-column:span 4}.ins-top{grid-column:span 7}.ins-mix{grid-column:span 5}
+.bars .hbar b{transition:height .8s var(--ease)}
+.hbar small:empty{display:none}
+.top .tn i::after{transition:width .8s var(--ease)}
+.anim .card{animation:rise .6s var(--ease) backwards;animation-delay:calc(var(--i,0)*80ms)}
+.anim .hbar b{animation:grow-y .9s var(--ease) backwards;animation-delay:calc(var(--i)*22ms + .2s)}
+.anim .top .tn i::after{animation:grow 1s var(--ease) backwards;animation-delay:calc(var(--i)*90ms + .35s)}
+
+/* ---------- activity view ---------- */
+.act-tools{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:0 0 12px}
+.act-card{padding:6px 16px 4px}
+.day+.day{margin-top:6px}
+.day h4{position:sticky;top:62px;z-index:2;margin:0 -16px;padding:12px 16px 8px;background:var(--panel)}
+.day .events{margin:0 -16px}
+.day .events li{grid-template-columns:20px 22px minmax(0,1fr) auto}
+.ev-ico{display:grid;place-items:center;color:var(--muted)}
+.ev-ico svg{width:17px;height:17px}
+.act-empty{padding:28px 0}
+.act-more{display:block;margin:14px auto 0}
+.view .events li{animation:none}
+.view.enter .events li{animation:rise .45s var(--ease) backwards;animation-delay:calc(var(--i)*30ms + .1s)}
+
+@media (max-width:900px){
+  .ins-day,.ins-week,.ins-top,.ins-mix{grid-column:1/-1}
+}
+@media (max-width:760px){
+  .views-mini{display:none}
+  .tabs{flex:1}
+  .tabs button{flex:1;justify-content:center;padding:0 8px}
+  .tools{top:58px}
+  .list.compact .cols{grid-template-columns:30px minmax(0,1fr) auto}
+}

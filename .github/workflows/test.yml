@@ -1,0 +1,45 @@
+# ClarityNet by LucidaraSoft (https://lucidarasoft.com)
+# Author: Oshan Pitigala
+# SPDX-License-Identifier: Apache-2.0
+# The unit tests, latest runners only, 5 jobs:
+#   every OS (Linux, macOS, Windows) on the newest Python, for real sockets, files and processes;
+#   every supported Python (3.8, 3.9, newest) on Linux, for language and standard library features.
+# CI runs only the command people run locally; every check (run.py, the one-file build ...) is a unit test.
+# Runs on pull requests and on pushes to other branches; release.yml calls it for main.
+name: test
+
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: "3.x"}        # 3.x: the newest stable Python
+          - {os: macos-latest, python: "3.x"}
+          - {os: windows-latest, python: "3.x"}
+          - {os: ubuntu-latest, python: "3.9"}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests -v
+
+  # setup-python has no Python 3.8 for the latest Ubuntu (3.8 is past its end of life), so this job runs on
+  # ubuntu-latest inside the official python:3.8 image (Python and git included).
+  linux-python-3-8:
+    runs-on: ubuntu-latest
+    container: python:3.8
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m unittest discover -s tests -v

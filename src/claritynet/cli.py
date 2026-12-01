@@ -1,0 +1,219 @@
+# ClarityNet by LucidaraSoft (https://lucidarasoft.com)
+# Author: Oshan Pitigala
+# SPDX-License-Identifier: Apache-2.0
+"""The command line: python run.py [options], or python -m claritynet when installed."""
+
+import argparse
+import functools
+import ipaddress
+import json
+import sys
+import threading
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+from . import version_text
+from .actions import DEFAULT_PORT, set_startup
+from .scanner import Scanner
+from .server import DashboardServer, page_for, print_devices
+from .store import STORE_FILE, Store, internet_target
+from .system import MAX_ADDRESSES, SYSTEM, ScanError
+from .tray import Tray
+from .vendors import cache_dir, load_vendors
+
+RUNNING_FILE = cache_dir() / "running.json"       # the port of the copy that runs now (it may not be --port)
+
+
+def subnet_type(text):
+    try:
+        net = ipaddress.ip_network(text, strict=False)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} isn't a network range. Try something like 192.168.1.0/24.") from None
+    if net.version != 4 or net.num_addresses > MAX_ADDRESSES:
+        raise argparse.ArgumentTypeError(f"pick an IPv4 range of at most {MAX_ADDRESSES} addresses (/22 or smaller).")
+    return net
+
+
+def port_type(text):
+    port = int(text)
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError("pick a port from 1 to 65535.")
+    return port
+
+
+def internet_type(text):
+    try:
+        return internet_target(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} isn't a public IPv4 address. "
+                                         "Use cloudflare, google, an address like 1.1.1.1, or off.") from None
+
+
+def setting_changes(args):
+    """The remembered settings given on the command line, as the dashboard API takes them."""
+    changes = {}
+    if args.every is not None:
+        changes["every"] = args.every * 60
+    if args.internet is not None:
+        changes["internet"] = args.internet
+    return changes
+
+
+def call(port, path, data=None):
+    """Ask the ClarityNet on this port through its dashboard API. The JSON answer, or None."""
+    body = None if data is None else json.dumps(data).encode("utf-8")
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body,
+                                     headers={"X-ClarityNet": "1", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=1.5) as response:
+            return json.loads(response.read())
+    except (OSError, ValueError):
+        return None
+
+
+def recorded_port():
+    try:
+        return int(json.loads(RUNNING_FILE.read_text(encoding="utf-8"))["port"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def find_running(port):
+    """The port of a ClarityNet that already runs (started at sign-in, or in another window), or None.
+    It is looked for on `port` and where the last start wrote it down: when another program has the
+    usual port, ClarityNet moves to a free one. A --demo copy doesn't count."""
+    for candidate in dict.fromkeys((port, recorded_port())):
+        state = call(candidate, "/api/state") if candidate else None
+        if isinstance(state, dict) and "devices" in state and not state.get("demo"):
+            return candidate
+    return None
+
+
+def open_running(port, args):
+    """Hand over to the copy that runs: pass on --every and --internet, and open its page."""
+    url = f"http://127.0.0.1:{port}/"
+    print(f"\n  ClarityNet is already running: {url}")
+    changes = setting_changes(args)
+    if changes:
+        done = call(port, "/api/settings", changes) is not None
+        print("  Settings changed there." if done else "  The settings could not be changed there.")
+    if args.subnet:
+        print("  To scan another range, quit it (Settings, Quit), then start again with --subnet.")
+    print()
+    if not args.no_browser:
+        webbrowser.open(url)
+
+
+def remember_port(port):
+    """Write down where this copy runs, so the next start finds it whatever the port."""
+    try:
+        RUNNING_FILE.parent.mkdir(parents=True, exist_ok=True)
+        RUNNING_FILE.write_text(json.dumps({"port": port}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def main():
+    parser = argparse.ArgumentParser(description="See every device on your local network, Wi-Fi or cable, in a live dashboard.")
+    parser.add_argument("--subnet", type=subnet_type, metavar="RANGE",
+                        help="scan this range instead of the detected one, e.g. 192.168.1.0/24 "
+                             "(useful when a VPN is on)")
+    parser.add_argument("--save", metavar="FILE", help="scan once, write a standalone HTML report, and exit")
+    parser.add_argument("--port", type=port_type, default=DEFAULT_PORT,
+                        help=f"port for the local dashboard (default {DEFAULT_PORT}); "
+                             "with --startup on, sign-in starts use it too")
+    parser.add_argument("--no-browser", action="store_true", help="don't open the browser automatically")
+    parser.add_argument("--demo", action="store_true", help="show made-up devices instead of scanning")
+    parser.add_argument("--every", type=int, choices=(0, 1, 5, 15), metavar="MIN",
+                        help="scan in the background every 1, 5 or 15 minutes (0 turns it off); remembered")
+    parser.add_argument("--internet", type=internet_type, metavar="TARGET",
+                        help="with each scan, ping the internet to show how fast it answers: cloudflare (1.1.1.1), "
+                             "google (8.8.8.8), another public address, or off (the default); remembered")
+    parser.add_argument("--startup", choices=("on", "off"),
+                        help="start ClarityNet quietly when you sign in (on), or stop doing that (off)")
+    parser.add_argument("--version", action="version", version=f"ClarityNet {version_text()}")
+    args = parser.parse_args()
+    if args.startup:
+        try:
+            print(f"\n  {set_startup(args.startup == 'on', args.port)}\n")
+        except (ScanError, OSError) as problem:
+            print(f"\n  {problem}\n")
+            sys.exit(1)
+        return
+
+    running = None if args.save or args.demo else find_running(args.port)
+    if running:                                   # one copy at a time: two would overwrite each other's devices.json
+        open_running(running, args)
+        return
+
+    for stream in (sys.stdout, sys.stderr):       # device names can hold characters a console can't print
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+    load_vendors()
+    store = Store(None if args.demo else STORE_FILE).load()
+    changes = setting_changes(args)
+    if changes:
+        store.configure(changes)
+    tray = None                                   # the Windows tray icon, made once the dashboard runs
+
+    def show_counts():
+        if tray:
+            here = [d for d in scanner.snapshot()["devices"] if not d["away"]]
+            tray.show(len(here), sum(d["responding"] for d in here), sum(d["new"] for d in here))
+
+    def scan_done(sweep):
+        print_devices(sweep)
+        show_counts()
+    scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store)
+
+    if args.save:
+        print("\n  Scanning, this takes about ten seconds ...")
+        scanner.run()
+        store.flush()
+        if scanner.error:
+            sys.exit(1)
+        target = Path(args.save).expanduser().resolve()
+        target.write_text(page_for(scanner.snapshot()), encoding="utf-8")
+        print(f"  Saved {target}\n")
+        if not args.no_browser:
+            webbrowser.open(target.as_uri())
+        return
+
+    try:
+        server = DashboardServer(args.port, scanner)
+    except OSError:                               # another program has the port: take any free one
+        server = DashboardServer(0, scanner, asked_port=args.port)
+    port = server.server_address[1]
+    url = f"http://127.0.0.1:{port}/"
+    if port != args.port:
+        print(f"\n  Port {args.port} is used by another program, so the dashboard uses port {port} this time.")
+    if not args.demo:
+        remember_port(port)
+    print(f"\n  Dashboard: {url}")
+    print("  Scanning now. Leave this running; press Ctrl+C here (or Quit in Settings) to stop.")
+    if SYSTEM == "Darwin":
+        print("  If macOS asks whether your terminal may find devices on your local network, choose Allow.")
+    scanner.start()
+    scanner.listen()
+    threading.Thread(target=scanner.schedule, daemon=True).start()
+
+    def quit_from_tray():
+        threading.Thread(target=server.shutdown, daemon=True).start()
+    tray = Tray({"open": functools.partial(webbrowser.open, url), "scan": scanner.start, "quit": quit_from_tray},
+                scanner.started)
+    tray.start()                                  # Windows: the icon in the taskbar's notification area
+    server.after_change = show_counts
+    show_counts()
+    if not args.no_browser:
+        threading.Timer(0.5, webbrowser.open, [url]).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n  Stopped.\n")
+    finally:
+        tray.stop()
+        server.server_close()
+        store.flush()                             # scan results not written yet
+        if not args.demo and recorded_port() == port:
+            RUNNING_FILE.unlink(missing_ok=True)

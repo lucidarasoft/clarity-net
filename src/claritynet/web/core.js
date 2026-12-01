@@ -1,0 +1,361 @@
+/* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
+const SNAPSHOT = /*SNAPSHOT*/null;     // a saved report carries its results here
+const NS = "http://www.w3.org/2000/svg";
+const $ = id => document.getElementById(id);
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const finePointer = matchMedia("(hover: hover)").matches;
+const esc = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+const keep = {
+  get(name, fallback) { try { const v = localStorage.getItem("claritynet:" + name); return v === null ? fallback : v; } catch (err) { return fallback; } },
+  set(name, value) { try { localStorage.setItem("claritynet:" + name, value); } catch (err) { /* private mode */ } },
+};
+
+/* ---------- icons ---------- */
+const dot = (x, y) => `<circle cx="${x}" cy="${y}" r=".95" fill="currentColor" stroke="none"/>`;
+const KINDS = {
+  router:   ["Router", `<rect x="3" y="13.5" width="18" height="6.5" rx="2"/><path d="M12 13.5V11M8.6 8.2a4.8 4.8 0 0 1 6.8 0M6.2 5.8a8.2 8.2 0 0 1 11.6 0"/>${dot(6.8, 16.75)}${dot(9.8, 16.75)}`],
+  computer: ["Computer", `<rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M2.8 18.5h18.4"/>`],
+  phone:    ["Phone or tablet", `<rect x="7.5" y="3" width="9" height="18" rx="2.2"/><path d="M11 17.8h2"/>`],
+  tv:       ["TV or streaming", `<rect x="3" y="5" width="18" height="11.5" rx="1.5"/><path d="M8.5 20h7M12 16.5V20"/>`],
+  speaker:  ["Speaker", `<rect x="7" y="3" width="10" height="18" rx="2.2"/><circle cx="12" cy="14.3" r="2.7"/>${dot(12, 7.4)}`],
+  printer:  ["Printer", `<path d="M7.5 9V4h9v5M7.5 16.5h-2A1.5 1.5 0 0 1 4 15v-4.5A1.5 1.5 0 0 1 5.5 9h13a1.5 1.5 0 0 1 1.5 1.5V15a1.5 1.5 0 0 1-1.5 1.5h-2M7.5 13.5h9V20h-9z"/>`],
+  console:  ["Games console", `<rect x="2.5" y="7.5" width="19" height="9.5" rx="4.75"/><path d="M7.5 10.5V14M5.75 12.25h3.5"/>${dot(15.2, 13.4)}${dot(17.8, 11.2)}`],
+  plug:     ["Smart home", `<path d="M9 3.5V8M15 3.5V8M6.5 8h11v3.2a5.5 5.5 0 0 1-11 0zM12 16.7V21"/>`],
+  unknown:  ["Unknown type", `<circle cx="12" cy="12" r="8.2" stroke-dasharray="2.6 3.1"/>${dot(12, 12)}`],
+};
+const glyph = (body, size = 24, width = 1.5) => `<svg class="i" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const kindIcon = kind => glyph((KINDS[kind] || KINDS.unknown)[1]);
+const kindName = kind => (KINDS[kind] || KINDS.unknown)[0];
+const I = {
+  refresh: glyph(`<path d="M20 11.5a8 8 0 1 0-2.4 6.1"/><path d="M20.5 4.5v7h-7"/>`, 20, 1.8),
+  bell:    glyph(`<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5a2.2 2.2 0 0 0 4 0"/>`, 19, 1.7),
+  belloff: glyph(`<path d="M6 16.5V11a6 6 0 0 1 9.2-5.1M18 11v5.5l1.5 1.5H8M10 20.5a2.2 2.2 0 0 0 4 0M4 4l16 16"/>`, 19, 1.7),
+  down:    glyph(`<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>`, 19, 1.7),
+  sun:     glyph(`<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>`, 19, 1.7),
+  moon:    glyph(`<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>`, 19, 1.7),
+  auto:    glyph(`<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>`, 19, 1.7),
+  search:  glyph(`<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>`, 18, 1.8),
+  copy:    glyph(`<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>`, 15, 1.8),
+  ext:     glyph(`<path d="M14 4.5h5.5V10M19.5 4.5l-8 8M17 14v4.5a1 1 0 0 1-1 1H5.5a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1H10"/>`, 15, 1.8),
+  power:   glyph(`<path d="M12 3.5v8M7 6.5a7 7 0 1 0 10 0"/>`, 15, 1.8),
+  trash:   glyph(`<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5"/>`, 15, 1.8),
+  check:   glyph(`<path d="M5 12.5l4.5 4.5L19 7.5"/>`, 16, 2),
+  roomy:   glyph(`<path d="M4 6.5h16M4 12h16M4 17.5h16"/>`, 18, 1.8),
+  dense:   glyph(`<path d="M4 5h16M4 9.7h16M4 14.3h16M4 19h16"/>`, 18, 1.8),
+  gear:    glyph(`<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>`, 19, 1.6),
+  close:   glyph(`<path d="M6 6l12 12M18 6L6 18"/>`, 18, 1.8),
+  wifi:    glyph(`<path d="M2.5 9.2a13.5 13.5 0 0 1 19 0M5.6 12.6a9 9 0 0 1 12.8 0M8.8 15.9a4.6 4.6 0 0 1 6.4 0"/><circle cx="12" cy="19.2" r="1.3" fill="currentColor" stroke="none"/>`, 14, 1.9),
+  cable:   glyph(`<path d="M4.5 9h15v8h-15zM8.5 9V6h7v3M7.5 17v3M10.5 17v3M13.5 17v3M16.5 17v3"/>`, 14, 1.9),
+  star:    `<svg class="star" viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0,-11 L2.6,-2.6 L11,0 L2.6,2.6 L0,11 L-2.6,2.6 L-11,0 L-2.6,-2.6 Z"/><circle r="2"/></svg>`,
+  pulse:   glyph(`<path d="M3 12h4l2.5-6 4 12 2.5-6H21"/>`, 15, 1.8),
+  bellSm:  glyph(`<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5a2.2 2.2 0 0 0 4 0"/>`, 15, 1.8),
+  chev:    glyph(`<path d="M6 9.5l6 6 6-6"/>`, 18, 1.8),
+  eye:     glyph(`<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>`, 18, 1.8),
+  globe:   glyph(`<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.8 2.6 14.2 0 17M12 3.5c-2.6 2.8-2.6 14.2 0 17"/>`, 15, 1.7),
+  find:    glyph(`<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12l6-6"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>`, 17, 1.8),
+};
+
+/* ---------- the explanations behind each "i" ---------- */
+const TIPS = {
+  net: () => {
+    const n = (S && S.network) || {};
+    return [n.self && `This computer: ${n.self}`, n.gateway && `Router: ${n.gateway}`, n.hosts && `Addresses checked: ${n.hosts}`,
+            n.trimmed && "The network is bigger than one scan, so only the addresses closest to this computer were checked. Use --subnet to pick another range."]
+      .filter(Boolean).join("\n");
+  },
+  radar: () => radarHub === "router"
+    ? "Your router is in the middle. A closer dot answered faster after the router: its answer time minus this computer's time to the router. "
+      + "It is an estimate, not distance or signal strength. Mesh points and extra switches don't show.\nThe line at the top is the way to the internet."
+    : "This computer is in the middle. A closer dot answered faster. It is not distance or signal strength.",
+  quiet: "Connected, but did not answer this time. Phones do this to save battery.",
+  away: () => `Seen before, but not found in this scan. Listed for ${keepDays()} ${plural(keepDays(), "day", "days")} (Settings), or until you forget it. Short visits by devices nobody named go a day after they leave.`,
+  keep: "How long devices that left stay in the list. Short visits by unnamed devices, like guests in a cafe, go after a day. Devices you named or set up are always kept.",
+  views: "Devices, Insights and Activity. Keys 1, 2 and 3 switch between them.",
+  new: "First seen after your first scan. Opening or naming it clears New. Mark it as known once you recognise it.",
+  unknown: "Not marked as known yet.",
+  noname: "These devices gave no name. Phones often hide theirs. Give each one a name, or use Find it to see which is which.",
+  trend: "Answer time over the last scans. Low is fast. Marks at the bottom are scans with no answer.",
+  makers: "Shows who made each device. One download of about 1.4 MB from the Nmap project on GitHub.",
+  private: "The device made up this address for your network, so its maker is hidden. Phones do this by default.",
+  name: "Saved on this computer only, matched by hardware address.",
+  known: "Known devices are ones you recognise. Everything else shows under Unknown.",
+  answer: "Ping: answered a ping.\nPort: ignored the ping, but answered a connection attempt.\nName: answered only a name question.\nNone: known only from the network's address list. Away devices also show None.",
+  system: "A rough guess from the reply's time-to-live value.",
+  system_said: "What the device told the network when it joined.",
+  wake: "Sends a Wake-on-LAN signal. Works for wired computers that have it turned on.",
+  router: "Your router's own page. It usually lists the names of all devices, even phones that hide them here.",
+  alone: "Nothing else answered. On a guest network, the router often hides devices from each other.",
+  activity: "Devices joining, coming back and going away, as seen by the scans. Newest first.",
+  watch: "Tells you when this device comes online or goes away. With Background scan and Desktop alerts on (Settings), this works even when the page is closed.",
+  note: "Your own note, for example where the device is. Saved on this computer only.",
+  insights: "Built from this app's scans. Turn on Background scan in Settings to keep the charts full, even with this page closed.",
+  presence: "When the device was online, from this app's scans. Scans more than 20 minutes apart count as a gap.",
+  ping: "Checks the device three times, right now. Each box is one try and how long the answer took. A shorter bar is faster. \"port\" means it ignored the ping but answered on a network port.",
+  group: "Put devices in groups, like rooms or people. Then filter the list by group.",
+  ssh: "The command to log in to this device from a terminal. The button copies it.",
+  link: "Only the router knows for sure how each device connects. This computer is detected. Others are a guess (phones use Wi-Fi), and you can set it in Your settings. Icons show only when your network has both.",
+  keepwatch: () => "Scans every 5 minutes in the background" + (S && S.startup != null ? " and starts ClarityNet quietly when you sign in" : "")
+    + ". Alerts, online history and insights then keep working with this page closed. Change it any time in Settings.",
+  background: "Keeps scanning while ClarityNet runs, even with this page closed. Needed for online history, insights and alerts.",
+  internet: "Online or Offline comes from your computer's own internet check, so nothing extra is sent.\n"
+    + "When on, ClarityNet also pings one address with each scan to show how fast the internet answers. "
+    + "That company (Cloudflare or Google) then sees your public IP address. Nothing else leaves this computer.",
+  alerts: "Desktop notifications when a new device joins, or a watched device comes or goes.",
+  startup: "Starts ClarityNet quietly when you sign in to this computer (Windows, macOS or Linux), without opening the page. To see the page later, start ClarityNet again: it opens the one already running.",
+  quit: "Stops the ClarityNet program. Scanning, the activity log and alerts stop until you start it again.",
+  reset: "Deletes every remembered device, name, group, note and all history. Settings stay.",
+  keys: () => "<kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>Devices, Insights, Activity\n<kbd>/</kbd>Search\n"
+    + (SNAPSHOT ? "" : "<kbd>R</kbd>Scan now\n<kbd>N</kbd>Name devices\n<kbd>F</kbd>Find a device\n<kbd>,</kbd>Settings\n") + "<kbd>Esc</kbd>Close or clear",
+  about: () => SNAPSHOT ? "A saved report. Run ClarityNet to scan again." : "Results stay on this computer. ClarityNet keeps running after you close this page. To stop it, use Quit in Settings.",
+};
+const info = key => `<button class="info" type="button" data-tip="${key}" aria-label="More information" aria-expanded="false">i</button>`;
+const fillInfo = root => root.querySelectorAll("span[data-info]").forEach(el => { el.outerHTML = info(el.dataset.info); });
+
+/* ---------- state ---------- */
+const scope = $("scope"), sweep = $("sweep"), tip = $("tip"), rows = $("rows"), pop = $("pop");
+const arms = new Map();                // key -> {el, spoke, node, upright, ring, size, angle, r, on}
+const open = new Set();                // keys of rows showing their details
+const announced = new Set();           // keys already announced as new on this page
+let hub = null, S = null, shownAt = null;
+let polling = false, wasScanning = false, stopped = false, starting = false, watched = false, doneAt = 0;
+let deferred = false;                  // a redraw waits while someone types in a row
+const cfg = () => (S && S.settings) || {every: 0, notify: false};      // background scans and desktop alerts live on the scanner
+let theme = keep.get("theme", "auto");
+let filter = "all", query = "", order = keep.get("sort", "status"), groupSel = "";
+let mixedLinks = false;                // show Wi-Fi / cable icons only when the network has both
+const linkName = link => link === "wifi" ? "Wi-Fi" : link === "cable" ? "Cable" : "Unknown";
+const linkTitle = d => linkName(d.link) + (d.link_user || d.self ? "" : " (a guess)");
+
+/* ---------- talking to the scanner ---------- */
+/* Every state carries a tag. A poll sends the tag of the state it has; when nothing changed the
+   scanner answers 204 with no body, so the page has nothing to parse or redraw. Returns null then. */
+let stateTag = "";
+async function api(path, method, data) {
+  const headers = {"X-ClarityNet": "1"};
+  if (path === "/api/state" && S && stateTag) headers["X-ClarityNet-Have"] = stateTag;
+  if (data !== undefined) headers["Content-Type"] = "application/json";
+  const res = await fetch(path, {method: method || "GET", headers, cache: "no-store", body: data === undefined ? undefined : JSON.stringify(data)});
+  if (res.status === 204) return null;
+  const body = await res.json();
+  if (!res.ok) throw Object.assign(new Error(body.error || "Request failed"), {fromScanner: true});
+  stateTag = res.headers.get("X-ClarityNet-Tag") || stateTag;
+  return body;
+}
+
+async function poll() {
+  if (polling) return;
+  polling = true;
+  try {
+    do {
+      const next = await api("/api/state");
+      if (next) draw(next);
+      if (S.scanning) await sleep(400);
+    } while (S.scanning);
+  } catch (err) { halted(); }
+  polling = false;
+}
+
+async function scan() {
+  if (SNAPSHOT || stopped || starting || (S && S.scanning)) return;
+  starting = true;
+  try { draw(await api("/api/scan", "POST")); poll(); } catch (err) { halted(); }
+  starting = false;
+}
+
+function halted() {
+  if (S) S.scanning = false;
+  stateTag = "";                       // the next answer is drawn in full, so the page comes back to life
+  wasScanning = false;
+  stopped = true;
+  scope.classList.remove("busy");
+  scope.classList.add("off");
+  bar();
+}
+
+/* Send a change (name, type, known, forget, wake, settings), then redraw with the answer. */
+async function change(path, data, done) {
+  try {
+    S = await api(path, "POST", data);
+    render(true);
+    bar();
+    if (done) toast(done);
+  } catch (err) {
+    if (err.fromScanner) toast(err.message); else { halted(); toast("The scanner has stopped"); }
+  }
+}
+
+/* ---------- small helpers ---------- */
+const clock = at => new Date(at * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+const day = at => new Date(at * 1000).toLocaleDateString([], {day: "numeric", month: "short"});
+const when = at => !at ? "Unknown" : new Date(at * 1000).toDateString() === new Date().toDateString() ? "Today " + clock(at) : day(at) + ", " + clock(at);
+const took = ms => ms < 1 ? "<1 ms" : Math.round(ms) + " ms";
+const ago = at => {
+  const s = Math.max(0, Date.now() / 1000 - at);
+  return s < 90 ? "just now" : s < 5400 ? Math.round(s / 60) + " min ago" : s < 129600 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago";
+};
+const ipNum = ip => (ip || "0.0.0.0").split(".").reduce((sum, part) => sum * 256 + (+part || 0), 0);
+const plural = (n, one, many) => n === 1 ? one : many;
+const keepDays = () => (S && S.settings && S.settings.keep) || 30;
+
+/* The device with this key in the current state (a Map, rebuilt when a new state arrives). */
+let byKeyOf = null, byKey = new Map();
+function device(key) {
+  if (byKeyOf !== S) { byKeyOf = S; byKey = new Map((S ? S.devices || [] : []).map(d => [d.key, d])); }
+  return byKey.get(key);
+}
+
+/* Set text only when it changed: the once-a-second status would otherwise relayout every tick. */
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+/* Set markup only when it changed, so hover, focus and open menus survive a refresh. */
+function setHTML(el, html) {
+  if (el._html !== html) keepFocus(el, () => { el._html = html; el.innerHTML = html; });
+}
+
+/* A button used from the keyboard is often redrawn by its own click. Put the focus back on the new copy
+   of it, so the focus ring stays and Tab goes on from the same place, like after a mouse click. */
+function keepFocus(box, redraw) {
+  const was = document.activeElement;
+  if (!was || was === document.body || !box.contains(was)) return redraw();
+  const attrs = [...was.attributes].filter(a => a.name === "id" || (a.name.startsWith("data-") && a.name !== "data-sure"));
+  const sel = was.tagName.toLowerCase() + (was.classList[0] ? "." + CSS.escape(was.classList[0]) : "")
+    + attrs.map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join("");
+  const at = [...box.querySelectorAll(sel)].indexOf(was);
+  redraw();
+  if (was.isConnected || (document.activeElement && document.activeElement !== document.body)) return;
+  const all = box.querySelectorAll(sel), next = all[at] || all[0];
+  if (next) next.focus({preventScroll: true});
+}
+
+/* Update a keyed list in place: unchanged items stay, changed ones are swapped, new ones added, gone ones removed. */
+function patchList(box, items) { keepFocus(box, () => patchItems(box, items)); }
+function patchItems(box, items) {
+  const old = new Map();
+  for (const el of [...box.children]) { if (el.dataset && el.dataset.key) old.set(el.dataset.key, el); else el.remove(); }
+  let prev = null;
+  for (const {key, html} of items) {
+    let el = old.get(key);
+    if (!el || el._html !== html) {
+      const tpl = document.createElement("template");
+      tpl.innerHTML = html.trim();
+      const fresh = tpl.content.firstElementChild;
+      fresh._html = html;
+      if (el) el.replaceWith(fresh);
+      el = fresh;
+    }
+    old.delete(key);
+    const want = prev ? prev.nextElementSibling : box.firstElementChild;
+    if (el !== want) box.insertBefore(el, want);
+    prev = el;
+  }
+  old.forEach(el => el.remove());
+  box._html = null;
+}
+const DAY = 86400, HOUR = 3600, nowS = () => Date.now() / 1000;
+const hourLabel = at => new Date(at * 1000).toLocaleTimeString([], {hour: "numeric"});
+const weekday = (at, style) => new Date(at * 1000).toLocaleDateString([], {weekday: style || "short"});
+const midnight = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
+const dur = s => s < 60 ? "<1 min" : s < 3600 ? Math.round(s / 60) + " min" : (s / 3600).toFixed(s < 36000 ? 1 : 0).replace(/\.0$/, "") + " h";
+/* Seconds of [from, to) that a device was present. A lone scan counts as one minute. */
+function covered(sessions, from, to) {
+  let total = 0;
+  for (const [a, end] of sessions || []) {
+    const lo = Math.max(a, from), hi = Math.min(Math.max(end, a + 60), to);
+    if (hi > lo) total += hi - lo;
+  }
+  return total;
+}
+
+function toast(message, icon) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.innerHTML = (icon || "") + `<span>${esc(message)}</span>`;
+  $("toasts").appendChild(el);
+  setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 300); }, 2600);
+}
+
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch (err) {
+    const area = document.createElement("textarea");
+    area.value = text;
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+  }
+  toast("Copied " + text, I.check);
+}
+
+/* Answer times on a log scale: 0.3 ms at the bottom, 1 s at the top. Gaps are scans with no answer. */
+function spark(history, big) {
+  const pts = (history || []).slice(-40);
+  if (pts.length < 2 || pts.every(p => p[1] == null)) return big ? '<p class="sub">Not enough scans yet</p>' : "";
+  const w = 80, h = big ? 64 : 24, pad = 3;
+  const y = ms => h - pad - (h - pad * 2) * Math.min(1, Math.max(0, Math.log10(Math.max(ms, .3) / .3) / Math.log10(1000 / .3)));
+  const step = w / (pts.length - 1);
+  let line = "", area = "", run = [];
+  const flush = () => {
+    if (run.length > 1) area += `M${run[0][0]} ${h}` + run.map(([x, v]) => `L${x} ${v}`).join("") + `L${run[run.length - 1][0]} ${h}Z`;
+    run = [];
+  };
+  const misses = [];
+  pts.forEach(([, ms], i) => {
+    const x = +(i * step).toFixed(1);
+    if (ms == null) { flush(); misses.push(x); return; }
+    const v = +y(ms).toFixed(1);
+    line += (run.length ? "L" : "M") + x + " " + v + (run.length ? "" : "h.01");
+    run.push([x, v]);
+  });
+  flush();
+  return `<svg class="spark${big ? " big" : ""}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">` +
+    (big ? `<path class="area" d="${area}"/>` : "") + `<path d="${line}"${big ? ' pathLength="1"' : ""}/>` +
+    misses.map(x => `<line class="miss" x1="${x}" x2="${x}" y1="${h - 2.5}" y2="${h}"/>`).join("") + "</svg>";
+}
+
+/* ---------- the "i" popover ---------- */
+let popFor = null, pinned = false;
+function showTip(button, pin) {
+  const text = TIPS[button.dataset.tip];
+  const value = typeof text === "function" ? text() : text || "";
+  if (popFor && popFor !== button) popFor.setAttribute("aria-expanded", "false");
+  pop.innerHTML = button.dataset.tip === "keys" ? value.split("\n").join("<br>") : esc(value).split("\n").join("<br>");
+  popFor = button;
+  pinned = !!pin;
+  button.setAttribute("aria-expanded", "true");
+  const r = button.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  const left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+  const top = r.top - h - 10 < 8 ? r.bottom + 10 : r.top - h - 10;
+  pop.style.left = left + "px";
+  pop.style.top = top + "px";
+  pop.classList.add("show");
+}
+function hideTip() {
+  if (popFor) popFor.setAttribute("aria-expanded", "false");
+  popFor = null;
+  pinned = false;
+  pop.classList.remove("show");
+}
+document.addEventListener("click", event => {
+  const button = event.target.closest(".info");
+  if (button) {
+    event.stopPropagation();
+    if (popFor === button && pinned) hideTip(); else showTip(button, true);
+    return;
+  }
+  if (!event.target.closest(".drop")) closeMenu();
+  hideTip();
+}, true);
+document.addEventListener("mouseover", event => {
+  const button = finePointer && event.target.closest(".info");
+  if (button && !pinned) showTip(button, false);
+});
+document.addEventListener("mouseout", event => {
+  if (finePointer && !pinned && event.target.closest(".info")) hideTip();
+});
+document.addEventListener("focusin", event => { if (event.target.matches(".info")) showTip(event.target, false); });
+document.addEventListener("focusout", event => { if (event.target.matches(".info") && !pinned) hideTip(); });
+addEventListener("scroll", () => hideTip(), {passive: true});

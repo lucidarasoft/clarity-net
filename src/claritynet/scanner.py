@@ -1,0 +1,428 @@
+# ClarityNet by LucidaraSoft (https://lucidarasoft.com)
+# Author: Oshan Pitigala
+# SPDX-License-Identifier: Apache-2.0
+"""The scan itself, run in the background, plus the made-up devices of --demo."""
+
+import ipaddress
+import random
+import socket
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout, as_completed
+
+from . import __build__, __version__
+from .actions import desktop_notify, startup_enabled
+from .devices import away_device, describe
+from .names import DhcpListener, NameLookups
+from .store import KIND_NAMES, SAVE_EVERY, Store
+from .system import (MAX_ADDRESSES, SERVICES, SYSTEM, ScanError, default_gateways, interface_details, knock, link_type,
+                     local_ip, neighbours, nudge, online, ping, worker_count)
+from .vendors import VENDORS
+
+FIND_FOR = 120          # a "Find it" watch ends after this many seconds
+FIND_EVERY = 2          # and checks the devices this often
+FIND_MISSES = 2         # checks in a row with no answer before a device counts as gone
+JOIN_SCAN_GAP = 60      # a device that joins starts a scan, at most once in this many seconds
+INTERNET_WAIT = 3       # at the end of a scan, the internet answers get at most this many more seconds
+
+
+def note_round(state, targets, replies, seen, misses):
+    """One "Find it" check. A device that answered before and then misses FIND_MISSES checks in a row is
+    "gone"; a gone device that answers again is "back"."""
+    for key in targets:
+        if key in replies:
+            if key in state["gone"] and key not in state["back"]:
+                state["back"].append(key)
+            seen.add(key)
+            misses[key] = 0
+        elif key in seen:
+            misses[key] = misses.get(key, 0) + 1
+            if misses[key] >= FIND_MISSES and key not in state["gone"]:
+                state["gone"].append(key)
+
+
+def answer(job):
+    """The result of a side job of the scan, or None when it isn't there in time (or wasn't started)."""
+    try:
+        return job.result(timeout=INTERNET_WAIT) if job else None
+    except FuturesTimeout:
+        return None
+
+
+def find_network(chosen=None):
+    """Work out which range to scan and who the router is."""
+    me = local_ip()
+    prefix, mac, adapter = interface_details(me) if me else (None, "", "")
+    trimmed = False
+    if chosen:
+        net = chosen
+    elif not me:
+        raise ScanError("This computer isn't connected to a network. Join your Wi-Fi, then scan again.")
+    else:
+        net = ipaddress.ip_network(f"{me}/{prefix or 24}", strict=False)
+        if not net.is_private:
+            raise ScanError(f"This computer has a public address ({me}), so there is no home network around it "
+                            "to scan. If that's wrong, start the script with --subnet, "
+                            "for example --subnet 192.168.1.0/24.")
+        if net.num_addresses > MAX_ADDRESSES:     # a big office network: stay close to home
+            net, trimmed = ipaddress.ip_network(f"{me}/24", strict=False), True
+    gateway = next((gw for gw in default_gateways() if ipaddress.ip_address(gw) in net), "")
+    return {"net": net, "me": me or "", "mac": mac, "gateway": gateway, "trimmed": trimmed, "link": link_type(adapter)}
+
+
+class Scanner:
+    """Runs scans in the background and keeps the latest result for the dashboard."""
+
+    def __init__(self, subnet=None, demo=False, on_done=None, store=None):
+        self.subnet, self.demo, self.on_done = subnet, demo, on_done
+        self.store = store or Store(None)
+        self.lock = threading.Lock()
+        self.workers = worker_count()
+        self.scanning, self.progress, self.phase = False, 0.0, ""
+        self.scans, self.finished, self.error = 0, None, ""     # finished: wall clock, for the page
+        self._done_at = 0.0                                       # monotonic, for the schedule
+        self.network, self.devices = {}, []
+        self.internet = {"online": None, "target": "", "ms": None}   # see _scan
+        self.hearing = False                                      # listening for devices that join
+        self.started = round(time.time())                         # when this program started, for "Running since"
+        self.finding, self._find_stop = None, threading.Event()   # the "Find it" watch, see find()
+
+    def listen(self):
+        """Hear the names devices give themselves as they join (not in the demo)."""
+        if not self.demo:
+            self.hearing = DhcpListener(self._heard).start()
+
+    def _heard(self, mac, name, system):
+        """A device said its name while joining. One the last scan didn't find here starts a scan, so it
+        shows up (with its name, and a "joined" or "back" alert) within seconds, background scans or not."""
+        here = self.store.heard(mac, name, system)
+        with self.lock:
+            if self.finding and not self.finding["over"] and mac not in self.finding["heard"]:
+                self.finding["heard"].append(mac)
+            due = not here and self.scans and time.monotonic() - self._done_at >= JOIN_SCAN_GAP
+        if due:
+            self.start()
+
+    def find(self, on):
+        """Start or stop "Find it": check the devices that are here every few seconds, to spot the one a
+        person turns off and on again. Scheduled scans wait meanwhile, so that is not logged as leaving."""
+        with self.lock:
+            self._find_stop.set()                 # ends a watch that is still running
+            self.finding = None
+            if not on:
+                return
+            stop = self._find_stop = threading.Event()
+            targets = {device["mac"] or device["ip"]: device["ip"] for device in self.devices
+                       if not device["self"] and not device["gateway"] and device["ip"]}
+            state = self.finding = {"until": round(time.time()) + FIND_FOR, "watching": len(targets),
+                                    "gone": [], "back": [], "heard": [], "over": False}
+        threading.Thread(target=self._watch, args=(stop, state, targets), daemon=True).start()
+
+    def _watch(self, stop, state, targets):
+        deadline, seen, misses, step = time.monotonic() + FIND_FOR, set(), {}, 0
+        while time.monotonic() < deadline:
+            replies = self._find_round(targets, step)
+            with self.lock:
+                if stop.is_set():
+                    return
+                note_round(state, targets, replies, seen, misses)
+            step += 1
+            if stop.wait(max(0.0, min(FIND_EVERY, deadline - time.monotonic()))):
+                return
+        with self.lock:
+            state["over"] = True
+
+    def _find_round(self, targets, step):
+        """The keys of the devices that answer a ping right now."""
+        if self.demo:                             # the demo plays it out: one device goes, comes back and says its name
+            if step == 6:
+                self._heard(DEMO_FIND, "Galaxy-Tab-S9", "Android 14")
+            return set(targets) - ({DEMO_FIND} if 2 <= step <= 5 else set())
+        if not targets:
+            return set()
+        with ThreadPoolExecutor(max_workers=min(self.workers, len(targets))) as pool:
+            return {key for key, reply in zip(targets, pool.map(ping, targets.values())) if reply}
+
+    def start(self):
+        """Begin a scan unless one is already running."""
+        with self.lock:
+            if self.scanning:
+                return False
+            self.scanning, self.progress, self.phase = True, 0.0, "Getting ready"
+        threading.Thread(target=self.run, daemon=True).start()
+        return True
+
+    def run(self):
+        """One complete scan. Never raises; problems end up in `self.error`."""
+        self.scanning = True
+        found, error = None, ""
+        try:
+            found = self._demo_scan() if self.demo else self._scan()
+        except ScanError as problem:
+            error = str(problem)
+        except Exception as problem:              # keep the dashboard alive whatever happens
+            error = f"Something unexpected stopped the scan ({type(problem).__name__}: {problem})."
+        with self.lock:
+            now = time.time()
+            if found is not None:
+                if self.demo and not self.scans:
+                    self._demo_seed(found, now)
+                fresh = self.store.seen(found, now, self.network.get("cidr", ""))
+                self.devices = found
+                self._alert(fresh)
+            self.error, self.finished, self.progress = error, now, 1.0
+            self._done_at = time.monotonic()
+            self.scans += 1
+            self.scanning = False
+        if self.on_done:
+            self.on_done(self)
+
+    def _alert(self, fresh):
+        """Desktop notifications for new devices and for devices someone chose to watch."""
+        if self.demo or not self.store.settings.get("notify"):
+            return
+        joined = [self.store.name(key) for _, key, what in fresh if what == "joined"]
+        if joined:
+            desktop_notify("New device on your network" if len(joined) == 1 else f"{len(joined)} new devices on your network",
+                           ", ".join(joined))
+        for _, key, what in [e for e in fresh if e[2] in ("back", "left") and self.store.get(e[1]).get("watch")][:3]:
+            desktop_notify(f"{self.store.name(key)} {'came online' if what == 'back' else 'went away'}", "ClarityNet")
+
+    def schedule(self):
+        """Scan in the background every few minutes when that is turned on, so alerts arrive with no page open."""
+        while True:
+            time.sleep(2)
+            self.store.flush(SAVE_EVERY)
+            every = self.store.settings.get("every") or 0
+            finding = self.finding is not None and not self.finding["over"]
+            if every and not self.scanning and not finding and self.scans and time.monotonic() - self._done_at >= every:
+                self.start()
+
+    def snapshot(self):
+        """Everything the dashboard needs, as plain data."""
+        with self.lock:
+            store = self.store
+            devices = [describe(device, store.get(device["mac"] or device["ip"])) for device in self.devices]
+            if self.finished:
+                present = {device["key"] for device in devices}
+                devices += [describe(away_device(rec), rec)
+                            for _, rec in store.away(present, time.time(), self.network.get("cidr", ""))]
+            internet, target = dict(self.internet), store.settings["internet"]
+            if internet["target"] != target:      # the check was turned off or changed since the last scan
+                internet.update(target=target, ms=None)
+            return {
+                "scanning": self.scanning, "progress": round(self.progress, 3), "phase": self.phase,
+                "scan": self.scans, "finished": self.finished, "error": self.error,
+                "network": dict(self.network), "internet": internet, "vendors": bool(VENDORS) or self.demo, "demo": self.demo, "hearing": self.hearing, "started": self.started,
+                "find": None if self.finding is None else {k: list(v) if isinstance(v, list) else v for k, v in self.finding.items()},
+                "kinds": list(KIND_NAMES), "devices": devices, "events": store.recent(),
+                "settings": dict(store.settings), "platform": SYSTEM,
+                "startup": None if self.demo else startup_enabled(), "data": store.facts(),
+                "version": __version__, "build": __build__,           # saved reports record which build made them
+            }
+
+    def _step(self, progress, phase=None):
+        self.progress = progress
+        if phase:
+            self.phase = phase
+
+    def _scan(self):
+        self._step(0.02, "Finding your network")
+        found = find_network(self.subnet)
+        net, me, gateway = found["net"], found["me"], found["gateway"]
+        hosts = [str(host) for host in net.hosts()]
+        self.network = {"cidr": str(net), "self": me, "gateway": gateway,
+                        "hosts": len(hosts), "trimmed": found["trimmed"], "link": found["link"]}
+
+        # Meanwhile: is the internet there (the system's own check, which sends nothing), and, only when the
+        # person turned the internet check on, how fast the address they chose answers a ping.
+        target = self.store.settings["internet"]
+        side = ThreadPoolExecutor(max_workers=2)
+        said, reply = side.submit(online), side.submit(ping, target) if target else None
+        side.shutdown(wait=False)
+
+        # 1. Ping everything. Devices that answer are "responding"; the rest may still show up
+        #    below, because trying to reach them makes the system learn their hardware address.
+        nudge(hosts)
+        self._step(0.05, f"Pinging {len(hosts)} addresses")
+        replies = {}
+        with ThreadPoolExecutor(max_workers=self.workers) as pool:
+            for count, (ip, took) in enumerate(zip(hosts, pool.map(ping, hosts)), 1):
+                if took is not None:
+                    replies[ip] = took
+                self._step(0.05 + 0.6 * count / len(hosts))
+
+        # 2. Sleeping phones can take a second or two to show up, so knock once more and wait.
+        self._step(0.67, "Waiting for quiet devices")
+        nudge(hosts)
+        lookups = NameLookups()
+        lookups.browse(hosts, me)
+        early = neighbours(net)
+        lookups.start((set(early) | set(replies)) - {me})
+        for beat in range(1, 9):
+            time.sleep(0.25)
+            self._step(0.67 + 0.02 * beat)
+        table = neighbours(net) or early
+
+        # 3. Names, and one knock on each well-known door to see what every device offers.
+        self._step(0.85, "Asking devices what they are")
+        others = (set(table) | set(replies)) - {me}
+        lookups.start(others)
+        began = time.monotonic()
+        doors = self._knock(others)
+        names = lookups.wait(max(0.3, 2.5 - (time.monotonic() - began)))
+        table.update(neighbours(net))             # devices that only answered multicast DNS or UPnP
+        heard = {ip for ip in set(lookups.bonjour) | set(lookups.upnp) if ipaddress.ip_address(ip) in net}
+
+        addresses = set(table) | set(replies) | heard
+        if me and ipaddress.ip_address(me) in net:
+            addresses.add(me)
+        router_mac = table.get(gateway, "")
+        devices = []
+        for ip in sorted(addresses, key=ipaddress.ip_address):
+            mac = found["mac"] if ip == me else table.get(ip, "")
+            via = ("ping" if ip in replies else "tcp" if ip in doors
+                   else "mdns" if ip in lookups.mdns or ip in heard else "")
+            if mac and mac == router_mac and ip not in (gateway, me) and not via:
+                continue                          # the router speaking for an address nobody uses
+            took, ttl = replies.get(ip) or (doors[ip]["ms"] if ip in doors else None, 0)
+            devices.append({
+                "ip": ip, "mac": mac, "host": socket.gethostname() if ip == me else names.get(ip, ""),
+                "model": lookups.upnp.get(ip, {}).get("model", ""),
+                "ms": took, "ttl": ttl, "via": via, "responding": bool(via) or ip == me,
+                "ports": sorted(doors.get(ip, {}).get("open", [])),
+                "self": ip == me, "gateway": ip == gateway, "link": found["link"] if ip == me else "",
+            })
+        pinged = answer(reply)
+        self.internet = {"online": True if pinged else answer(said), "target": target, "ms": pinged[0] if pinged else None}
+        return devices
+
+    def _knock(self, addresses):
+        """Which well-known services answer where: {ip: {"open": [ports], "ms": fastest answer}}.
+        An address only appears if it answered at all, even just to say no."""
+        doors = {}
+        jobs = [(ip, port) for port in SERVICES for ip in sorted(addresses)]
+        if not jobs:
+            return doors
+        with ThreadPoolExecutor(max_workers=self.workers) as pool:
+            futures = {pool.submit(knock, ip, port): (ip, port) for ip, port in jobs}
+            try:
+                for count, future in enumerate(as_completed(futures, timeout=8), 1):
+                    ip, port = futures[future]
+                    state, took = future.result()
+                    if state:
+                        door = doors.setdefault(ip, {"open": [], "ms": took})
+                        door["ms"] = min(door["ms"], took)
+                        if state == "open":
+                            door["open"].append(port)
+                    self._step(0.85 + 0.13 * count / len(jobs))
+            except FuturesTimeout:                     # a very busy network: keep what we have
+                for future in futures:
+                    future.cancel()
+        # A secure page (443) but no plain one (80): the quick knock on 80 may just have been too slow.
+        # Ask once more, slowly, so the web link opens as http and without a certificate warning.
+        recheck = [ip for ip, door in doors.items() if 443 in door["open"] and 80 not in door["open"]]
+        if recheck:
+            with ThreadPoolExecutor(max_workers=min(8, len(recheck))) as pool:
+                for ip, (state, _) in zip(recheck, pool.map(lambda ip: knock(ip, 80, timeout=2), recheck)):
+                    if state == "open":
+                        doors[ip]["open"].append(80)
+        return doors
+
+    def _demo_seed(self, found, now):
+        """Give the demo a past: answer-time history, some devices marked known, one that left."""
+        rng = random.Random(7)
+        for device in found:
+            rec = self.store.devices.setdefault(device["mac"], {})
+            if device["ip"].endswith((".27", ".50", ".52")):
+                rec["link"] = "cable"                   # set by hand: the scanner can't see cables
+            rec.update(first_seen=round(now - rng.randint(2, 40) * 86400), net="192.168.1.0/24",
+                       known=not device["ip"].endswith((".60", ".71")))
+            if not rec["known"]:
+                rec.update(new=True, first_seen=round(now - 3600))
+            base = device["ms"]
+            rec["history"] = [[round(now - (30 - i) * 60),
+                               None if (base is None and rng.random() < .8) or rng.random() < .06
+                               else round((base or 20) * rng.lognormvariate(0, .35), 1)] for i in range(30)]
+        self.store.devices["4e:11:9c:20:aa:01"] = {
+            "first_seen": round(now - 9 * 86400), "last_seen": round(now - 3 * 3600), "ip": "192.168.1.88",
+            "mac": "4e:11:9c:20:aa:01", "host": "Old-Laptop.local", "net": "192.168.1.0/24", "known": True,
+            "history": [[round(now - (30 - i) * 60), None] for i in range(30)]}
+        self.store.devices["f6:1b:2c:9d:40:7e"].update(watch=True, note="Sam's phone")
+        groups = {".24": "Living room", ".27": "Living room", ".80": "Living room", ".63": "Bedroom", ".40": "Kitchen",
+                  ".41": "Kitchen", ".45": "Office", ".50": "Office", ".52": "Office", ".31": "Family", ".34": "Family"}
+        clock = time.localtime(now)
+        midnight = now - (clock.tm_hour * 3600 + clock.tm_min * 60 + clock.tm_sec)
+        for device in found:
+            rec = self.store.devices[device["mac"]]
+            ending = "." + device["ip"].rsplit(".", 1)[1]
+            if ending in groups:
+                rec["group"] = groups[ending]
+            if ending in (".31", ".34", ".60"):           # people's things come and go
+                stays = []
+                for day in range(7, -1, -1):
+                    base = midnight - day * 86400
+                    windows = ((6.5, 8.7), (17.4, 23.4)) if ending != ".60" else ((19, 21.5),) if day in (1, 4) else ()
+                    for start, end in windows:
+                        a = base + (start + rng.uniform(-.4, .4)) * 3600
+                        b = min(now, base + (end + rng.uniform(-.4, .4)) * 3600)
+                        if b > a:
+                            stays.append([round(a), round(b)])
+                if ending != ".60":
+                    stays.append([round(now - 2400), round(now)])
+                rec["sessions"] = stays
+            elif ending == ".71":
+                rec["sessions"] = [[round(now - 3600), round(now)]]
+            else:
+                rec["sessions"] = [[round(now - 7 * 86400), round(now)]]
+        self.store.devices["4e:11:9c:20:aa:01"]["sessions"] = [
+            [round(midnight - day * 86400 + 9 * 3600), round(min(now - 3 * 3600, midnight - day * 86400 + 17 * 3600))]
+            for day in range(6, -1, -1) if midnight - day * 86400 + 9 * 3600 < now - 3 * 3600]
+        self.store.devices["4e:11:9c:20:aa:01"]["group"] = "Office"
+        self.store.events = [[round(now - 2 * 86400), "f6:1b:2c:9d:40:7e", "left"],
+                             [round(now - 2 * 86400 + 5400), "f6:1b:2c:9d:40:7e", "back"],
+                             [round(now - 3 * 3600), "4e:11:9c:20:aa:01", "left"],
+                             [round(now - 3600), "00:09:bf:3e:52:c7", "joined"],
+                             [round(now - 3600), "9a:be:07:c3:11:f0", "joined"],
+                             [round(now - 1500), "ce:44:19:a0:5b:22", "left"],
+                             [round(now - 600), "ce:44:19:a0:5b:22", "back"]]
+
+    def _demo_scan(self):
+        """Made-up devices, for trying out the dashboard without touching the network."""
+        self.network = {"cidr": "192.168.1.0/24", "self": "192.168.1.23", "gateway": "192.168.1.1",
+                        "hosts": 254, "trimmed": False}
+        for phase, start, end in (("Pinging 254 addresses", 0.05, 0.65), ("Waiting for quiet devices", 0.67, 0.83),
+                                  ("Asking devices what they are", 0.85, 0.99)):
+            for beat in range(8):
+                self._step(start + (end - start) * beat / 7, phase)
+                time.sleep(0.16)
+        target = self.store.settings["internet"]
+        self.internet = {"online": True, "target": target, "ms": round(random.uniform(11, 19), 1) if target else None}
+        rows = DEMO + (DEMO_VISITOR if self.scans % 2 else [])
+        return [{"ip": f"192.168.1.{last}", "mac": mac, "host": host, "vendor": maker, "ms": took, "ttl": ttl,
+                 "via": "" if took is None else "ping" if ttl else "tcp", "ports": ports,
+                 "responding": took is not None or last == 23, "self": last == 23, "gateway": last == 1,
+                 "link": "wifi" if last == 23 else "", "model": DEMO_MODELS.get(last, "")}
+                for last, mac, host, maker, took, ttl, ports in sorted(rows)]
+
+
+DEMO = [    # address ending, hardware address, name, maker, answer time (None = quiet), ping TTL, open ports
+    (1,  "00:04:0e:5a:1c:90", "fritz.box",                "AVM GmbH",               1.8,   64,  [80, 443]),
+    (23, "a4:83:e7:3b:77:10", "studio-macbook.local",     "Apple",                  None,  0,   []),
+    (24, "00:0e:58:a2:6f:04", "Sonos-Living-Room.local",  "Sonos",                  4.2,   64,  [1400]),
+    (27, "b0:a7:37:c1:08:5d", "roku-ultra.lan",           "Roku",                   6.1,   64,  [8060]),
+    (31, "f6:1b:2c:9d:40:7e", "Sams-iPhone.local",       "",                       12.4,  0,   [62078]),
+    (34, "ce:44:19:a0:5b:22", "Pixel-8.lan",              "",                       None,  0,   []),
+    (40, "00:17:88:6b:e3:19", "hue-bridge.lan",           "Philips Lighting BV",    2.2,   64,  [80, 443]),
+    (41, "24:0a:c4:7d:10:b8", "shelly-plug-kitchen.lan",  "Espressif",              9.7,   255, [80]),
+    (45, "3c:2a:f4:1a:2b:3c", "BRW3C2AF41A2B3C.lan",      "Brother Industries",     140.0, 255, [80, 631, 9100]),
+    (50, "00:11:32:d4:90:6a", "nas.lan",                  "Synology Incorporated",  0.9,   64,  [22, 80, 443, 445]),
+    (52, "d8:3a:dd:05:e7:41", "raspberrypi.lan",          "Raspberry Pi Trading",   1.4,   64,  [22]),
+    (60, "00:09:bf:3e:52:c7", "",                         "Nintendo",               None,  0,   []),
+    (63, "44:65:0d:b9:27:e0", "echo-dot-bedroom.lan",     "Amazon Technologies",    5.5,   64,  []),
+    (71, "9a:be:07:c3:11:f0", "",                         "",                       None,  0,   []),
+    (80, "3c:5a:b4:66:0c:9f", "Chromecast-Ultra.local",   "Google",                 3.3,   64,  [8009]),
+]
+DEMO_FIND = "9a:be:07:c3:11:f0"   # the unnamed device the demo's "Find it" finds
+DEMO_MODELS = {1: "AVM FRITZ!Box 7590", 24: "Sonos One", 27: "Roku Ultra", 50: "Synology DS220+"}   # what UPnP told
+DEMO_VISITOR = [(96, "ea:52:7b:08:d1:36", "Guest-iPad.local", "", 8.0, 0, [62078])]

@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "claritynet"
+dynamic = ["version"]
+description = "See every device on your network and know which one is which. Private: no account, no cloud."
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = []
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Oshan Pitigala" }]
+keywords = ["network", "scanner", "lan", "wifi", "devices", "dashboard"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Web Environment",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Networking :: Monitoring",
+]
+
+[project.urls]
+Homepage = "https://lucidarasoft.com"
+Repository = "https://github.com/lucidarasoft/clarity-net"
+Issues = "https://github.com/lucidarasoft/clarity-net/issues"
+
+[project.scripts]
+claritynet = "claritynet.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "claritynet.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+claritynet = ["web/*", "web/fonts/*"]

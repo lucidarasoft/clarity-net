@@ -1,0 +1,307 @@
+# ClarityNet by LucidaraSoft (https://lucidarasoft.com)
+# Author: Oshan Pitigala
+# SPDX-License-Identifier: Apache-2.0
+"""The local web server behind the dashboard, the page itself (from web/), and the terminal list."""
+
+import base64
+import errno
+import functools
+import hashlib
+import ipaddress
+import json
+import random
+import re
+import socket
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from .actions import desktop_notify, open_on_computer, probe, set_startup, wake
+from .store import CLEAN
+from .system import ScanError
+from .vendors import download_vendors
+
+WEB = Path(__file__).with_name("web")
+CSS_FILES = ("base.css", "hero.css", "list.css", "views.css", "settings.css", "who.css", "extras.css", "mobile.css")
+JS_FILES = ("core.js", "bar.js", "list.js", "views.js", "detail.js", "radar.js", "settings.js", "who.js", "controls.js")    # one scope, in this order
+MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
+MAX_BODY = 16 * 1024                              # the biggest request the dashboard sends is far smaller
+MAX_READ = 1024 * 1024                            # bigger bodies are still read (and refused), up to this
+
+
+def read_web(name):
+    """One file from web/. `__loader__` also works inside claritynet.pyz, where there is no folder."""
+    return __loader__.get_data(str(WEB / name)).decode("utf-8")
+
+
+@functools.lru_cache(maxsize=1)
+def font_face():
+    """Inter (SIL Open Font License, web/fonts/OFL.txt), Latin letters, weights 400 to 600, inside the
+    page itself: no request to any other site, and saved reports look the same offline."""
+    data = base64.b64encode(__loader__.get_data(str(WEB / "fonts" / "inter-latin.woff2"))).decode("ascii")
+    return ("@font-face{font-family:Inter;font-style:normal;font-weight:400 600;font-display:swap;"
+            f"src:url(data:font/woff2;base64,{data}) format('woff2');"
+            "unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,"
+            "U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}")
+
+
+def page_for(snapshot=None):
+    """The dashboard as one self-contained page: web/index.html with the styles and scripts put inside.
+    With a snapshot baked in it works as a standalone file, no server needed. Read fresh each time,
+    so page edits show on reload."""
+    page = (read_web("index.html")
+            .replace("/*APP_CSS*/", "\n".join([font_face(), *map(read_web, CSS_FILES)]), 1)
+            .replace("/*APP_JS*/", "\n".join(map(read_web, JS_FILES)), 1))
+    baked = "null" if snapshot is None else json.dumps(snapshot).replace("<", "\\u003c")
+    return page.replace("/*SNAPSHOT*/null", baked, 1)
+
+
+def valid_key(key):
+    return isinstance(key, str) and 0 < len(key) <= 64
+
+
+class Handler(BaseHTTPRequestHandler):
+    """The dashboard's API. The running Scanner is `server.scanner` (see DashboardServer)."""
+    server_version = "claritynet"
+
+    def log_message(self, *args):                 # keep the terminal for the device list
+        pass
+
+    @property
+    def scanner(self):
+        return self.server.scanner
+
+    def reply(self, status, body, kind="application/json", headers=()):
+        data = body.encode("utf-8") if isinstance(body, str) else body
+        self.send_response(status)
+        self.send_header("Content-Type", f"{kind}; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        for name, value in headers:
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_json(self, status, value):
+        self.reply(status, json.dumps(value))
+
+    def send_state(self):
+        """The snapshot, with a tag of its content. When the page says it already has that state
+        (X-ClarityNet-Have), answer 204 with no body: an idle dashboard then parses and redraws nothing."""
+        data = json.dumps(self.scanner.snapshot()).encode("utf-8")
+        tag = hashlib.blake2b(data, digest_size=8).hexdigest()
+        if self.headers.get("X-ClarityNet-Have") == tag:
+            self.send_response(204)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+        else:
+            self.reply(200, data, headers=[("X-ClarityNet-Tag", tag)])
+
+    def local_only(self, api=False):
+        """Only this computer's own browser may talk to the scanner: the page must be opened as
+        127.0.0.1 or localhost, and data requests must carry the header the dashboard sends
+        (which other websites cannot add)."""
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+        return host in ("127.0.0.1", "localhost") and (not api or self.headers.get("X-ClarityNet") == "1")
+
+    def read_body(self):
+        """Read the whole request body before any reply. Closing a connection that still holds unread
+        data resets it, and the reset can destroy the reply before the browser reads it."""
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            size = 0
+        self.raw_body = self.rfile.read(size) if 0 < size <= MAX_READ else b""
+
+    def body(self):
+        """The request body as a JSON object; ValueError when it is missing, too big or not an object."""
+        data = json.loads(self.raw_body) if 0 < len(self.raw_body) <= MAX_BODY else None
+        if not isinstance(data, dict):
+            raise ValueError
+        return data
+
+    def ip_of(self, key):
+        """The current address of a device found in the last scan, or ''."""
+        return next((d["ip"] for d in self.scanner.devices if (d["mac"] or d["ip"]) == key), "")
+
+    def do_GET(self):
+        if self.path in ("/", "/index.html") and self.local_only():
+            self.reply(200, page_for(), "text/html")
+        elif self.path == "/api/state" and self.local_only(api=True):
+            self.send_state()
+        elif self.path == "/api/export" and self.local_only(api=True):
+            self.reply(200, page_for(self.scanner.snapshot()), "text/html")     # same file as --save
+        else:
+            self.send_json(404, {"error": "Not found"})
+
+    def do_POST(self):
+        """Run the action for the path. It returns the answer, or None to answer with the new state.
+        ValueError means a bad request (400); ScanError and OSError carry a message for the person (500)."""
+        self.read_body()
+        if not self.local_only(api=True):
+            self.send_json(403, {"error": "Not allowed"})
+            return
+        if self.path == "/api/quit":
+            self.send_json(200, {"ok": True})
+            print("\n  Stopped from the dashboard.\n")
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
+        if self.path not in self.POST:
+            self.send_json(404, {"error": "Not found"})
+            return
+        action, unreadable = self.POST[self.path]
+        try:
+            answer = action(self)
+        except ValueError:
+            self.send_json(400, {"error": unreadable})
+        except (ScanError, OSError) as problem:
+            self.send_json(500, {"error": str(problem)})
+        else:
+            if answer is None:
+                self.send_state()
+            else:
+                self.send_json(200, answer)
+            if self.server.after_change:          # the tray icon shows the new counts (Windows)
+                self.server.after_change()
+
+    # ---- POST actions (listed in POST below) ----
+
+    def scan_now(self):
+        self.scanner.start()
+
+    def settings(self):
+        data, store = self.body(), self.scanner.store
+        was = dict(store.settings)
+        store.configure(data)
+        if data.get("notify") and not was["notify"] and not self.scanner.demo:
+            desktop_notify("Alerts are on", "You will get a notice here when a new or watched device comes or goes.")
+        if store.settings["internet"] and store.settings["internet"] != was["internet"]:
+            self.scanner.start()                  # the internet check was turned on: measure it now
+
+    def clear(self):
+        data = self.body()
+        key = data.get("key")
+        if key is not None and not valid_key(key):
+            raise ValueError
+        self.scanner.store.clear(data.get("what"), key)
+
+    def startup(self):
+        if self.scanner.demo:
+            raise ScanError("Not in the demo.")
+        set_startup(bool(self.body().get("on")), self.server.asked_port)
+
+    def open_on(self):
+        data = self.body()
+        ip = self.ip_of(data.get("key"))
+        if not ip or self.scanner.demo:
+            raise ValueError
+        open_on_computer(ip, data.get("what"))
+        return {"ok": True}
+
+    def ping(self):
+        key = self.body().get("key")
+        ip, cidr = self.ip_of(key), self.scanner.network.get("cidr")
+        if not ip or not cidr or ipaddress.ip_address(ip) not in ipaddress.ip_network(cidr):
+            raise ValueError
+        if self.scanner.demo:                     # made-up answers: the demo addresses may exist on a real network
+            time.sleep(1.2)
+            results = [{"ms": round(random.uniform(2, 30), 1), "how": "ping"} for _ in range(3)]
+        else:
+            results = probe(ip)
+        return {"key": key, "ip": ip, "results": results}
+
+    def makers(self):
+        download_vendors()
+
+    def find(self):
+        self.scanner.find(bool(self.body().get("on")))
+
+    def change(self):
+        """Changes made in the dashboard: rename, retype, mark known, forget, wake."""
+        action, data, store = self.path.rsplit("/", 1)[1], self.body(), self.scanner.store
+        keys = data.get("keys") if action == "known" else [data.get("key")]
+        if not isinstance(keys, list) or not keys or not all(map(valid_key, keys)):
+            raise ValueError
+        if action == "device":
+            store.update(keys[0], {k: data[k] for k in (*CLEAN, "seen") if k in data})
+        elif action == "known":
+            for key in keys:
+                store.update(key, {"known": True})
+        elif action == "forget":
+            store.forget(keys[0])
+        else:
+            mac = store.get(keys[0]).get("mac") or keys[0]
+            if not MAC.fullmatch(mac):
+                raise ValueError
+            cidr = self.scanner.network.get("cidr")
+            wake(mac, str(ipaddress.ip_network(cidr).broadcast_address) if cidr else "")
+
+    UNREADABLE = "That request could not be read."
+    POST = {    # path -> (action, message for a bad request)
+        "/api/scan": (scan_now, UNREADABLE),
+        "/api/settings": (settings, "That setting could not be read."),
+        "/api/clear": (clear, "That could not be cleared."),
+        "/api/startup": (startup, "That setting could not be read."),
+        "/api/open": (open_on, "That can't be opened here."),
+        "/api/ping": (ping, "That device is not on the network right now."),
+        "/api/makers": (makers, UNREADABLE),
+        "/api/find": (find, UNREADABLE),
+        "/api/device": (change, UNREADABLE),
+        "/api/forget": (change, UNREADABLE),
+        "/api/known": (change, UNREADABLE),
+        "/api/wake": (change, UNREADABLE),
+    }
+
+
+def port_answers(port):
+    """True when a program already accepts connections on this port of this computer."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+class DashboardServer(ThreadingHTTPServer):
+    """The dashboard's web server, for this computer only. `scanner` is the running Scanner;
+    `asked_port` is the port the person chose (--port), even when another program had it.
+    Raises OSError when another program has the port. Binding alone can't tell: Windows (and macOS
+    with SO_REUSEADDR) let 127.0.0.1:port bind next to a program listening on 0.0.0.0:port, and
+    would then take its traffic. So first knock on the port; on Windows also hold it exclusively,
+    so no other program can bind next to the dashboard either."""
+
+    def __init__(self, port, scanner, asked_port=None):
+        self.scanner, self.asked_port = scanner, asked_port or port
+        self.after_change = None                  # called after each change (cli: the tray icon's counts)
+        super().__init__(("127.0.0.1", port), Handler)
+
+    exclusive = hasattr(socket, "SO_EXCLUSIVEADDRUSE")     # Windows only
+    if exclusive:
+        allow_reuse_address = False
+
+    def server_bind(self):
+        port = self.server_address[1]
+        if port and port_answers(port):
+            raise OSError(errno.EADDRINUSE, f"port {port} is in use")
+        if self.exclusive:
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def print_devices(scanner):
+    """The same list, as plain text in the terminal."""
+    shot = scanner.snapshot()
+    if shot["error"]:
+        print(f"\n  {shot['error']}")
+        return
+    rows = [device for device in shot["devices"] if not device["away"]]
+    print(f"\n  {len(rows)} device{'' if len(rows) == 1 else 's'} on {shot['network']['cidr']}"
+          f" at {time.strftime('%H:%M:%S')}\n")
+    print(f"  {'IP address':<17}{'Hardware address':<20}{'Status':<15}Name")
+    for device in rows:
+        status = "this computer" if device["self"] else "responding" if device["responding"] else "quiet"
+        maker = f"  ({device['vendor']})" if device["vendor"] and device["vendor"] not in device["name"] else ""
+        new = "  NEW" if device["joined"] else ""
+        print(f"  {device['ip']:<17}{device['mac'] or '-':<20}{status:<15}{device['name']}{maker}{new}")
+    print()

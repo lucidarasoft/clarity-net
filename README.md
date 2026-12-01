@@ -1,0 +1,92 @@
+# ClarityNet
+
+**See every device on your network, and know which one is which.**
+A private network scanner with a live dashboard. Free, open source, and nothing leaves your computer.
+By [LucidaraSoft](https://lucidarasoft.com). *Clarity, engineered.*
+
+<p>
+  <img src="https://raw.githubusercontent.com/lucidarasoft/clarity-net/main/docs/dashboard.png" alt="The ClarityNet dashboard: a radar of devices and the device list" width="72%">
+  <img src="https://raw.githubusercontent.com/lucidarasoft/clarity-net/main/docs/find-it.png" alt="Find it on a phone: a tablet was found and named" width="25%">
+</p>
+
+## Why ClarityNet
+
+- **Private by design.** No account, no cloud, no tracking. Your list stays in one file on your computer.
+- **Names, not numbers.** ClarityNet hears the names phones, TVs and computers give themselves.
+  Still not sure? **Find it**: turn a device's Wi-Fi off and on, and ClarityNet points to it.
+- **A live dashboard.** Radar, device list, who is home when, insights and an activity log.
+- **Alerts.** A desktop notice when a new device joins, or a device you watch comes or goes.
+- **Easy to start.** A Windows installer, or plain Python 3.8 or newer with no other software. Windows, macOS and Linux.
+- **Works offline.** The page loads nothing from the internet. The only download is the optional
+  maker list (1.4 MB, once, when you ask for it).
+
+## Install
+
+**Windows:** download `ClarityNet-Setup-<version>.exe` from the [Releases page](https://github.com/lucidarasoft/clarity-net/releases/latest) and run it.
+It needs no administrator rights. It also offers to let ClarityNet through the firewall; that one step asks
+for administrator approval, and the install finishes either way.
+
+**Any system with Python 3.8 or newer:**
+
+```
+pipx install claritynet
+claritynet
+```
+
+No pipx? `pip install claritynet` works too. Or download the one file (see [Downloads](#downloads)) and run
+`python claritynet-<version>.pyz`. Try it first with made-up devices: `claritynet --demo`.
+
+Only scan networks you own or have permission to scan.
+
+## Use
+
+The dashboard opens in your browser and the program keeps scanning while it runs.
+
+| Command | What it does |
+|---|---|
+| `claritynet` | Scan and open the dashboard |
+| `claritynet --demo` | Try it with made-up devices |
+| `claritynet --every 5` | Scan every 5 minutes in the background (1, 5 or 15; 0 is off) |
+| `claritynet --internet cloudflare` | Also ping the internet with each scan (`google`, an IP address, or `off`, the default) |
+| `claritynet --startup on` | Start quietly when you sign in (`off` to stop) |
+| `claritynet --save report.html` | Scan once and save a report file |
+| `claritynet --port 9000` | Use another port for the dashboard (the default is 8765) |
+| `claritynet --subnet 192.168.1.0/24` | Scan this range (useful when a VPN is on) |
+| `claritynet --help` | Show all options |
+
+Run the same command again to open the page: only one copy runs at a time.
+To stop it, click **Quit** in Settings (the gear).
+
+On Windows, ClarityNet also has an icon in the taskbar's notification area. Hover it for the device count,
+click it to open the page, right-click it to scan now or quit. A small orange dot on it means new devices joined.
+
+## Good to know
+
+- **Allow it through the firewall.** If Windows or macOS asks whether Python may use the network, click
+  **Allow**. That lets ClarityNet hear the names devices give when they join.
+- **Linux:** hearing those names needs administrator rights. Everything else works without them.
+- **Windows SmartScreen** may say it doesn't know the installer yet. Choose **More info**, then **Run anyway**.
+  This goes away once the installer is signed.
+- **Your data** stays in `%LOCALAPPDATA%\claritynet` (Windows), `~/Library/Caches/claritynet` (macOS)
+  or `~/.cache/claritynet` (Linux). Settings shows the exact place.
+
+## Downloads
+
+Every release is on the [Releases page](https://github.com/lucidarasoft/clarity-net/releases/latest), named with its version:
+
+| File | For |
+|---|---|
+| `ClarityNet-Setup-<version>.exe` | Windows: the app with its own Python, Start menu entry and uninstaller |
+| `claritynet-<version>.pyz` | One file, no install: `python claritynet-<version>.pyz` |
+| `claritynet-<version>-py3-none-any.whl` | Installing with pip, offline |
+| `claritynet-<version>.tar.gz` | The source code |
+
+Each release shows its build ID too. ClarityNet shows the same ID in Settings > About.
+
+## Contributing
+
+Bug reports and pull requests are welcome. See [CONTRIBUTING.md](https://github.com/lucidarasoft/clarity-net/blob/main/CONTRIBUTING.md) for building, testing and releases.
+
+## License
+
+Apache License 2.0. See [LICENSE](https://github.com/lucidarasoft/clarity-net/blob/main/LICENSE) and [NOTICE](https://github.com/lucidarasoft/clarity-net/blob/main/NOTICE). Copyright 2026 LucidaraSoft.

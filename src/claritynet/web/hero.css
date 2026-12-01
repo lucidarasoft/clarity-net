@@ -1,0 +1,96 @@
+/* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
+/* ---------- headline and radar ---------- */
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,440px);align-items:center;gap:clamp(24px,6vw,80px);padding:clamp(18px,4vw,44px) 0 clamp(26px,4vw,44px)}
+.count{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 16px;margin:0}
+.count b{font:500 clamp(72px,10vw,120px)/.88 var(--sans);letter-spacing:-.055em;font-variant-numeric:tabular-nums}
+.count span{display:inline-flex;align-items:center;font:500 clamp(22px,2.6vw,30px)/1.1 var(--sans);letter-spacing:-.02em}
+.count.wait b{color:var(--line)}
+/* first run, before any results: what is happening, with a quiet pulse */
+.first{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin:22px 0 0;font-size:15px}
+.first::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--c-dev);animation:breathe 1.6s ease-in-out infinite}
+.first b{font-weight:500}
+.first small{color:var(--muted);font-size:13.5px}
+.stats{display:flex;flex-wrap:wrap;gap:8px 22px;margin:24px 0 0;padding:0;list-style:none;color:var(--muted);font-size:14px}
+.stats li{display:flex;align-items:center;gap:8px}
+.stats b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+.hero-acts{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:28px}
+/* the first-run offer to keep watching, under the buttons */
+.watch-offer{display:flex;margin-top:26px;align-items:center;gap:12px;max-width:460px;padding:10px 8px 10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--panel);box-shadow:0 10px 30px -22px rgba(0,0,0,.35);animation:rise .5s var(--ease) backwards .3s}
+.wo-icon{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:11px;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}
+.watch-offer div{flex:1;min-width:0}
+.watch-offer b{display:flex;align-items:center;font-size:14px;font-weight:600}
+.watch-offer small{display:block;color:var(--muted);font-size:12.5px}
+.wo-x{width:30px;height:30px;box-shadow:none}
+.err{max-width:52ch;margin:18px 0 0;padding:12px 14px;border-radius:10px;background:var(--card);color:var(--ink);font-size:14px}
+
+.dial{position:relative;justify-self:end;width:100%;max-width:440px;margin:0}
+.dial>.info{position:absolute;right:2px;top:2px;z-index:3}
+.scope{position:relative;aspect-ratio:1;--p:0}
+.scope svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.ring{fill:none;stroke:var(--line);stroke-width:1.2;stroke-dasharray:1;stroke-dashoffset:1;animation:draw 1.6s var(--d,0s) var(--ease) forwards}
+.ring.edge{stroke:var(--muted);stroke-opacity:.4}
+.far{fill:none;stroke:var(--muted);stroke-opacity:.45;stroke-width:1.2;stroke-dasharray:2 6;opacity:0;animation:fade 1s .5s ease forwards}
+.ticks{fill:none;stroke:var(--muted);opacity:0;animation:fade 1s .7s ease forwards;--o:.5}
+.marks text{font:500 11.5px var(--sans);fill:var(--muted);text-anchor:middle;paint-order:stroke;stroke:var(--halo);stroke-width:8px;stroke-linejoin:round;opacity:0;animation:fade 1s .9s ease forwards}
+.cross{fill:none;stroke:var(--muted);stroke-width:1.2;opacity:.6}
+.arc{fill:none;stroke:var(--accent);stroke-width:3;stroke-dasharray:var(--p) 100;opacity:0;transition:stroke-dasharray .45s linear,opacity .6s}
+.busy .arc{opacity:1}
+.reset .arc{transition:none}
+.lens{position:absolute;inset:5.3333%;transition:opacity 1.2s}
+.scope.off .lens{opacity:.3}
+.sweep{position:absolute;inset:0;border-radius:50%;transform:rotate(-90deg);opacity:0;animation:fade 1.2s .9s ease forwards;
+  background:conic-gradient(from 90deg,transparent 0deg 285deg,color-mix(in srgb,var(--c-dev) 18%,transparent) 360deg)}
+.sweep::after{content:"";position:absolute;left:50%;top:50%;width:50%;height:1px;margin-top:-.5px;background:linear-gradient(90deg,transparent,var(--accent) 35%)}
+.arm{transition:transform 1.2s var(--ease),opacity .4s}
+.arm.leave{opacity:0}
+.arm.dim{opacity:.16}
+.spoke{stroke:var(--c-dev);stroke-opacity:.24;stroke-width:1;vector-effect:non-scaling-stroke;transition:transform 1s var(--ease),stroke-opacity .2s}
+.quiet .spoke{stroke-dasharray:2 5}
+.node{transition:transform 1s var(--ease)}
+.pop-in,.core{transform-box:fill-box;transform-origin:center}
+.core{fill:var(--c-dev);stroke:var(--bg);stroke-width:2.5;transition:transform .25s var(--ease)}
+.quiet .core{fill:var(--bg);stroke:var(--c-dev);stroke-width:1.6}
+.fresh .core{fill:var(--c-new)}
+.fresh .spoke{stroke:var(--c-new)}
+.you .core,.hub.computer .core{fill:var(--c-you)}
+.you .spoke{stroke:var(--c-you);stroke-opacity:.45}
+.gw .core,.hub.router .core{fill:var(--c-hub)}
+.hub .core{stroke-width:3}
+.blips{position:absolute;inset:0;pointer-events:none}
+.blips i{position:absolute;width:var(--d);height:var(--d);border:1px solid var(--c-dev);border-radius:50%;opacity:0}
+/* each dot's own colour, for its halo */
+.arm{color:var(--c-dev)}
+.arm.you,.hub.computer{color:var(--c-you)}
+.arm.fresh{color:var(--c-new)}
+.arm.gw,.hub.router{color:var(--c-hub)}
+.halo{display:none;fill:none;stroke:currentColor;stroke-width:1.4;pointer-events:none}
+.gw .halo,.hot .halo{display:block}
+#arms.focus .arm:not(.hot):not(.dim){opacity:.38}
+.hit{fill:transparent;cursor:pointer}
+.glyph{color:var(--on);fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.quiet .glyph{color:var(--c-dev)}
+.upright{transition:transform 1.2s var(--ease)}
+.hot .core{transform:scale(1.5)}
+.hot .iconic>.core{transform:scale(1.12)}
+.hot .spoke{stroke-opacity:.75}
+.enter .pop-in{animation:pop .7s var(--ease) backwards;animation-delay:calc(var(--i,0)*45ms + .25s)}
+.enter .spoke{animation:grow .8s var(--ease) backwards;animation-delay:calc(var(--i,0)*45ms + .1s)}
+/* the way to the internet: a line up from the middle, a chip at the top of the dial; Wi-Fi and cable wedges */
+.uplink{stroke:var(--muted);stroke-opacity:.45;stroke-width:1.8;stroke-linecap:round;stroke-dasharray:.1 6}
+.uplink.on{stroke:var(--star-a);stroke-opacity:.9}
+.uplink.bad{stroke:var(--bad);stroke-opacity:.7}
+.inet{position:absolute;left:50%;top:0;z-index:3;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px 0 9px;border:1px solid var(--line);border-radius:99px;background:var(--panel);color:var(--muted);font-size:12.5px;font-weight:500;white-space:nowrap;transform:translate(-50%,-35%);cursor:pointer;transition:color .2s,border-color .2s}
+.inet:hover:not(:disabled){color:var(--ink);border-color:var(--star-a)}
+.inet:disabled{cursor:default}
+.inet.on{color:var(--ink)}
+.inet.on svg{color:var(--star-a)}
+.inet.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,transparent)}
+.sector{fill-opacity:.07;pointer-events:none}
+.sector.wifi{fill:var(--c-wifi)}
+.sector.cable{fill:var(--c-cable)}
+.sector-ico.wifi{color:var(--c-wifi)}
+.sector-ico.cable{color:var(--c-cable)}
+.sector-ico circle{fill:var(--panel);stroke:currentColor;stroke-opacity:.45}
+.tip{position:absolute;z-index:2;left:50%;top:50%;transform:translate(var(--shift,-50%),calc(-100% - 16px));padding:7px 11px 8px;border-radius:8px;background:var(--ink);color:var(--bg);font-size:12px;line-height:1.45;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .15s}
+.tip.show{opacity:1}
+.tip b{display:block;font-weight:500;font-size:13px}

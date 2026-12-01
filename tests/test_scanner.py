@@ -1,0 +1,314 @@
+# ClarityNet by LucidaraSoft (https://lucidarasoft.com)
+# Author: Oshan Pitigala
+# SPDX-License-Identifier: Apache-2.0
+"""scanner.py: finding the network, the scan pipeline (on fakes), the demo, alerts and the schedule."""
+
+import ipaddress
+import time
+import unittest
+from unittest import mock
+
+import support  # noqa: F401  (sandbox and path first)
+import claritynet
+from claritynet import scanner
+from claritynet.scanner import Scanner
+from claritynet.store import Store
+from claritynet.system import ScanError
+
+ROUTER, ME, NAS, PHONE = "192.168.1.1", "192.168.1.2", "192.168.1.3", "192.168.1.4"
+ROUTER_MAC, MY_MAC = "00:04:0e:5a:1c:90", "a4:83:e7:3b:77:10"
+
+
+def no_sleep():
+    """The scanner waits for slow devices and the demo plays out slowly; tests don't wait."""
+    return mock.patch.object(scanner.time, "sleep")
+
+
+class Network(unittest.TestCase):
+    def patched(self, ip, prefix, gateways=(ROUTER,)):
+        return [mock.patch.object(scanner, "local_ip", return_value=ip),
+                mock.patch.object(scanner, "interface_details", return_value=(prefix, MY_MAC, "Wi-Fi")),
+                mock.patch.object(scanner, "default_gateways", return_value=list(gateways)),
+                mock.patch.object(scanner, "link_type", return_value="wifi")]
+
+    def find(self, ip, prefix, chosen=None, gateways=(ROUTER,)):
+        patches = self.patched(ip, prefix, gateways)
+        for patch in patches:
+            patch.start()
+        try:
+            return scanner.find_network(chosen)
+        finally:
+            for patch in patches:
+                patch.stop()
+
+    def test_home_network(self):
+        found = self.find(ME, 24)
+        self.assertEqual((str(found["net"]), found["me"], found["gateway"], found["trimmed"], found["link"]),
+                         ("192.168.1.0/24", ME, ROUTER, False, "wifi"))
+
+    def test_big_network_is_trimmed_to_the_nearest_addresses(self):
+        found = self.find("10.1.2.3", 16, gateways=("10.1.0.1",))
+        self.assertEqual((str(found["net"]), found["trimmed"], found["gateway"]), ("10.1.2.0/24", True, ""))
+
+    def test_unknown_prefix_means_a_slash_24(self):
+        self.assertEqual(str(self.find(ME, None)["net"]), "192.168.1.0/24")
+
+    def test_offline_and_public_address_are_explained(self):
+        with self.assertRaisesRegex(ScanError, "isn't connected"):
+            self.find(None, None)
+        with self.assertRaisesRegex(ScanError, "public address"):
+            self.find("8.8.4.4", 24)
+
+    def test_chosen_range_works_offline(self):
+        found = self.find(None, None, chosen=ipaddress.ip_network("192.168.7.0/24"))
+        self.assertEqual((str(found["net"]), found["me"]), ("192.168.7.0/24", ""))
+
+
+class FakeLookups:
+    """NameLookups without the network: the router names the NAS; the phone answered only multicast DNS."""
+
+    def __init__(self):
+        self.mdns, self.bonjour = {}, {"192.168.1.6": "Sam's iPhone", "10.9.9.9": "Elsewhere"}
+        self.upnp = {NAS: {"model": "Synology DS220+"}}
+
+    def browse(self, addresses, local=""):
+        pass
+
+    def start(self, addresses):
+        pass
+
+    def wait(self, seconds):
+        return {NAS: "nas.lan", "192.168.1.6": "Sam's iPhone"}
+
+
+def fake_ping(ip):
+    return {ROUTER: (1.2, 64), NAS: (0.8, 64), "1.1.1.1": (14.2, 57)}.get(ip)
+
+
+def fake_knock(ip, port, timeout=0.6):
+    if ip == PHONE and port == 62078:
+        return "open", 4.0
+    if ip == NAS and (port == 443 or (port == 80 and timeout == 2)):    # port 80 answers only when asked slowly
+        return "open", 1.0
+    if ip == NAS:
+        return "closed", 0.5
+    return None, None
+
+
+class Pipeline(unittest.TestCase):
+    def scan(self, internet="", said=True):
+        """One scan on fakes. `internet`: the internet check's target; `said`: the system's own internet check.
+        Every address pinged ends up in self.pinged."""
+        self.pinged = []
+
+        def ping(ip):
+            self.pinged.append(ip)
+            return fake_ping(ip)
+        arp = {ROUTER: ROUTER_MAC, NAS: "00:11:32:d4:90:6a", PHONE: "f6:1b:2c:9d:40:7e",
+               "192.168.1.5": ROUTER_MAC}                                     # the router answering for nobody
+        network = {"net": ipaddress.ip_network("192.168.1.0/29"), "me": ME, "mac": MY_MAC, "gateway": ROUTER,
+                   "trimmed": False, "link": "cable"}
+        with no_sleep(), mock.patch.object(scanner, "find_network", return_value=network), \
+                mock.patch.object(scanner, "ping", ping), mock.patch.object(scanner, "knock", fake_knock), \
+                mock.patch.object(scanner, "online", return_value=said), \
+                mock.patch.object(scanner, "neighbours", return_value=arp), mock.patch.object(scanner, "nudge"), \
+                mock.patch.object(scanner, "NameLookups", FakeLookups):
+            sweep = Scanner(store=Store(None))
+            sweep.store.configure({"internet": internet})
+            sweep.run()
+        return sweep, {device["ip"]: device for device in sweep.devices}
+
+    def test_who_is_found_and_how(self):
+        sweep, by_ip = self.scan()
+        self.assertEqual(sweep.error, "")
+        self.assertEqual(list(by_ip), [ROUTER, ME, NAS, PHONE, "192.168.1.6"])        # sorted, the proxy answer dropped
+        self.assertEqual({ip: d["via"] for ip, d in by_ip.items()},
+                         {ROUTER: "ping", ME: "", NAS: "ping", PHONE: "tcp", "192.168.1.6": "mdns"})
+        self.assertTrue(by_ip[ME]["self"] and by_ip[ME]["responding"])
+        self.assertEqual((by_ip[ME]["mac"], by_ip[ME]["link"]), (MY_MAC, "cable"))
+        self.assertTrue(by_ip[ROUTER]["gateway"])
+        self.assertEqual(by_ip[NAS]["host"], "nas.lan")
+        self.assertEqual((by_ip[NAS]["model"], by_ip[ROUTER]["model"]), ("Synology DS220+", ""))
+        self.assertEqual(sweep.network["cidr"], "192.168.1.0/29")
+
+    def test_services_and_slow_web_page_recheck(self):
+        _, by_ip = self.scan()
+        self.assertEqual(by_ip[NAS]["ports"], [80, 443])
+        self.assertEqual((by_ip[PHONE]["ports"], by_ip[PHONE]["ms"]), ([62078], 4.0))
+
+    def test_results_reach_the_store_and_snapshot(self):
+        sweep, _ = self.scan()
+        shot = sweep.snapshot()
+        self.assertEqual(len(shot["devices"]), 5)
+        self.assertEqual((shot["scanning"], shot["progress"], shot["scan"], shot["demo"]), (False, 1.0, 1, False))
+        self.assertIn("00:11:32:d4:90:6a", sweep.store.devices)
+
+
+    def test_internet_check_is_off_by_default_and_pings_nothing_outside(self):
+        sweep, _ = self.scan()
+        self.assertTrue(all(ip.startswith("192.168.1.") for ip in self.pinged))
+        self.assertEqual(sweep.snapshot()["internet"], {"online": True, "target": "", "ms": None})
+
+    def test_internet_check_pings_the_chosen_address_once(self):
+        sweep, _ = self.scan("1.1.1.1", said=None)
+        self.assertEqual(self.pinged.count("1.1.1.1"), 1)
+        self.assertEqual(sweep.snapshot()["internet"], {"online": True, "target": "1.1.1.1", "ms": 14.2})   # an answer means online
+        sweep.store.configure({"internet": "off"})
+        self.assertEqual(sweep.snapshot()["internet"], {"online": True, "target": "", "ms": None})          # the old time goes at once
+
+    def test_no_internet_answer_keeps_what_the_system_said(self):
+        sweep, _ = self.scan("8.8.8.8", said=False)
+        self.assertEqual(sweep.snapshot()["internet"], {"online": False, "target": "8.8.8.8", "ms": None})
+
+
+class Runs(unittest.TestCase):
+    def test_problems_end_up_in_error_and_on_done_still_runs(self):
+        done = []
+        sweep = Scanner(store=Store(None), on_done=done.append)
+        with mock.patch.object(Scanner, "_scan", side_effect=ScanError("No network.")):
+            sweep.run()
+        self.assertEqual((sweep.error, sweep.scanning, done), ("No network.", False, [sweep]))
+        with mock.patch.object(Scanner, "_scan", side_effect=RuntimeError("boom")):
+            sweep.run()
+        self.assertIn("Something unexpected stopped the scan (RuntimeError: boom)", sweep.error)
+
+    def test_start_runs_once_at_a_time(self):
+        sweep = Scanner(store=Store(None))
+        with mock.patch.object(Scanner, "run") as run:
+            self.assertTrue(sweep.start())
+            self.assertFalse(sweep.start())                              # still marked as scanning
+            for _ in range(50):
+                if run.called:
+                    break
+                time.sleep(0.02)
+        run.assert_called_once()
+
+    def test_listen(self):
+        with mock.patch.object(scanner.DhcpListener, "start", return_value=True) as start:
+            sweep = Scanner(store=Store(None))
+            sweep.listen()
+            self.assertTrue(sweep.snapshot()["hearing"])
+            demo = Scanner(demo=True, store=Store(None))
+            demo.listen()
+            self.assertFalse(demo.snapshot()["hearing"])
+        start.assert_called_once()
+
+    def test_a_device_that_joins_starts_a_scan(self):
+        sweep = Scanner(store=Store(None))
+        sweep.scans, sweep._done_at = 1, time.monotonic() - 60
+        with mock.patch.object(sweep, "start") as start, mock.patch.object(sweep.store, "heard", side_effect=[False, True, False]):
+            sweep._heard("f6:1b:2c:9d:40:7e", "Sams-Pixel", "Android 14")                 # new: scan now
+            self.assertEqual(start.call_count, 1)
+            sweep._heard("00:11:32:d4:90:6a", "nas", "")                                  # already here: no scan
+            sweep._done_at = time.monotonic()
+            sweep._heard("ce:44:19:a0:5b:22", "Pixel", "")                                # a scan just finished: wait
+        self.assertEqual(start.call_count, 1)
+
+    def test_demo(self):
+        sweep = Scanner(demo=True, store=Store(None))
+        with no_sleep():
+            sweep.run()
+            first = sweep.snapshot()
+            sweep.run()
+            second = sweep.snapshot()
+        present = [d for d in first["devices"] if not d["away"]]
+        self.assertEqual((len(present), first["demo"], first["startup"], first["error"]), (15, True, None, ""))
+        self.assertEqual((first["version"], first["build"]), (claritynet.__version__, claritynet.__build__))
+        self.assertEqual([d["name"] for d in first["devices"] if d["away"]], ["Old-Laptop"])
+        self.assertTrue(first["events"])
+        self.assertEqual(first["internet"], {"online": True, "target": "", "ms": None})
+        sweep.store.configure({"internet": "google"})
+        with no_sleep():
+            sweep.run()
+        self.assertTrue(11 <= sweep.snapshot()["internet"]["ms"] <= 19)
+        self.assertEqual(len([d for d in second["devices"] if not d["away"]]), 16)          # a guest came
+        self.assertIn("Guest-iPad", [d["name"] for d in second["devices"] if d["joined"]])
+
+
+class Find(unittest.TestCase):
+    def test_gone_and_back(self):
+        state, seen, misses = {"gone": [], "back": []}, set(), {}
+        targets = {"a": "192.168.1.2", "b": "192.168.1.3", "q": "192.168.1.4"}
+        for replies in ({"a", "b"}, {"b"}, {"b"}, {"b"}, {"a", "b"}):         # "q" never answers: it can't count as gone
+            scanner.note_round(state, targets, replies, seen, misses)
+        self.assertEqual(state, {"gone": ["a"], "back": ["a"]})
+        state, seen, misses = {"gone": [], "back": []}, set(), {}
+        for replies in ({"a"}, set(), {"a"}):                                   # one missed answer is not enough
+            scanner.note_round(state, targets, replies, seen, misses)
+        self.assertEqual(state["gone"], [])
+
+    def test_demo_plays_it_out_and_stopping_ends_it(self):
+        sweep = Scanner(demo=True, store=Store(None))
+        with no_sleep():
+            sweep.run()
+        with mock.patch.object(scanner, "FIND_EVERY", 0.01):
+            sweep.find(True)
+            self.assertEqual(sweep.snapshot()["find"]["watching"], 13)              # everyone but this computer and the router
+            deadline = time.monotonic() + 5
+            while not sweep.snapshot()["find"]["heard"] and time.monotonic() < deadline:
+                time.sleep(0.02)
+        found = sweep.snapshot()["find"]
+        self.assertEqual((found["gone"], found["back"], found["heard"]), ([scanner.DEMO_FIND], [scanner.DEMO_FIND], [scanner.DEMO_FIND]))
+        self.assertEqual(sweep.store.get(scanner.DEMO_FIND)["dhcp"], "Galaxy-Tab-S9")
+        sweep.find(False)
+        self.assertIsNone(sweep.snapshot()["find"])
+
+    def test_scheduled_scans_wait_while_finding(self):
+        sweep = Scanner(store=Store(None))
+        sweep.store.settings["every"], sweep.scans = 60, 1
+        sweep.finding = {"over": False}
+        with mock.patch.object(scanner.time, "sleep", side_effect=[None, StopIteration]), \
+                mock.patch.object(scanner.time, "monotonic", return_value=1e9), mock.patch.object(sweep, "start") as start:
+            with self.assertRaises(StopIteration):
+                sweep.schedule()
+        start.assert_not_called()
+
+
+class Alerts(unittest.TestCase):
+    def alerts(self, fresh, notify=True, demo=False, watch=()):
+        store = Store(None)
+        store.settings["notify"] = notify
+        store.devices = {"a": {"label": "TV"}, "b": {"label": "NAS"}, "c": {"label": "Sam's phone"}}
+        for key in watch:
+            store.devices[key]["watch"] = True
+        sweep = Scanner(demo=demo, store=store)
+        with mock.patch.object(scanner, "desktop_notify") as notify_mock:
+            sweep._alert(fresh)
+        return [call.args for call in notify_mock.call_args_list]
+
+    def test_new_devices(self):
+        self.assertEqual(self.alerts([[1, "a", "joined"]]), [("New device on your network", "TV")])
+        self.assertEqual(self.alerts([[1, "a", "joined"], [1, "b", "joined"]]), [("2 new devices on your network", "TV, NAS")])
+
+    def test_watched_devices_only(self):
+        fresh = [[1, "c", "back"], [1, "b", "left"]]
+        self.assertEqual(self.alerts(fresh, watch=["c"]), [("Sam's phone came online", "ClarityNet")])
+        self.assertEqual(self.alerts([[1, "c", "left"]], watch=["c"]), [("Sam's phone went away", "ClarityNet")])
+
+    def test_quiet_when_off_or_demo(self):
+        self.assertEqual(self.alerts([[1, "a", "joined"]], notify=False), [])
+        self.assertEqual(self.alerts([[1, "a", "joined"]], demo=True), [])
+
+
+class Schedule(unittest.TestCase):
+    class Stop(Exception):
+        pass
+
+    def one_round(self, every, since):
+        sweep = Scanner(store=Store(None))
+        sweep.store.settings["every"] = every
+        sweep.scans, sweep._done_at = 1, time.monotonic() - since
+        with mock.patch.object(scanner.time, "sleep", side_effect=[None, self.Stop]), \
+                mock.patch.object(Scanner, "start") as start:
+            with self.assertRaises(self.Stop):
+                sweep.schedule()
+        return start.called
+
+    def test_scans_when_due_only(self):
+        self.assertTrue(self.one_round(every=60, since=61))
+        self.assertFalse(self.one_round(every=60, since=10))
+        self.assertFalse(self.one_round(every=0, since=10_000))
+
+
+if __name__ == "__main__":
+    unittest.main()

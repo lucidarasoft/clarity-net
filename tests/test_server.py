@@ -1,0 +1,254 @@
+# ClarityNet by LucidaraSoft (https://lucidarasoft.com)
+# Author: Oshan Pitigala
+# SPDX-License-Identifier: Apache-2.0
+"""server.py: the page, every API route and its checks, unchanged-state polling and the terminal list."""
+
+import contextlib
+import http.client
+import io
+import json
+import re
+import threading
+import unittest
+from unittest import mock
+
+import support
+from claritynet import scanner as scanner_mod
+from claritynet import server
+from claritynet.scanner import Scanner
+from claritynet.server import DashboardServer
+from claritynet.store import Store
+from claritynet.system import ScanError
+from support import raw_device
+
+NAS = "00:11:32:d4:90:6a"           # a demo device at 192.168.1.50
+
+
+def serve(scanner):
+    """A dashboard server on a free port, in the background. Returns (server, port, its thread)."""
+    dashboard = DashboardServer(0, scanner)
+    thread = threading.Thread(target=dashboard.serve_forever, daemon=True)
+    thread.start()
+    return dashboard, dashboard.server_address[1], thread
+
+
+class Client:
+    def __init__(self, port):
+        self.port = port
+
+    def call(self, method, path, body=None, api=True, headers=None):
+        """(status, headers, raw body). `body` may be a dict (sent as JSON) or bytes."""
+        sent = {"X-ClarityNet": "1"} if api else {}
+        sent.update(headers or {})
+        data = json.dumps(body).encode("utf-8") if isinstance(body, dict) else body
+        if data is not None:
+            sent["Content-Type"] = "application/json"
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request(method, path, body=data, headers=sent)
+            response = conn.getresponse()
+            return response.status, dict(response.getheaders()), response.read()
+        finally:
+            conn.close()
+
+    def post(self, path, body=None):
+        status, _, raw = self.call("POST", path, {} if body is None else body)
+        return status, json.loads(raw)
+
+
+class Api(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.scanner = Scanner(demo=True, store=Store(None))
+        with mock.patch.object(scanner_mod.time, "sleep"):
+            cls.scanner.run()
+        cls.dashboard, port, _ = serve(cls.scanner)
+        cls.client = Client(port)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.dashboard.shutdown()
+        cls.dashboard.server_close()
+
+    def test_page_and_export(self):
+        status, headers, page = self.client.call("GET", "/", api=False)
+        self.assertEqual((status, headers["Content-Type"]), (200, "text/html; charset=utf-8"))
+        self.assertTrue(b"const SNAPSHOT = null;" in page)               # live page: no results baked in
+        status, _, report = self.client.call("GET", "/api/export")
+        self.assertEqual(status, 200)
+        self.assertFalse(b"const SNAPSHOT = null;" in report)
+        self.assertTrue(b'"demo": true' in report)
+
+    def test_only_this_computer_may_ask(self):
+        self.assertEqual(self.client.call("GET", "/", api=False, headers={"Host": "evil.example"})[0], 404)
+        self.assertEqual(self.client.call("GET", "/", api=False, headers={"Host": "localhost:1"})[0], 200)
+        self.assertEqual(self.client.call("GET", "/api/state", api=False)[0], 404)       # no dashboard header
+        self.assertEqual(self.client.call("POST", "/api/scan", {}, api=False)[0], 403)
+        self.assertEqual(self.client.call("GET", "/api/state", headers={"Host": "192.168.1.23"})[0], 404)
+
+    def test_state_is_sent_only_when_it_changed(self):
+        status, headers, raw = self.client.call("GET", "/api/state")
+        tag = headers["X-ClarityNet-Tag"]
+        self.assertEqual((status, json.loads(raw)["demo"]), (200, True))
+        status, _, raw = self.client.call("GET", "/api/state", headers={"X-ClarityNet-Have": tag})
+        self.assertEqual((status, raw), (204, b""))
+        self.client.post("/api/device", {"key": NAS, "note": "changed " + self.id()})
+        status, headers, _ = self.client.call("GET", "/api/state", headers={"X-ClarityNet-Have": tag})
+        self.assertEqual(status, 200)
+        self.assertNotEqual(headers["X-ClarityNet-Tag"], tag)
+
+    def test_bad_requests(self):
+        self.assertEqual(self.client.call("POST", "/api/nope", {})[0], 404)
+        self.assertEqual(self.client.call("GET", "/api/nope")[0], 404)
+        for body in (b"not json", b"[1, 2]", json.dumps({"key": "x" * 20000}).encode()):
+            self.assertEqual(self.client.call("POST", "/api/device", body)[0], 400, body[:20])
+        for body in ({"key": ""}, {"key": 5}, {"key": "x" * 65}, {}):
+            self.assertEqual(self.client.post("/api/device", body), (400, {"error": "That request could not be read."}))
+
+    def test_replies_are_never_lost_when_the_body_is_not_used(self):
+        """A reply sent before the body is read can be destroyed by a connection reset (seen on Windows)."""
+        replies = [self.client.call("POST", path, body)[0] for _ in range(60)
+                   for path, body in (("/api/startup", {"on": True, "padding": "x" * 3000}),
+                                      ("/api/device", json.dumps({"key": "x" * 40000}).encode()))]
+        self.assertEqual(set(replies), {500, 400})
+
+    def test_rename_mark_known_and_forget(self):
+        status, state = self.client.post("/api/device", {"key": NAS, "label": "  Office   NAS ", "kind": "tv", "bogus": 1})
+        nas = next(d for d in state["devices"] if d["key"] == NAS)
+        self.assertEqual((status, nas["name"], nas["kind"]), (200, "Office NAS", "tv"))
+        status, state = self.client.post("/api/known", {"keys": ["9a:be:07:c3:11:f0", "00:09:bf:3e:52:c7"]})
+        self.assertFalse(any(d["new"] for d in state["devices"]))
+        self.assertEqual(self.client.post("/api/known", {"keys": "not a list"})[0], 400)
+        self.scanner.store.devices["ff:00:00:00:00:01"] = {"label": "Gone"}
+        self.client.post("/api/forget", {"key": "ff:00:00:00:00:01"})
+        self.assertNotIn("ff:00:00:00:00:01", self.scanner.store.devices)
+
+    def test_settings_and_clear(self):
+        with mock.patch.object(server, "desktop_notify") as notify:
+            status, state = self.client.post("/api/settings", {"every": 300, "notify": True})
+        self.assertEqual((status, state["settings"]["every"], state["settings"]["notify"]), (200, 300, True))
+        notify.assert_not_called()                                      # the demo sends no desktop alerts
+        self.client.post("/api/settings", {"every": 0, "notify": False})
+        self.assertEqual(self.client.post("/api/clear", {"what": "nonsense"}), (400, {"error": "That could not be cleared."}))
+        self.assertEqual(self.client.post("/api/clear", {"what": "device", "key": 7})[0], 400)
+        status, state = self.client.post("/api/clear", {"what": "history"})
+        self.assertEqual((status, state["data"]["answers"]), (200, 0))
+
+    def test_internet_check_setting(self):
+        with mock.patch.object(self.scanner, "start") as start:
+            status, state = self.client.post("/api/settings", {"internet": "1.1.1.1"})
+            self.assertEqual((status, state["settings"]["internet"], state["internet"]["target"]), (200, "1.1.1.1", "1.1.1.1"))
+            start.assert_called_once_with()                             # turned on: measured at once
+            self.client.post("/api/settings", {"internet": "1.1.1.1", "notify": False})
+            for bad in ("192.168.1.1", "-c 9 1.1.1.1", 7):
+                self.assertEqual(self.client.post("/api/settings", {"internet": bad}), (400, {"error": "That setting could not be read."}))
+            status, state = self.client.post("/api/settings", {"internet": ""})
+        self.assertEqual((status, state["internet"]["target"], start.call_count), (200, "", 1))   # no scan for the same or off
+
+    def test_wake(self):
+        with mock.patch.object(server, "wake") as wake:
+            self.assertEqual(self.client.post("/api/wake", {"key": NAS})[0], 200)
+            self.assertEqual(self.client.post("/api/wake", {"key": "192.168.1.200"})[0], 400)    # no hardware address
+        wake.assert_called_once_with(NAS, "192.168.1.255")
+
+    def test_demo_limits(self):
+        self.assertEqual(self.client.post("/api/startup", {"on": True}), (500, {"error": "Not in the demo."}))
+        self.assertEqual(self.client.post("/api/open", {"key": NAS, "what": "files"})[0], 400)
+        with mock.patch.object(server.time, "sleep"):
+            status, answer = self.client.post("/api/ping", {"key": NAS})
+        self.assertEqual((status, answer["ip"], len(answer["results"])), (200, "192.168.1.50", 3))
+        self.assertEqual(self.client.post("/api/ping", {"key": "no-such-device"})[0], 400)
+
+    def test_scan_and_makers(self):
+        with mock.patch.object(self.scanner, "start") as start:
+            self.assertEqual(self.client.post("/api/scan")[0], 200)
+        start.assert_called_once()
+        with mock.patch.object(server, "download_vendors"):
+            self.assertEqual(self.client.post("/api/makers")[0], 200)
+        with mock.patch.object(server, "download_vendors", side_effect=ScanError("The maker list didn't download.")):
+            self.assertEqual(self.client.post("/api/makers"), (500, {"error": "The maker list didn't download."}))
+
+    def test_terminal_list(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            server.print_devices(self.scanner)
+        text = out.getvalue()
+        self.assertIn("devices on 192.168.1.0/24", text)
+        self.assertIn("this computer", text)
+        self.assertIn("192.168.1.50", text)
+        self.assertNotIn("Old-Laptop", text)                            # away devices are not listed
+
+
+class RealScannerRoutes(unittest.TestCase):
+    """Routes the demo refuses: sign-in start, opening files and the live check."""
+
+    def setUp(self):
+        self.scanner = Scanner(store=Store(None))
+        self.scanner.devices = [raw_device()]
+        self.scanner.network = {"cidr": "192.168.1.0/24"}
+        self.dashboard, port, self.thread = serve(self.scanner)
+        self.dashboard.asked_port = 9000
+        self.client = Client(port)
+        self.addCleanup(self.dashboard.server_close)
+        self.addCleanup(self.dashboard.shutdown)
+
+    def test_startup_keeps_the_chosen_port(self):
+        with mock.patch.object(server, "set_startup") as set_startup:
+            self.assertEqual(self.client.post("/api/startup", {"on": True})[0], 200)
+        set_startup.assert_called_once_with(True, 9000)
+
+    def test_open_and_ping_use_the_device_address(self):
+        with mock.patch.object(server, "open_on_computer") as opened:
+            self.assertEqual(self.client.post("/api/open", {"key": NAS, "what": "files"}), (200, {"ok": True}))
+        opened.assert_called_once_with("192.168.1.50", "files")
+        with mock.patch.object(server, "probe", return_value=[{"ms": 1.0, "how": "ping"}]):
+            self.assertEqual(self.client.post("/api/ping", {"key": NAS})[1]["results"], [{"ms": 1.0, "how": "ping"}])
+
+    def test_changes_tell_the_tray(self):
+        self.dashboard.after_change = mock.Mock()
+        self.addCleanup(setattr, self.dashboard, "after_change", None)
+        self.assertEqual(self.client.post("/api/device", {"key": NAS, "label": "NAS"})[0], 200)
+        self.dashboard.after_change.assert_called_once_with()
+
+    def test_find_starts_and_stops(self):
+        with mock.patch.object(self.scanner, "find") as find:
+            self.assertEqual(self.client.post("/api/find", {"on": True})[0], 200)
+            self.assertEqual(self.client.post("/api/find", {"on": False})[0], 200)
+        self.assertEqual(find.call_args_list, [mock.call(True), mock.call(False)])
+
+    def test_device_outside_the_network_is_not_pinged(self):
+        self.scanner.network = {"cidr": "10.0.0.0/24"}
+        with mock.patch.object(server, "probe") as probe:
+            self.assertEqual(self.client.post("/api/ping", {"key": NAS})[0], 400)
+        probe.assert_not_called()
+
+    def test_quit_stops_the_server(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(self.client.post("/api/quit"), (200, {"ok": True}))
+            self.thread.join(5)
+        self.assertFalse(self.thread.is_alive())                       # serve_forever returned
+        self.assertIn("Stopped from the dashboard", out.getvalue())
+
+
+class Page(unittest.TestCase):
+    def test_page_is_whole_and_offline(self):
+        page = server.page_for({"devices": [], "note": "</script>"})
+        self.assertNotIn("/*APP_CSS*/", page)
+        self.assertNotIn("/*APP_JS*/", page)
+        self.assertNotIn('</script>"', page)                           # the snapshot can't end the script early
+        self.assertIn("font/woff2;base64,", page)
+        self.assertIn('<p class="made-with" id="made-with" hidden></p>', page)   # filled in saved reports only
+        self.assertNotIn("googleapis", page)
+        for name in server.JS_FILES + server.CSS_FILES:
+            self.assertIn("SPDX-License-Identifier: Apache-2.0", server.read_web(name), name)
+
+    def test_every_detail_width_has_a_grid_rule(self):
+        # A saved report has no settings card, so Identity and Activity use c6.
+        css = "".join(server.read_web(name) for name in server.CSS_FILES)
+        widths = set(re.findall(r"\bc\d{1,2}\b", server.read_web("detail.js")))
+        self.assertIn("c6", widths)
+        for cls in widths:
+            self.assertTrue("." + cls + "{grid-column:" in css, cls)
+
+
+if __name__ == "__main__":
+    unittest.main()

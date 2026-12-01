@@ -1,0 +1,312 @@
+# ClarityNet by LucidaraSoft (https://lucidarasoft.com)
+# Author: Oshan Pitigala
+# SPDX-License-Identifier: Apache-2.0
+"""Talking to the operating system: addresses, routes, ping, the ARP table and port knocks."""
+
+import ipaddress
+import platform
+import re
+import socket
+import struct
+import subprocess
+import time
+import uuid
+from pathlib import Path
+
+SYSTEM = platform.system()                      # "Windows", "Darwin" (macOS) or "Linux"
+MAX_ADDRESSES = 1024                            # biggest range one scan will cover (a /22)
+
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)   # Windows: no console flash for child processes
+
+IPV4 = r"(?:\d{1,3}\.){3}\d{1,3}"
+MAC_RE = re.compile(r"(?<![0-9A-Fa-f:-])((?:[0-9A-Fa-f]{1,2}[:-]){5}[0-9A-Fa-f]{1,2})(?![0-9A-Fa-f:-])")
+
+
+class ScanError(Exception):
+    """A problem that is shown to the person as written."""
+
+
+def run(cmd, timeout=6, env=None):
+    """Run a system command quietly. Returns (exit code or None, output text)."""
+    try:
+        done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                              timeout=timeout, env=env, creationflags=NO_WINDOW)
+        return done.returncode, done.stdout.decode(errors="replace").replace("\r", "")
+    except (OSError, subprocess.SubprocessError):
+        return None, ""
+
+
+def norm_mac(raw):
+    """'A4-83-E7-1-2-3' or 'a4:83:e7:1:2:3' -> 'a4:83:e7:01:02:03'."""
+    return ":".join(part.zfill(2) for part in re.split("[:-]", raw.lower()))
+
+
+def is_device_mac(mac):
+    """True for an address that belongs to one device (not broadcast, multicast or empty)."""
+    return mac not in ("00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff") and not int(mac[:2], 16) & 1
+
+
+def is_private_mac(mac):
+    """Phones, tablets and newer laptops invent an address per network; a flag bit gives that away."""
+    return bool(mac) and bool(int(mac[:2], 16) & 2)
+
+
+def mask_to_prefix(mask):
+    return ipaddress.ip_network(f"0.0.0.0/{mask}").prefixlen
+
+
+def local_ip():
+    """The address this computer uses on the local network, or None when offline."""
+    for target in ("8.8.8.8", "10.255.255.255", "192.168.255.255"):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.connect((target, 80))      # UDP: nothing is sent, this only picks a route
+                ip = sock.getsockname()[0]
+        except OSError:
+            continue
+        if not ip.startswith(("127.", "0.")):
+            return ip
+    return None
+
+
+def linux_routes():
+    """Rows of /proc/net/route as (interface, destination, gateway, netmask)."""
+    def address(hexed):
+        return ipaddress.ip_address(socket.inet_ntoa(struct.pack("=I", int(hexed, 16))))
+    routes = []
+    try:
+        lines = Path("/proc/net/route").read_text().splitlines()[1:]
+    except OSError:
+        return routes
+    for line in lines:
+        cols = line.split()
+        if len(cols) >= 8:
+            routes.append((cols[0], address(cols[1]), address(cols[2]), address(cols[7])))
+    return routes
+
+
+def parse_ipconfig(text, ip):
+    """Windows `ipconfig /all` -> (prefix, mac, adapter name). Matches on shapes, not on words,
+    so it works whatever language Windows is set to."""
+    mine = re.compile(r"(?<![\d.])%s(?![\d.])" % re.escape(ip))
+    for block in re.split(r"\n(?=\S)", text):
+        lines = block.splitlines()
+        at = next((i for i, line in enumerate(lines) if mine.search(line)), None)
+        if at is None:
+            continue
+        prefix = None
+        for line in lines[at + 1:at + 4]:
+            mask = re.search(r"\b(255\.\d+\.\d+\.\d+)\b", line)
+            if mask:
+                prefix = mask_to_prefix(mask.group(1))
+                break
+        mac = MAC_RE.search(block)
+        return prefix, norm_mac(mac.group(1)) if mac else "", lines[0].strip().rstrip(":")
+    return None, "", ""
+
+
+def parse_ifconfig(text, ip):
+    """macOS / BSD / Linux `ifconfig` -> (prefix, mac, interface name)."""
+    for block in re.split(r"\n(?=\S)", text):
+        found = re.search(r"inet\s+(?:addr:)?%s\s.*?(?:netmask|Mask:)\s*(0x[0-9a-fA-F]{8}|[\d.]+)" % re.escape(ip), block)
+        if not found:
+            continue
+        mask = found.group(1)
+        prefix = bin(int(mask, 16)).count("1") if mask.startswith("0x") else mask_to_prefix(mask)
+        mac = re.search(r"(?:ether|HWaddr)\s+(\S+)", block)
+        return prefix, norm_mac(mac.group(1)) if mac else "", re.split(r"[:\s]", block, maxsplit=1)[0]
+    return None, "", ""
+
+
+def interface_details(ip):
+    """(prefix length, hardware address, name) of the network interface that owns `ip`."""
+    prefix, mac, name = None, "", ""
+    if SYSTEM == "Windows":
+        prefix, mac, name = parse_ipconfig(run(["ipconfig", "/all"])[1], ip)
+    elif SYSTEM == "Linux":
+        routes = linux_routes()
+        for iface, dest, gateway, mask in routes:
+            try:
+                net = ipaddress.ip_network(f"{dest}/{mask}", strict=False)
+            except ValueError:
+                continue
+            if not int(gateway) and 0 < net.prefixlen < 32 and ipaddress.ip_address(ip) in net:
+                prefix, name = net.prefixlen, iface
+                break
+        name = name or next((r[0] for r in routes if not int(r[1]) and not int(r[3])), "")
+        try:
+            mac = Path(f"/sys/class/net/{name}/address").read_text().strip().lower() if name else ""
+        except OSError:
+            pass
+    if prefix is None and SYSTEM != "Windows":
+        found = parse_ifconfig(run(["ifconfig"])[1], ip)
+        prefix, mac, name = found[0], mac or found[1], name or found[2]
+    if not mac:                                   # last resort: Python's own guess
+        node = uuid.getnode()
+        if not (node >> 40) & 1:                  # that bit set means "made up, not a real card"
+            mac = ":".join(f"{(node >> shift) & 0xff:02x}" for shift in range(40, -8, -8))
+    return prefix, mac, name
+
+
+def link_type(name):
+    """'wifi' or 'cable' for a network adapter, from its name (or the system), '' when it can't tell."""
+    if not name:
+        return ""
+    if SYSTEM == "Linux":
+        return "wifi" if Path(f"/sys/class/net/{name}/wireless").exists() else "cable"
+    if SYSTEM == "Darwin":
+        for block in run(["networksetup", "-listallhardwareports"])[1].split("\n\n"):
+            if re.search(r"Device:\s*%s\b" % re.escape(name), block):
+                return "wifi" if re.search(r"Wi-?Fi|AirPort", block) else "cable"
+    low = name.lower()
+    if re.search(r"wireless|wi-?fi|wlan|802\.11|drahtlos|sans fil", low):
+        return "wifi"
+    if re.search(r"ethernet|\blan\b|thunderbolt|\beth\d|\ben\d", low):
+        return "cable"
+    return ""
+
+
+def default_gateways():
+    """Addresses of the router(s) this computer sends its internet traffic to."""
+    if SYSTEM == "Windows":
+        text = run(["route", "print", "-4", "0.0.0.0"])[1]
+        return re.findall(r"^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(%s)\s" % IPV4, text, re.M)
+    if SYSTEM == "Linux":
+        return [str(gw) for _, dest, gw, mask in linux_routes() if not int(dest) and not int(mask) and int(gw)]
+    return re.findall(r"gateway:\s*(%s)" % IPV4, run(["route", "-n", "get", "default"])[1])
+
+
+def parse_ping(code, text, system=None):
+    """(round-trip ms, reply TTL) from one `ping` run, or None when nothing answered."""
+    system = system or SYSTEM
+    # Windows exits 0 for "Destination host unreachable" too; only a real reply carries a TTL.
+    if code != 0 or (system == "Windows" and "TTL=" not in text.upper()):
+        return None
+    took = re.search(r"[=<]\s*(\d+(?:[.,]\d+)?)\s*ms", text)
+    ttl = re.search(r"ttl[=:]\s*(\d+)", text, re.I)
+    return (round(float(took.group(1).replace(",", ".")), 1) if took else 0.0, int(ttl.group(1)) if ttl else 0)
+
+
+ONLINE = {"internet", "full"}                   # the system's own internet check, Windows and NetworkManager words
+OFFLINE = {"localnetwork", "subnet", "notraffic", "disconnected", "limited", "portal", "none"}
+
+
+def parse_online(text):
+    """True, False, or None when the system can't tell. Windows `Get-NetConnectionProfile` says Internet,
+    LocalNetwork, Subnet, NoTraffic or Disconnected (one line per network); Linux `nmcli networking connectivity`
+    says full, limited, portal, none or unknown."""
+    words = set(text.lower().split())
+    if words & ONLINE:
+        return True
+    if words & OFFLINE:
+        return False
+    return None
+
+
+def online():
+    """Whether this computer reaches the internet, as the system's own check last found (Windows, and Linux
+    with NetworkManager). Asking sends nothing. None where the system doesn't say (macOS)."""
+    if SYSTEM == "Windows":
+        cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command", "(Get-NetConnectionProfile).IPv4Connectivity"]
+    elif SYSTEM == "Linux":
+        cmd = ["nmcli", "-t", "networking", "connectivity"]
+    else:
+        return None
+    code, text = run(cmd, timeout=8)
+    return parse_online(text) if code == 0 else None
+
+
+SERVICES = {    # the well-known doors that get one knock each
+    22: "Remote login (SSH)", 80: "Web page", 443: "Secure web page", 445: "File sharing", 554: "Video stream",
+    631: "Printing", 1400: "Sonos", 3389: "Remote desktop", 5900: "Screen sharing", 7000: "AirPlay",
+    8009: "Chromecast", 8060: "Roku", 8080: "Web page on port 8080", 9100: "Printing", 62078: "iPhone or iPad sync",
+}
+WEB_PAGES = ((80, "http://{}/"), (443, "https://{}/"), (8080, "http://{}:8080/"))
+
+
+def knock(ip, port, timeout=0.6):
+    """Try one TCP connection. Returns ('open' | 'closed', ms taken); 'closed' means the device
+    was there to say no. Silence returns (None, None)."""
+    started = time.perf_counter()
+    try:
+        with socket.create_connection((ip, port), timeout=timeout):
+            state = "open"
+    except ConnectionRefusedError:
+        state = "closed"
+    except (OSError, ValueError):
+        return None, None
+    return state, round((time.perf_counter() - started) * 1000, 1)
+
+
+def ping(ip):
+    """Ping an address once."""
+    if SYSTEM == "Windows":
+        cmd = ["ping", "-n", "1", "-w", "900", ip]
+    elif SYSTEM == "Linux":
+        cmd = ["ping", "-n", "-c", "1", "-W", "1", ip]
+    else:                                         # macOS and the BSDs count -W in milliseconds
+        cmd = ["ping", "-n", "-c", "1", "-W", "900", "-t", "2", ip]
+    return parse_ping(*run(cmd, timeout=5))
+
+
+def nudge(addresses):
+    """Send one empty UDP packet to each address. Nothing needs to answer it: sending is enough
+    to make the operating system look up the hardware address of whoever lives there."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.setblocking(False)
+            for ip in addresses:
+                try:
+                    sock.sendto(b"", (ip, 9))
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
+def parse_arp(text):
+    """Any ARP listing (`arp -a`, `arp -an`, /proc/net/arp) -> {ip: mac}."""
+    table = {}
+    for line in text.splitlines():
+        ip, mac = re.search(IPV4, line), MAC_RE.search(line)
+        if ip and mac and "incomplete" not in line.lower():
+            table[ip.group(0)] = norm_mac(mac.group(1))
+    return table
+
+
+def neighbours(net):
+    """Devices on `net` whose hardware address this computer currently knows: {ip: mac}."""
+    text = ""
+    if SYSTEM == "Linux":
+        try:
+            text = Path("/proc/net/arp").read_text()
+        except OSError:
+            pass
+    if not text:
+        text = run(["arp", "-a"] if SYSTEM == "Windows" else ["arp", "-an"])[1]
+    edges = (net.network_address, net.broadcast_address) if net.prefixlen < 31 else ()
+    found = {}
+    for ip, mac in parse_arp(text).items():
+        try:
+            address = ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        if address in net and address not in edges and is_device_mac(mac):
+            found[ip] = mac
+    return found
+
+
+def worker_count():
+    """How many pings to run at once. macOS allows few open files by default, so raise that first."""
+    if SYSTEM == "Windows":
+        return 96
+    try:
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        want = 2048 if hard == resource.RLIM_INFINITY else min(hard, 2048)
+        if soft < want:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+            soft = want
+        return 96 if soft >= 1024 else 40
+    except (ImportError, ValueError, OSError):
+        return 40
