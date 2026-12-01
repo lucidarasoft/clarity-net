@@ -24,6 +24,8 @@ concurrency:                                    # one release at a time, so two 
 jobs:
   test:
     uses: ./.github/workflows/test.yml
+    with:
+      macos: false                              # the macOS queue can be long; pull requests test macOS
 
   github-release:
     needs: test

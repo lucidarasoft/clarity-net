@@ -124,7 +124,8 @@ def set_startup(on, port=DEFAULT_PORT):
         text = ("[Desktop Entry]\nType=Application\nName=ClarityNet\nComment=See every device on your local network\n"
                 f"Exec={desktop_exec(cmd)}\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n")
     entry.parent.mkdir(parents=True, exist_ok=True)
-    entry.write_text(text, encoding="utf-8", newline="")
+    with entry.open("w", encoding="utf-8", newline="") as file:   # Path.write_text has no newline before 3.10
+        file.write(text)
     return f"Added {entry}"
 
 

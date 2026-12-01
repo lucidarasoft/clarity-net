@@ -5,17 +5,25 @@
 #   every OS (Linux, macOS, Windows) on the newest Python, for real sockets, files and processes;
 #   every supported Python (3.8, 3.9, newest) on Linux, for language and standard library features.
 # CI runs only the command people run locally; every check (run.py, the one-file build ...) is a unit test.
-# Runs on pull requests and on pushes to other branches; release.yml calls it for main.
+# Runs on pull requests (once each, not again for the branch push); release.yml calls it for main.
+# macOS is optional: GitHub's macOS runners can wait in a queue for a long time, so merges don't require it
+# and releases skip it (macos: false). A macOS failure still shows on the pull request.
 name: test
 
 on:
   pull_request:
-  push:
-    branches-ignore: [main]
   workflow_call:
+    inputs:
+      macos:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
+
+concurrency:                                    # a new push to a pull request stops its older run
+  group: test-${{ github.event.pull_request.number || github.run_id }}   # a release never shares a group
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -24,9 +32,7 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-latest, python: "3.x"}        # 3.x: the newest stable Python
-          - {os: macos-latest, python: "3.x"}
           - {os: windows-latest, python: "3.x"}
-          - {os: ubuntu-latest, python: "3.9"}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -35,11 +41,27 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests -v
 
-  # setup-python has no Python 3.8 for the latest Ubuntu (3.8 is past its end of life), so this job runs on
-  # ubuntu-latest inside the official python:3.8 image (Python and git included).
-  linux-python-3-8:
+  macos:                                        # optional, see the top
+    if: github.event_name == 'pull_request' || inputs.macos
+    name: test (macos-latest, 3.x, optional)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - run: python -m unittest discover -s tests -v
+
+  # setup-python has no Python 3.8 or 3.9 for the latest Ubuntu (both are past their end of life), so these
+  # run on ubuntu-latest inside the official python image (Python and git included).
+  linux-old-python:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.8", "3.9"]
     runs-on: ubuntu-latest
-    container: python:3.8
+    container: python:${{ matrix.python }}
     steps:
       - uses: actions/checkout@v4
       - run: python -m unittest discover -s tests -v

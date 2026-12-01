@@ -8,6 +8,7 @@ import io
 import json
 import threading
 import unittest
+from unittest import mock
 
 import support
 from claritynet import store as store_mod
@@ -286,6 +287,11 @@ class File(unittest.TestCase):
         self.assertIn(B, self.path.read_text(encoding="utf-8"))
         store.update(A, {"label": "NAS"})
         self.assertIn("NAS", self.path.read_text(encoding="utf-8"))
+
+    def test_first_scan_is_written_soon_after_the_computer_starts(self):
+        with mock.patch.object(store_mod.time, "monotonic", return_value=5.0):   # the clock counts from boot
+            Store(self.path).seen([found(A)], T, NET)
+        self.assertIn(A, self.path.read_text(encoding="utf-8"))
 
     def test_save_problem_is_explained_and_flush_keeps_going(self):
         blocker = support.SANDBOX / f"file-{self.id()}"
