@@ -38,6 +38,8 @@
 .reset .arc{transition:none}
 .lens{position:absolute;inset:5.3333%;transition:opacity 1.2s}
 .scope.off .lens{opacity:.3}
+.dial.past .scope::after{content:"Not connected";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:6px 12px;border:1px solid var(--line);
+  border-radius:99px;background:var(--panel);font-weight:500;font-size:13px;color:var(--muted);pointer-events:none}
 .sweep{position:absolute;inset:0;border-radius:50%;transform:rotate(-90deg);opacity:0;animation:fade 1.2s .9s ease forwards;
   background:conic-gradient(from 90deg,transparent 0deg 285deg,color-mix(in srgb,var(--c-dev) 18%,transparent) 360deg)}
 .sweep::after{content:"";position:absolute;left:50%;top:50%;width:50%;height:1px;margin-top:-.5px;background:linear-gradient(90deg,transparent,var(--accent) 35%)}

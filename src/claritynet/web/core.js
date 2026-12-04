@@ -41,8 +41,7 @@ const I = {
   power:   glyph(`<path d="M12 3.5v8M7 6.5a7 7 0 1 0 10 0"/>`, 15, 1.8),
   trash:   glyph(`<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5"/>`, 15, 1.8),
   check:   glyph(`<path d="M5 12.5l4.5 4.5L19 7.5"/>`, 16, 2),
-  roomy:   glyph(`<path d="M4 6.5h16M4 12h16M4 17.5h16"/>`, 18, 1.8),
-  dense:   glyph(`<path d="M4 5h16M4 9.7h16M4 14.3h16M4 19h16"/>`, 18, 1.8),
+  sliders: glyph(`<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>`, 18, 1.8),
   gear:    glyph(`<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>`, 19, 1.6),
   close:   glyph(`<path d="M6 6l12 12M18 6L6 18"/>`, 18, 1.8),
   wifi:    glyph(`<path d="M2.5 9.2a13.5 13.5 0 0 1 19 0M5.6 12.6a9 9 0 0 1 12.8 0M8.8 15.9a4.6 4.6 0 0 1 6.4 0"/><circle cx="12" cy="19.2" r="1.3" fill="currentColor" stroke="none"/>`, 14, 1.9),
@@ -60,7 +59,7 @@ const I = {
 const TIPS = {
   net: () => {
     const n = (S && S.network) || {};
-    return [n.self && `This computer: ${n.self}`, n.gateway && `Router: ${n.gateway}`, n.hosts && `Addresses checked: ${n.hosts}`,
+    return [n.cidr && `Range: ${n.cidr}`, n.self && `This computer: ${n.self}`, n.gateway && `Router: ${n.gateway}${n.router ? ` (${n.router})` : ""}`, n.hosts && `Addresses checked: ${n.hosts}`,
             n.trimmed && "The network is bigger than one scan, so only the addresses closest to this computer were checked. Use --subnet to pick another range."]
       .filter(Boolean).join("\n");
   },
@@ -68,6 +67,10 @@ const TIPS = {
     ? "Your router is in the middle. A closer dot answered faster after the router: its answer time minus this computer's time to the router. "
       + "It is an estimate, not distance or signal strength. Mesh points and extra switches don't show.\nThe line at the top is the way to the internet."
     : "This computer is in the middle. A closer dot answered faster. It is not distance or signal strength.",
+  networks: "Every network this computer joined, known by its router, so two networks with the same addresses stay apart. Open one to see its devices and history.",
+  newnet: "ClarityNet keeps each network apart, known by its router. This network's devices, history and alerts stay with it. Choose if it may send desktop alerts.",
+  netalerts: "Desktop notices when a new device joins this network, or a watched device comes or goes. Desktop alerts must also be on in Settings.",
+  viewing: "A network this computer is not on now: what ClarityNet saved when it was there. Scans still run on the network you are on.",
   quiet: "Connected, but did not answer this time. Phones do this to save battery.",
   away: () => `Seen before, but not found in this scan. Listed for ${keepDays()} ${plural(keepDays(), "day", "days")} (Settings), or until you forget it. Short visits by devices nobody named go a day after they leave.`,
   keep: "How long devices that left stay in the list. Short visits by unnamed devices, like guests in a cafe, go after a day. Devices you named or set up are always kept.",
@@ -86,10 +89,12 @@ const TIPS = {
   wake: "Sends a Wake-on-LAN signal. Works for wired computers that have it turned on.",
   router: "Your router's own page. It usually lists the names of all devices, even phones that hide them here.",
   alone: "Nothing else answered. On a guest network, the router often hides devices from each other.",
-  activity: "Devices joining, coming back and going away, as seen by the scans. Newest first.",
+  activity: () => `Devices joining, coming back and going away, as seen by the scans, newest first. Visitors coming and going close together fold into one line. Kept ${Math.max(8, keepDays())} days (Keep in Settings).`,
+  fold: "Devices nobody named, grouped or marked as known, coming and going close together. Open the line to see each one.",
   watch: "Tells you when this device comes online or goes away. With Background scan and Desktop alerts on (Settings), this works even when the page is closed.",
   note: "Your own note, for example where the device is. Saved on this computer only.",
-  insights: "Built from this app's scans. Turn on Background scan in Settings to keep the charts full, even with this page closed.",
+  insights: "Built from this app's scans, for this network only. Turn on Background scan in Settings to keep the charts full, even with this page closed.",
+  watched: "ClarityNet sees a network only while this computer is on it. Time away is left out of the averages and shows hatched in the chart.",
   presence: "When the device was online, from this app's scans. Scans more than 20 minutes apart count as a gap.",
   ping: "Checks the device three times, right now. Each box is one try and how long the answer took. A shorter bar is faster. \"port\" means it ignored the ping but answered on a network port.",
   group: "Put devices in groups, like rooms or people. Then filter the list by group.",
@@ -131,9 +136,11 @@ const linkTitle = d => linkName(d.link) + (d.link_user || d.self ? "" : " (a gue
 /* Every state carries a tag. A poll sends the tag of the state it has; when nothing changed the
    scanner answers 204 with no body, so the page has nothing to parse or redraw. Returns null then. */
 let stateTag = "";
+let viewNet = "";                      // the id of another network the page shows (empty: the one this computer is on)
 async function api(path, method, data) {
   const headers = {"X-ClarityNet": "1"};
   if (path === "/api/state" && S && stateTag) headers["X-ClarityNet-Have"] = stateTag;
+  if (viewNet) headers["X-ClarityNet-Net"] = viewNet;
   if (data !== undefined) headers["Content-Type"] = "application/json";
   const res = await fetch(path, {method: method || "GET", headers, cache: "no-store", body: data === undefined ? undefined : JSON.stringify(data)});
   if (res.status === 204) return null;
@@ -196,6 +203,8 @@ const ago = at => {
 };
 const ipNum = ip => (ip || "0.0.0.0").split(".").reduce((sum, part) => sum * 256 + (+part || 0), 0);
 const plural = (n, one, many) => n === 1 ? one : many;
+/* Counts in tight places: 1.2k, 12k. */
+const short = n => n < 1000 ? String(n) : (n / 1000).toFixed(n < 9950 ? 1 : 0).replace(/\.0$/, "") + "k";
 const keepDays = () => (S && S.settings && S.settings.keep) || 30;
 
 /* The device with this key in the current state (a Map, rebuilt when a new state arrives). */
@@ -267,6 +276,24 @@ function covered(sessions, from, to) {
     if (hi > lo) total += hi - lo;
   }
   return total;
+}
+
+/* A spreadsheet file from rows of cells (Excel reads the UTF-8 mark). */
+function csv(lines) {
+  const cell = v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+  return new Blob(["﻿" + lines.map(line => line.map(cell).join(",")).join("\r\n")], {type: "text/csv"});
+}
+/* Download a file named claritynet-<what>-<date-time>.<ext>. */
+function saveFile(blob, what, ext) {
+  const at = new Date(((S && S.finished) || Date.now() / 1000) * 1000), two = n => String(n).padStart(2, "0");
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `claritynet-${what ? what + "-" : ""}${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}.${ext}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+  toast("Saved " + link.download, I.check);
 }
 
 function toast(message, icon) {

@@ -5,7 +5,7 @@ function draw(state) {
   if (stopped) { stopped = false; scope.classList.remove("off"); toast("Scanner is running again"); }
   const net = S.network || {};
   $("brand").textContent = S.demo ? "ClarityNet demo" : "ClarityNet";
-  $("net").textContent = net.cidr || "";
+  networkChip();
   if ($("net-info").dataset.cidr !== (net.cidr || "")) {      // only when it changes, so an open "i" stays put
     $("net-info").dataset.cidr = net.cidr || "";
     $("net-info").innerHTML = net.cidr ? info("net") : "";
@@ -76,13 +76,17 @@ function render(force) {
   if (S.error) return showError();
   $("err").hidden = true;
   $("first").hidden = true;
+  const past = viewingPast(), shown = shownNetwork();
   const devs = S.devices, present = devs.filter(d => !d.away), others = present.filter(d => !d.self);
   const counts = Object.fromEntries(Object.entries(FILTERS).map(([key, [, fn]]) => [key, devs.filter(fn).length]));
 
   $("count").classList.remove("wait");
-  number($("n-total"), present.length);
-  $("n-label").innerHTML = plural(present.length, "device", "devices") + (present.length <= 1 ? info("alone") : "");
-  $("stats").hidden = false;
+  number($("n-total"), past ? devs.length : present.length);
+  $("n-label").innerHTML = past ? `${plural(devs.length, "device", "devices")} seen on ${esc(shown.name)}`
+    : plural(present.length, "device", "devices") + (present.length <= 1 ? info("alone") : "");
+  $("stats").hidden = past;
+  scope.classList.toggle("off", past);
+  $("dial").classList.toggle("past", past);
   $("n-on").textContent = others.filter(d => d.responding).length;
   for (const key of ["quiet", "away", "new"]) {
     $("n-" + key).textContent = counts[key];
@@ -90,7 +94,7 @@ function render(force) {
   }
 
   const router = present.find(d => d.gateway);
-  $("hero-acts").hidden = !!SNAPSHOT;
+  $("hero-acts").hidden = !!SNAPSHOT || past;
   $("router").hidden = !router;
   if (router) {
     $("router").href = router.web || `http://${router.ip}/`;
@@ -101,20 +105,29 @@ function render(force) {
 
   const fresh = devs.filter(d => d.new), nameless = toReview().filter(d => !d.away && !d.new);
   const later = keep.get("later", "").split(","), askNames = nameless.some(d => !later.includes(d.key));
-  $("notice").hidden = (!fresh.length && !askNames) || !!SNAPSHOT;
-  $("notice").classList.toggle("new", !!fresh.length);
-  $("notice-text").innerHTML = fresh.length === 1 ? `New device: ${esc(fresh[0].name)}${info("new")}`
+  const ask = !past && !!shown && !shown.asked && !SNAPSHOT;     // a new network: may it send alerts?
+  const mode = past ? "past" : ask ? "ask" : fresh.length ? "new" : askNames ? "names" : "";
+  $("notice").hidden = !mode || (!!SNAPSHOT && !past);
+  $("notice").className = "notice " + mode;
+  const here = connectedNetwork();
+  $("notice-text").innerHTML = mode === "past" ? `Viewing ${esc(shown.name)}<span class="nt-sub">Last seen ${esc(when(shown.last_seen))}</span>${info("viewing")}`
+    : mode === "ask" ? `New network: ${esc(shown.name)}<span class="nt-sub">Desktop alerts for it?</span>${info("newnet")}`
+    : fresh.length === 1 ? `New device: ${esc(fresh[0].name)}${info("new")}`
     : fresh.length ? `${fresh.length} new devices${info("new")}`
     : `${nameless.length} ${plural(nameless.length, "device has", "devices have")} no name${info("noname")}`;
-  $("known-all").hidden = !fresh.length;
-  $("later").hidden = !!fresh.length;
-  document.title = (fresh.length ? `(${fresh.length}) ` : "") + "ClarityNet";
+  $("known-all").hidden = mode !== "new";
+  $("review").hidden = mode !== "new" && mode !== "names";
+  $("later").hidden = mode !== "names";
+  $("net-off").hidden = $("net-on").hidden = mode !== "ask";
+  $("back-net").hidden = mode !== "past" || !here || !!SNAPSHOT;
+  if (here) setText($("back-net"), `Back to ${here.name}`);
+  document.title = past ? `${shown.name} · ClarityNet` : fresh.length ? `${fresh.length} new · ClarityNet` : "ClarityNet";   // say what the number is
 
   $("tools").hidden = false;
   $("makers").hidden = !!SNAPSHOT || S.vendors;
   if (!counts[filter]) filter = "all";
   setHTML($("seg"), Object.entries(FILTERS).filter(([key]) => key === "all" || counts[key])
-    .map(([key, [label]]) => `<button type="button" data-filter="${key}" aria-pressed="${key === filter}">${label}<i>${counts[key]}</i></button>`).join(""));
+    .map(([key, [label]]) => `<button type="button" data-filter="${key}" aria-pressed="${key === filter}"${counts[key] >= 1000 ? ` title="${counts[key]}"` : ""}>${label}<i>${short(counts[key])}</i></button>`).join(""));
 
   const groups = [...new Set(devs.map(d => d.group).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   if (groupSel && !groups.includes(groupSel)) groupSel = "";
@@ -124,8 +137,9 @@ function render(force) {
 
   mixedLinks = new Set(present.map(d => d.link).filter(Boolean)).size > 1;
   $("views").hidden = false;
-  $("t-devices").textContent = present.length;
-  $("views-mini").textContent = `${present.length} ${plural(present.length, "device", "devices")} · ${others.filter(d => d.responding).length} online`;
+  $("t-devices").textContent = past ? devs.length : present.length;
+  $("views-mini").textContent = past ? `${shown.name} · ${devs.length} ${plural(devs.length, "device", "devices")}`
+    : `${present.length} ${plural(present.length, "device", "devices")} · ${others.filter(d => d.responding).length} online`;
   moveInk();
 
   renderList();
@@ -170,7 +184,7 @@ function openDevice(key) {
 let awayOpen = keep.get("away-open", "no") === "yes";
 function renderList() {
   const list = visible();
-  const folded = filter !== "away" && !query ? list.filter(d => d.away) : [];
+  const folded = filter !== "away" && !query && !viewingPast() ? list.filter(d => d.away) : [];
   const main = folded.length ? list.filter(d => !d.away) : list;
   const before = new Set([...rows.children].map(el => el.dataset && el.dataset.key).filter(Boolean));
   let fresh = 0;
@@ -183,6 +197,7 @@ function renderList() {
     if (awayOpen) items.push(...folded.map(item));
   }
   patchList(rows, items);
+  paintViewDot();
   $("empty").hidden = !!list.length;
   const shown = new Set(list.map(d => d.key));
   arms.forEach((arm, key) => arm.el.classList.toggle("dim", !shown.has(key)));

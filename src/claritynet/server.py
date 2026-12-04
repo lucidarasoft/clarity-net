@@ -88,8 +88,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_state(self):
         """The snapshot, with a tag of its content. When the page says it already has that state
-        (X-ClarityNet-Have), answer 204 with no body: an idle dashboard then parses and redraws nothing."""
-        data = json.dumps(self.scanner.snapshot()).encode("utf-8")
+        (X-ClarityNet-Have), answer 204 with no body: an idle dashboard then parses and redraws nothing.
+        X-ClarityNet-Net names the network the page shows (another one than this computer is on)."""
+        data = json.dumps(self.scanner.snapshot(self.shown())).encode("utf-8")
         tag = hashlib.blake2b(data, digest_size=8).hexdigest()
         if self.headers.get("X-ClarityNet-Have") == tag:
             self.send_response(204)
@@ -97,6 +98,10 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
         else:
             self.reply(200, data, headers=[("X-ClarityNet-Tag", tag)])
+
+    def shown(self):
+        net = self.headers.get("X-ClarityNet-Net") or ""
+        return net if valid_key(net) else ""
 
     def local_only(self, api=False):
         """Only this computer's own browser may talk to the scanner: the page must be opened as
@@ -131,7 +136,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/state" and self.local_only(api=True):
             self.send_state()
         elif self.path == "/api/export" and self.local_only(api=True):
-            self.reply(200, page_for(self.scanner.snapshot()), "text/html")     # same file as --save
+            self.reply(200, page_for(self.scanner.snapshot(self.shown())), "text/html")     # same file as --save
         else:
             self.send_json(404, {"error": "Not found"})
 
@@ -237,6 +242,13 @@ class Handler(BaseHTTPRequestHandler):
             cidr = self.scanner.network.get("cidr")
             wake(mac, str(ipaddress.ip_network(cidr).broadcast_address) if cidr else "")
 
+    def network(self):
+        """Rename a network, choose its alerts, or forget it: {"id", "name" | "alerts" | "forget"}."""
+        data = self.body()
+        if not valid_key(data.get("id")):
+            raise ValueError
+        self.scanner.store.set_network(data["id"], {k: data[k] for k in ("name", "alerts", "forget") if k in data})
+
     UNREADABLE = "That request could not be read."
     POST = {    # path -> (action, message for a bad request)
         "/api/scan": (scan_now, UNREADABLE),
@@ -251,6 +263,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/forget": (change, UNREADABLE),
         "/api/known": (change, UNREADABLE),
         "/api/wake": (change, UNREADABLE),
+        "/api/network": (network, UNREADABLE),
     }
 
 
@@ -296,7 +309,9 @@ def print_devices(scanner):
         print(f"\n  {shot['error']}")
         return
     rows = [device for device in shot["devices"] if not device["away"]]
-    print(f"\n  {len(rows)} device{'' if len(rows) == 1 else 's'} on {shot['network']['cidr']}"
+    name = next((n["name"] for n in shot["networks"] if n["connected"]), "")
+    where = f"{name} ({shot['network']['cidr']})" if name else shot["network"]["cidr"]
+    print(f"\n  {len(rows)} device{'' if len(rows) == 1 else 's'} on {where}"
           f" at {time.strftime('%H:%M:%S')}\n")
     print(f"  {'IP address':<17}{'Hardware address':<20}{'Status':<15}Name")
     for device in rows:

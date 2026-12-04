@@ -107,43 +107,59 @@ async function openOnComputer(key, what) {
   catch (err) { toast(err.fromScanner ? err.message : "The scanner has stopped"); }
 }
 
-function closeMenu() { $("export-menu").hidden = true; $("export").setAttribute("aria-expanded", "false"); }
+/* Menus (export, networks, view options) open under their button; one at a time. */
+function closeMenu() {
+  document.querySelectorAll(".drop > .menu").forEach(menu => { menu.hidden = true; menu.previousElementSibling.setAttribute("aria-expanded", "false"); });
+}
+function toggleMenu(button, fill) {
+  const menu = button.nextElementSibling, opening = menu.hidden;
+  closeMenu();
+  if (!opening) return;
+  if (fill) fill();
+  menu.hidden = false;
+  button.setAttribute("aria-expanded", "true");
+  const first = menu.querySelector("[role=menuitemradio][aria-checked=true]") || menu.querySelector("[role^=menuitem]:not([hidden]), select");
+  if (first) first.focus();
+}
 $("export").innerHTML = I.down;
-$("export").addEventListener("click", () => {
-  const menu = $("export-menu");
-  menu.hidden = !menu.hidden;
-  $("export").setAttribute("aria-expanded", String(!menu.hidden));
-  if (!menu.hidden) menu.querySelector("button:not([hidden])").focus();
+$("export").addEventListener("click", () => toggleMenu($("export")));
+$("net").addEventListener("click", () => toggleMenu($("net"), networkMenu));
+$("net-menu").addEventListener("click", event => {
+  const row = event.target.closest("[data-net]"), id = S.viewing;
+  if (row) { closeMenu(); if (row.dataset.net !== id) showNetwork(row.dataset.net); }
+  else if (event.target.closest("#nm-save")) renameNetwork();
+  else if (event.target.closest("#nm-alerts")) change("/api/network", {id, alerts: $("nm-alerts").getAttribute("aria-checked") !== "true"});
+  else if (event.target.closest("#nm-forget")) {
+    const button = $("nm-forget");
+    if (!button.dataset.sure) return sure(button, "Sure? Forget it");
+    closeMenu();
+    viewNet = "";
+    change("/api/network", {id, forget: true}, "Network forgotten");
+  }
 });
+$("net-menu").addEventListener("keydown", event => { if (event.key === "Enter" && event.target.id === "nm-name") renameNetwork(); });
+function renameNetwork() { change("/api/network", {id: S.viewing, name: $("nm-name").value}, "Network renamed"); }
+$("net-on").addEventListener("click", () => change("/api/network", {id: S.viewing, alerts: true}, "Alerts on for this network"));
+$("net-off").addEventListener("click", () => change("/api/network", {id: S.viewing, alerts: false}));
+$("back-net").addEventListener("click", () => showNetwork(""));
 $("export-menu").addEventListener("click", async event => {
   const item = event.target.closest("[data-export]");
   if (!item) return;
   closeMenu();
-  const at = new Date((S.finished || Date.now() / 1000) * 1000), two = n => String(n).padStart(2, "0");
-  const stamp = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}`;
   let blob;
   if (item.dataset.export === "csv") {
-    const cell = v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
     const iso = t => t ? new Date(t * 1000).toISOString() : "";
-    const lines = [["Name", "Type", "Group", "Status", "IP address", "Hardware address", "Maker", "Host name", "Answer ms", "Known", "First seen", "Last seen", "Note"]]
+    blob = csv([["Name", "Type", "Group", "Status", "IP address", "Hardware address", "Maker", "Host name", "Answer ms", "Known", "First seen", "Last seen", "Note"]]
       .concat(S.devices.map(d => [d.name, kindName(d.kind), d.group, d.self ? "This computer" : d.away ? "Away" : d.responding ? "Online" : "Quiet",
-        d.ip, d.mac, d.vendor, d.host, d.ms == null ? "" : d.ms, d.known ? "yes" : "no", iso(d.first_seen), iso(d.last_seen), d.note]));
-    blob = new Blob(["﻿" + lines.map(line => line.map(cell).join(",")).join("\r\n")], {type: "text/csv"});
+        d.ip, d.mac, d.vendor, d.host, d.ms == null ? "" : d.ms, d.known ? "yes" : "no", iso(d.first_seen), iso(d.last_seen), d.note])));
   } else {
     try {
-      const res = await fetch("/api/export", {headers: {"X-ClarityNet": "1"}, cache: "no-store"});
+      const res = await fetch("/api/export", {headers: Object.assign({"X-ClarityNet": "1"}, viewNet ? {"X-ClarityNet-Net": viewNet} : {}), cache: "no-store"});
       if (!res.ok) throw new Error("export failed");
       blob = new Blob([await res.text()], {type: "text/html"});
     } catch (err) { halted(); return toast("The scanner has stopped"); }
   }
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = `claritynet-${stamp}.${item.dataset.export}`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(link.href), 4000);
-  toast("Saved " + link.download, I.check);
+  saveFile(blob, "", item.dataset.export);
 });
 
 $("get-makers").addEventListener("click", async event => {
@@ -205,11 +221,14 @@ $("group").addEventListener("change", event => { groupSel = event.target.value; 
 let compact = keep.get("density", "roomy") === "compact";
 function paintDensity() {
   document.querySelector(".list").classList.toggle("compact", compact);
-  $("density").innerHTML = compact ? I.roomy : I.dense;
-  $("density").setAttribute("aria-pressed", String(compact));
-  $("density").title = $("density").ariaLabel = compact ? "Roomy rows" : "Compact rows";
+  $("density").setAttribute("aria-checked", String(compact));
+  paintViewDot();
 }
 $("density").addEventListener("click", () => { compact = !compact; keep.set("density", compact ? "compact" : "roomy"); paintDensity(); });
+/* The View button: group, sort and row size. A dot shows when one of them is not the usual, so a changed list is no surprise. */
+$("view-btn").innerHTML = `${I.sliders}<span>View</span><i class="view-dot"></i>`;
+$("view-btn").addEventListener("click", () => toggleMenu($("view-btn")));
+function paintViewDot() { $("view-btn").classList.toggle("set", !!groupSel || order !== "status" || compact); }
 paintDensity();
 
 /* Phones show a mini radar next to the count; a tap grows it to full size, another tap shrinks it. */

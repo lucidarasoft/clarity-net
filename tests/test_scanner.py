@@ -144,6 +144,11 @@ class Pipeline(unittest.TestCase):
         self.assertIn("00:11:32:d4:90:6a", sweep.store.devices)
 
 
+    def test_the_network_is_known_by_its_router(self):
+        sweep, _ = self.scan()
+        self.assertEqual((sweep.network["id"], sweep.network["router"]), (ROUTER_MAC, ROUTER_MAC))
+        self.assertEqual(sweep.snapshot()["networks"][0]["id"], ROUTER_MAC)
+
     def test_internet_check_is_off_by_default_and_pings_nothing_outside(self):
         sweep, _ = self.scan()
         self.assertTrue(all(ip.startswith("192.168.1.") for ip in self.pinged))
@@ -223,6 +228,14 @@ class Runs(unittest.TestCase):
         self.assertTrue(11 <= sweep.snapshot()["internet"]["ms"] <= 19)
         self.assertEqual(len([d for d in second["devices"] if not d["away"]]), 16)          # a guest came
         self.assertIn("Guest-iPad", [d["name"] for d in second["devices"] if d["joined"]])
+        self.assertEqual([(n["name"], n["connected"]) for n in first["networks"]], [("Home", True), ("Cafe", False)])
+        cafe = sweep.snapshot(first["networks"][1]["id"])                  # a past network: its own devices, all away
+        self.assertEqual(cafe["viewing"], first["networks"][1]["id"])
+        self.assertEqual(len(cafe["devices"]), 9)
+        self.assertTrue(all(d["away"] for d in cafe["devices"]) and cafe["events"] == [])
+        self.assertEqual([d["kind"] for d in cafe["devices"] if d["name"] == "HG7"], ["router"])
+        self.assertEqual(len(first["watched"]), 2)                        # home was not watched during the cafe visit
+        self.assertEqual(sweep.snapshot("nowhere")["viewing"], first["networks"][0]["id"])
 
 
 class Find(unittest.TestCase):
@@ -265,8 +278,10 @@ class Find(unittest.TestCase):
 
 
 class Alerts(unittest.TestCase):
-    def alerts(self, fresh, notify=True, demo=False, watch=()):
+    def alerts(self, fresh, notify=True, demo=False, watch=(), network=True):
         store = Store(None)
+        store.enter("first", support.NET, 0)
+        store.networks["first"]["alerts"] = network
         store.settings["notify"] = notify
         store.devices = {"a": {"label": "TV"}, "b": {"label": "NAS"}, "c": {"label": "Sam's phone"}}
         for key in watch:
@@ -288,6 +303,7 @@ class Alerts(unittest.TestCase):
     def test_quiet_when_off_or_demo(self):
         self.assertEqual(self.alerts([[1, "a", "joined"]], notify=False), [])
         self.assertEqual(self.alerts([[1, "a", "joined"]], demo=True), [])
+        self.assertEqual(self.alerts([[1, "a", "joined"]], network=False), [])   # this network's alerts are off
 
 
 class Schedule(unittest.TestCase):

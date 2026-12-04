@@ -51,33 +51,54 @@ function growCharts() {
 
 /* ---------- insights ---------- */
 const KIND_ORDER = ["phone", "computer", "tv", "speaker", "plug", "printer", "console", "router", "unknown"];
-function renderInsights() {
-  const now = nowS(), devs = S.devices.filter(d => !d.self);
+/* Seen on 3 or more days, or marked as known: a regular. The rest are visitors (same rule as the store's pruning). */
+const regular = d => d.known || new Set((d.sessions || []).map(([a]) => new Date(a * 1000).toDateString())).size >= 3;
 
-  const start = Math.floor(now / HOUR) * HOUR - 23 * HOUR;
-  const counts = [...Array(24)].map((_, i) => devs.filter(d => covered(d.sessions, start + i * HOUR, Math.min(start + (i + 1) * HOUR, now)) > 0).length);
+/* Only the shown network counts, and only while this computer was on it (S.watched): time away is not "offline". */
+function renderInsights() {
+  const now = nowS(), devs = S.devices.filter(d => !d.self), watched = S.watched || [], past = viewingPast();
+  const weekFrom = now - 7 * DAY, today = midnight(), shown = shownNetwork();
+
+  const seen = covered(watched, weekFrom, now);
+  const last = watched.length ? watched[watched.length - 1] : null;
+  setHTML($("ins-watched"), !shown ? "" : past && last
+    ? `Last on ${esc(shown.name)}: ${esc(dayLabel(last[0]).replace(/^(Today|Yesterday)$/, w => w.toLowerCase()))}, ${esc(clock(last[0]))} to ${esc(clock(last[1]))}${info("watched")}`
+    : `Watched ${esc(dur(seen))} of the last 7 days on ${esc(shown.name)}${info("watched")}`);
+
+  const hour = new Date(); hour.setMinutes(0, 0, 0);           // local hours (time zones like +5:30 are not whole hours)
+  const start = hour.getTime() / 1000 - 23 * HOUR;
+  const hours = [...Array(24)].map((_, i) => [start + i * HOUR, Math.min(start + (i + 1) * HOUR, now)]);
+  const looked = hours.map(([a, b]) => covered(watched, a, b));
+  const counts = hours.map(([a, b]) => devs.filter(d => covered(d.sessions, a, b) > 0).length);
   const top = Math.max(...counts), peak = counts.lastIndexOf(top);
   const hourly = $("hourly");
   if (hourly.children.length !== 24) hourly.innerHTML = counts.map((_, i) => `<div class="hbar" style="--i:${i}"><b></b><small></small></div>`).join("");
   [...hourly.children].forEach((bar, i) => {
-    const c = counts[i], at = start + i * HOUR;
-    bar.className = "hbar" + (c ? "" : " zero") + (i === 23 ? " now" : "");
-    bar.style.setProperty("--h", (c / Math.max(1, top)).toFixed(3));
-    bar.title = `${hourLabel(at)}: ${c} ${plural(c, "device", "devices")}`;
+    const c = counts[i], at = hours[i][0], off = !looked[i] && !c;
+    bar.className = "hbar" + (off ? " off" : c ? "" : " zero") + (i === 23 && !past ? " now" : "");
+    bar.style.setProperty("--h", off ? "1" : (c / Math.max(1, top)).toFixed(3));
+    bar.title = off ? `${hourLabel(at)}: not on this network` : `${hourLabel(at)}: ${c} ${plural(c, "device", "devices")}`;
     bar.lastElementChild.textContent = i === 23 ? "Now" : i % 6 === 0 ? hourLabel(at) : "";
   });
-  $("peak").textContent = top ? `Peak ${hourLabel(start + peak * HOUR)} · ${top} ${plural(top, "device", "devices")}` : "";
+  $("peak").textContent = top ? `Peak ${hourLabel(hours[peak][0])} · ${top} ${plural(top, "device", "devices")}` : "";
 
-  const weekFrom = now - 7 * DAY, today = midnight();
   const days = [...Array(7)].map((_, i) => today - (6 - i) * DAY);
-  const load = days.map(a => devs.reduce((sum, d) => sum + covered(d.sessions, a, Math.min(a + DAY, now)), 0));
+  const load = days.map(a => {
+    const w = covered(watched, a, Math.min(a + DAY, now));
+    return w ? devs.reduce((sum, d) => sum + covered(d.sessions, a, Math.min(a + DAY, now)), 0) / w : 0;
+  });
   const busiest = Math.max(...load);
+  const week = devs.filter(d => (d.sessions || []).some(stay => stay[1] >= weekFrom));
+  const regulars = week.filter(regular).length;
   const tiles = [
-    ["Devices seen", devs.filter(d => (d.sessions || []).some(stay => stay[1] >= weekFrom)).length],
-    ["New", devs.filter(d => d.first_seen && d.first_seen >= weekFrom).length],
-    ["Average online", (counts.reduce((a, b) => a + b, 0) / 24).toFixed(1)],
-    ["Busiest day", busiest ? weekday(days[load.indexOf(busiest)], "long") : "None"],
+    ["Devices seen", week.length],
+    ["Regulars", regulars],
+    ["Visitors", week.length - regulars],
+    ["Busiest day", busiest ? weekday(days[load.indexOf(busiest)], "long") : seen ? "None" : "Not watched"],
   ];
+  const fresh = devs.filter(d => d.new).length;
+  $("ins-new").hidden = !fresh || past;
+  setText($("ins-new"), `${fresh} new ${plural(fresh, "device", "devices")} to check`);
   const box = $("week-tiles");
   if (box.children.length !== tiles.length) box.innerHTML = tiles.map(([label]) => `<div class="tile"><small>${label}</small><b>0</b></div>`).join("");
   tiles.forEach(([, value], i) => {
@@ -87,7 +108,7 @@ function renderInsights() {
 
   /* Things that never leave (router, plugs, TVs) would fill this list, so they are only counted. */
   const span = Math.min(7 * DAY, now - Math.min(...devs.map(d => (d.sessions || [[now]])[0][0]), now));
-  const timed = devs.filter(d => !d.gateway).map(d => ({d, t: covered(d.sessions, weekFrom, now)})).filter(x => x.t > 0);
+  const timed = devs.filter(d => d.kind !== "router" && (regular(d) || !visitor(d))).map(d => ({d, t: covered(d.sessions, weekFrom, now)})).filter(x => x.t > 0);
   const always = timed.filter(x => span > 6 * HOUR && x.t >= span * .95);
   const ranked = timed.filter(x => !always.includes(x)).sort((a, b) => b.t - a.t).slice(0, 6);
   $("always").textContent = always.length ? `${always.length} always on` : "";
@@ -104,51 +125,185 @@ function renderInsights() {
   /* Each type's share of what is here, as labelled bars: the names carry identity, so no colour key is needed. */
   setHTML($("mix"), mix.length ? `<ol class="top plain">${mix.map(([kind, n], i) => `<li style="--i:${i}">
       <span class="ti">${kindIcon(kind)}</span><span class="tn"><span>${esc(kindName(kind))}</span><i style="--w:${(n / here.length).toFixed(3)}"></i></span><em>${n}</em></li>`).join("")}</ol>`
-    : '<p class="muted">Nothing connected right now.</p>');
+    : `<p class="muted">${past ? "This computer is not on this network now." : "Nothing connected right now."}</p>`);
 }
 
 /* ---------- activity ---------- */
-/* The count on the Activity tab: events today. Kept fresh even while another view is shown. */
+/* Built from what the state already holds: each device's stays (sessions) and when this computer was on
+   the shown network (S.watched). So it covers every kept day, and saved reports have it too. */
+const EVENT_TEXT = {joined: "joined for the first time", back: "came online", left: "went away"};
+const EVENT_FILTERS = [["all", "All"], ["joined", "Joined"], ["back", "Came online"], ["left", "Went away"]];
+const SAME_SCAN = 90;                       // seconds: a device stay that starts or ends with this computer's own
+const FOLD_GAP = 30 * 60, FOLD_MIN = 3;     // visitors coming and going closer than this fold together, 3 or more
+const visitor = d => !d.known && !d.label && !d.group && !d.note && !d.watch;
+let actFilter = "all", actQuery = "", actWho = "all", actGroup = "", actSpan = 0, actHour = null, actDays = 2;
+const actOpen = new Set();                  // folded rows someone opened
+
+/* Every event, newest first: {t, what, key} for devices; {t, what: "arrive" | "depart", keys, first} for this
+   computer joining or leaving the network. Device stays that begin or end with this computer's own visit are
+   folded into that line, so leaving home is one line, not one per device. Cached per state. */
+let actOf = null, actAll = [];
+function activityEvents() {
+  if (actOf === S) return actAll;
+  actOf = S;
+  const now = nowS(), watched = (S.watched || []).slice().sort((a, b) => a[0] - b[0]);
+  const connected = !viewingPast(), net = [];
+  watched.forEach(([a, b], i) => {
+    net.push({t: a, what: "arrive", keys: [], first: i === 0});
+    if (!(connected && i === watched.length - 1)) net.push({t: b, what: "depart", keys: []});
+  });
+  const near = (what, t) => net.find(n => n.what === what && Math.abs(n.t - t) <= SAME_SCAN);
+  const out = [];
+  for (const d of S.devices || []) {
+    if (d.self) continue;
+    const stays = (d.sessions || []).slice().sort((a, b) => a[0] - b[0]);
+    stays.forEach(([a, b], i) => {
+      const first = i === 0 && d.first_seen && Math.abs(a - d.first_seen) <= SAME_SCAN;
+      const arrive = near("arrive", a);
+      if (arrive) arrive.keys.push(d.key); else out.push({t: a, what: first ? "joined" : "back", key: d.key});
+      if (i === stays.length - 1 && !d.away) return;        // still here
+      const depart = near("depart", b);
+      if (depart) depart.keys.push(d.key); else out.push({t: b, what: "left", key: d.key, stay: Math.max(60, b - a)});
+    });
+  }
+  actAll = out.concat(net).filter(e => e.t <= now + 60).sort((a, b) => b.t - a.t);
+  return actAll;
+}
+
+/* The count on the Activity tab: device events today. Kept fresh even while another view is shown. */
 function activityBadge() {
-  const since = midnight(), today = (S.events || []).filter(e => e.t >= since).length;
+  const since = midnight(), today = activityEvents().filter(e => e.t >= since && e.key).length;
   setText($("t-activity"), today ? String(today) : "");
   $("t-activity").title = today ? `${today} today` : "";
 }
-
-const EVENT_TEXT = {joined: "joined for the first time", back: "came online", left: "went away"};
-const EVENT_FILTERS = [["all", "All"], ["joined", "Joined"], ["back", "Came online"], ["left", "Went away"]];
-let actFilter = "all", actShown = 50;
 
 function dayLabel(at) {
   const day = new Date(at * 1000); day.setHours(0, 0, 0, 0);
   const diff = Math.round((midnight() - day.getTime() / 1000) / DAY);
   return diff === 0 ? "Today" : diff === 1 ? "Yesterday" : new Date(at * 1000).toLocaleDateString([], {weekday: "long", day: "numeric", month: "short"});
 }
+const dayStart = at => { const d = new Date(at * 1000); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
+
+/* The events the filters let through (all but the type filter, so its counts stay useful). */
+function actMatches(e) {
+  if (actSpan && e.t < midnight() - (actSpan - 1) * DAY) return false;
+  if (actHour && (e.t < actHour || e.t >= actHour + HOUR)) return false;
+  if (!e.key) return !actQuery && actWho === "all" && !actGroup;          // this computer's own lines
+  const d = device(e.key);
+  if (!d) return false;
+  if (actWho === "known" ? visitor(d) : actWho === "visitors" ? !visitor(d) : false) return false;
+  if (actGroup && d.group !== actGroup) return false;
+  return !actQuery || hay(d).includes(actQuery);
+}
+const hayOf = new WeakMap();                // search text per device object (a new state brings new objects)
+const hay = d => { let text = hayOf.get(d); if (text === undefined) hayOf.set(d, text = haystack(d)); return text; };
+
+/* One day's rows: visitors coming and going close together fold into one row. */
+function foldDay(items) {
+  const rows = [];
+  let run = [];
+  const flush = () => {
+    if (new Set(run.map(e => e.key)).size >= FOLD_MIN) rows.push({fold: run});
+    else rows.push(...run);
+    run = [];
+  };
+  for (const e of items) {
+    const d = e.key && device(e.key), loose = d && visitor(d);
+    if (loose && (!run.length || run[run.length - 1].t - e.t <= FOLD_GAP)) { run.push(e); continue; }
+    if (run.length) flush();
+    if (loose) run.push(e); else rows.push(e);
+  }
+  if (run.length) flush();
+  return rows;
+}
+
+function eventRow(e, i, sub) {
+  const d = device(e.key), stay = e.what === "left" && e.stay ? ` <span class="ev-stay">after ${dur(e.stay)}</span>` : "";
+  return `<li class="${sub ? "ev-sub" : ""}" style="--i:${Math.min(i, 12)}"><i class="ev ${esc(e.what)}"></i><span class="ev-ico">${kindIcon(d ? d.kind : "unknown")}</span>
+    <span><button class="evname" type="button" data-key="${esc(e.key)}">${esc(d ? d.name : e.key)}</button> ${esc(EVENT_TEXT[e.what])}${stay}</span>
+    <time title="${esc(when(e.t))}">${nowS() - e.t < 3 * HOUR ? ago(e.t) : esc(clock(e.t))}</time></li>`;
+}
+
+function netRow(e, i) {
+  const name = (shownNetwork() || {}).name || "this network", id = "n" + e.t, opened = actOpen.has(id), n = e.keys.length;
+  const text = e.what === "depart" ? `This computer left ${esc(name)}` : `This computer ${e.first ? "joined" : "is back on"} ${esc(name)}`;
+  const many = n ? `<button class="ev-more" type="button" data-open="${id}" aria-expanded="${opened}">${n} ${plural(n, "device", "devices")} ${e.what === "depart" ? "were here" : "here"}${I.chev}</button>` : "";
+  const list = opened ? `<div class="ev-names">${e.keys.map(key => { const d = device(key); return d ? `<button class="evname" type="button" data-key="${esc(key)}">${esc(d.name)}</button>` : ""; }).join("")}</div>` : "";
+  return `<li class="ev-net${opened ? " open" : ""}" style="--i:${Math.min(i, 12)}"><i class="ev net"></i><span class="ev-ico">${kindIcon("router")}</span>
+    <span><b>${text}</b>${many}${list}</span><time title="${esc(when(e.t))}">${esc(clock(e.t))}</time></li>`;
+}
+
+function foldRow(run, i) {
+  const id = "f" + run[0].t + run[0].key, opened = actOpen.has(id), n = new Set(run.map(e => e.key)).size;
+  const kinds = [...new Set(run.map(e => (device(e.key) || {}).kind || "unknown"))].slice(0, 3);
+  const rows = opened ? run.map((e, k) => eventRow(e, k, true)).join("") : "";
+  return `<li class="ev-fold${opened ? " open" : ""}" style="--i:${Math.min(i, 12)}"><i class="ev fold"></i><span class="ev-ico stack">${kinds.map(kindIcon).join("")}</span>
+    <button class="ev-more" type="button" data-open="${id}" aria-expanded="${opened}"><b>${n} visitors came and went</b>${info("fold")}${I.chev}</button>
+    <time>${esc(clock(run[run.length - 1].t))} to ${esc(clock(run[0].t))}</time></li>${rows}`;
+}
+
+/* 24 small bars: that day's device events per hour. A click shows only that hour. */
+function dayStrip(day, items) {
+  const per = Array(24).fill(0);
+  for (const e of items) if (e.key) per[new Date(e.t * 1000).getHours()]++;
+  const top = Math.max(1, ...per);
+  return `<span class="strip" role="group" aria-label="Events per hour">${per.map((n, h) => {
+    const at = day + h * HOUR, on = actHour === at;
+    return `<button type="button" class="${n ? "" : "zero"}${on ? " on" : ""}" data-hour="${at}" style="--h:${(n / top).toFixed(2)}" title="${esc(hourLabel(at))}: ${n} ${plural(n, "event", "events")}" aria-label="${esc(hourLabel(at))}, ${n} ${plural(n, "event", "events")}" aria-pressed="${on}"></button>`;
+  }).join("")}</span>`;
+}
+
+function daySummary(items) {
+  const n = what => items.filter(e => e.what === what).length;
+  return [[n("joined"), "joined"], [n("back"), "came online"], [n("left"), "went away"]].filter(([k]) => k).map(([k, text]) => `${k} ${text}`).join(" · ");
+}
 
 function renderActivity() {
-  const all = S.events || [];
+  const all = activityEvents().filter(actMatches);
   const n = what => all.filter(e => what === "all" || e.what === what).length;
   if (actFilter !== "all" && !n(actFilter)) actFilter = "all";
   setHTML($("act-seg"), EVENT_FILTERS.filter(([key]) => key === "all" || n(key))
-    .map(([key, label]) => `<button type="button" data-act-filter="${key}" aria-pressed="${key === actFilter}">${label}<i>${n(key)}</i></button>`).join(""));
+    .map(([key, label]) => `<button type="button" data-act-filter="${key}" aria-pressed="${key === actFilter}">${label}<i>${short(key === "all" ? all.filter(e => e.key).length : n(key))}</i></button>`).join(""));
+  $("act-hour").hidden = !actHour;
+  if (actHour) setHTML($("act-hour"), `${esc(dayLabel(actHour))}, ${esc(hourLabel(actHour))} to ${esc(hourLabel(actHour + HOUR))}<button type="button" id="act-hour-x" aria-label="Show all hours">${I.close}</button>`);
+  const groups = [...new Set((S.devices || []).map(d => d.group).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  if (actGroup && !groups.includes(actGroup)) actGroup = "";
+  $("act-group-wrap").hidden = !groups.length;
+  setHTML($("act-group"), `<option value="">All</option>` + groups.map(g => `<option${g === actGroup ? " selected" : ""}>${esc(g)}</option>`).join(""));
+  $("act-view-btn").classList.toggle("set", actWho !== "all" || !!actGroup || !!actSpan);
 
   const list = all.filter(e => actFilter === "all" || e.what === actFilter);
-  const shown = list.slice(0, actShown), groups = [];
-  for (const e of shown) {
-    const label = dayLabel(e.t);
-    if (!groups.length || groups[groups.length - 1][0] !== label) groups.push([label, []]);
-    groups[groups.length - 1][1].push(e);
+  const days = [];
+  for (const e of list) {
+    const day = dayStart(e.t);
+    if (!days.length || days[days.length - 1][0] !== day) days.push([day, []]);
+    days[days.length - 1][1].push(e);
   }
-  setHTML($("act-list"), groups.length ? groups.map(([label, items]) => `<section class="day"><h4>${esc(label)}<span class="h4note">${items.length} ${plural(items.length, "event", "events")}</span></h4>
-    <ol class="events">${items.map((e, i) => {
-      const d = device(e.key);
-      return `<li style="--i:${Math.min(i, 12)}"><i class="ev ${esc(e.what)}"></i><span class="ev-ico">${kindIcon(d ? d.kind : "unknown")}</span>
-        <span><button class="evname" type="button" data-key="${esc(e.key)}">${esc(d ? d.name : e.name)}</button> ${esc(EVENT_TEXT[e.what] || e.what)}</span>
-        <time title="${esc(when(e.t))}">${nowS() - e.t < 3 * HOUR ? ago(e.t) : esc(clock(e.t))}</time></li>`;
-    }).join("")}</ol></section>`).join("")
-    : '<p class="muted act-empty">Nothing yet. Devices joining, coming back and leaving show here.</p>');
-  $("act-more").hidden = list.length <= actShown;
-  $("act-more").textContent = `Show ${Math.min(50, list.length - actShown)} more`;
+  const shown = days.slice(0, actDays);
+  setHTML($("act-list"), shown.length ? shown.map(([day, items]) => {
+    let i = 0;
+    const rows = foldDay(items).map(row => row.fold ? foldRow(row.fold, i++) : row.key ? eventRow(row, i++) : netRow(row, i++)).join("");
+    return `<section class="day"><h4><span class="day-name">${esc(dayLabel(day))}</span><span class="h4note">${esc(daySummary(items))}</span>${dayStrip(day, items)}</h4><ol class="events">${rows}</ol></section>`;
+  }).join("")
+    : activityEvents().length ? '<div class="act-empty"><p class="muted">No events match.</p><button class="btn sm" id="act-clear" type="button">Clear filters</button></div>'
+    : '<p class="muted act-empty">Nothing yet. Devices joining, coming back and going away show here.</p>');
+  const next = days[actDays];
+  $("act-more").hidden = !next;
+  if (next) setText($("act-more"), `Show ${dayLabel(next[0])}`);
+  $("act-end").hidden = !!next || !shown.length || actSpan === 1 || !!actHour;
+  setText($("act-end"), `That's everything kept (${Math.max(8, keepDays())} days).`);
+}
+
+/* The events shown (folded rows opened up), as a spreadsheet. */
+function exportActivity() {
+  const name = (shownNetwork() || {}).name || "";
+  const lines = [["Time", "Device", "IP address", "Hardware address", "Event", "Stay (minutes)", "Network"]].concat(
+    activityEvents().filter(actMatches).filter(e => actFilter === "all" || e.what === actFilter).map(e => {
+      const d = e.key ? device(e.key) || {} : {};
+      const what = e.key ? EVENT_TEXT[e.what] : e.what === "depart" ? "this computer left" : "this computer joined";
+      return [new Date(e.t * 1000).toISOString(), e.key ? d.name : "", d.ip, d.mac, what, e.stay ? Math.round(e.stay / 60) : "", name];
+    }));
+  saveFile(csv(lines), "activity", "csv");
 }
 
 /* ---------- wiring ---------- */
@@ -159,15 +314,36 @@ $("views").addEventListener("keydown", event => {
   const at = VIEWS.indexOf(view);
   showView(VIEWS[event.key === "Home" ? 0 : event.key === "End" ? VIEWS.length - 1 : (at + (event.key === "ArrowRight" ? 1 : VIEWS.length - 1)) % VIEWS.length], true);
 });
+$("ins-new").addEventListener("click", () => { filter = "new"; showView("devices"); render(true); });
 $("act-seg").addEventListener("click", event => {
   const button = event.target.closest("[data-act-filter]");
   if (!button) return;
   actFilter = button.dataset.actFilter;
-  actShown = 50;
   renderActivity();
 });
-$("act-more").addEventListener("click", () => { actShown += 50; renderActivity(); });
-$("act-list").addEventListener("click", event => { const button = event.target.closest(".evname"); if (button) openDevice(button.dataset.key); });
+$("act-more").addEventListener("click", () => { actDays++; renderActivity(); });
+$("act-list").addEventListener("click", event => {
+  const name = event.target.closest(".evname"), more = event.target.closest("[data-open]"), hour = event.target.closest("[data-hour]");
+  if (event.target.closest(".info")) return;
+  if (name) openDevice(name.dataset.key);
+  else if (more) { const id = more.dataset.open; actOpen.has(id) ? actOpen.delete(id) : actOpen.add(id); renderActivity(); }
+  else if (hour) { const at = +hour.dataset.hour; actHour = actHour === at ? null : at; actDays = Math.max(actDays, 2); renderActivity(); }
+  else if (event.target.closest("#act-clear")) clearActivityFilters();
+});
+function clearActivityFilters() {
+  actFilter = "all"; actQuery = ""; actWho = "all"; actGroup = ""; actSpan = 0; actHour = null;
+  $("act-q").value = ""; $("act-who").value = "all"; $("act-days").value = "0";
+  renderActivity();
+}
+$("act-hour").addEventListener("click", event => { if (event.target.closest("#act-hour-x")) { actHour = null; renderActivity(); } });
+$("act-q").addEventListener("input", event => { actQuery = event.target.value.trim().toLowerCase(); actDays = 2; renderActivity(); });
+$("act-who").addEventListener("change", event => { actWho = event.target.value; renderActivity(); });
+$("act-group").addEventListener("change", event => { actGroup = event.target.value; renderActivity(); });
+$("act-days").addEventListener("change", event => { actSpan = +event.target.value; renderActivity(); });
+$("act-view-btn").innerHTML = `${I.sliders}<span>View</span><i class="view-dot"></i>`;
+$("act-view-btn").addEventListener("click", () => toggleMenu($("act-view-btn")));
+$("act-export").addEventListener("click", () => { closeMenu(); exportActivity(); });
+$("act-q").insertAdjacentHTML("afterend", I.search);
 $("top").addEventListener("click", event => { const item = event.target.closest("[data-key]"); if (item) openDevice(item.dataset.key); });
 addEventListener("resize", moveInk);
 if (document.fonts) document.fonts.ready.then(moveInk);

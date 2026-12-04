@@ -47,7 +47,8 @@ def describe(device, rec=None):
     ports = device.get("ports", [])
     private = is_private_mac(device["mac"]) and not maker
     text = f"{label} {host} {maker} {device['model']} {rec.get('os', '')}".lower()
-    if device["gateway"]:
+    router = device["gateway"] or bool(rec.get("router"))    # a router stays one after it was seen as the gateway
+    if router:
         guess = "router"
     elif device["self"]:
         guess = "computer"
@@ -60,12 +61,12 @@ def describe(device, rec=None):
     link_user = rec.get("link") if rec.get("link") in ("wifi", "cable") else ""
     if device["self"]:
         link_auto = device.get("link", "")
-    elif device["gateway"]:
+    elif router:
         link_auto = ""
     else:
         link_auto = "wifi" if private or (chosen or guess) in ("phone", "speaker", "plug") else ""
-    name = label or host or ("Router" if device["gateway"] else f"{maker} device" if maker else "Unnamed device")
-    known = bool(rec.get("known")) or device["self"] or device["gateway"]
+    name = label or host or ("Router" if router else f"{maker} device" if maker else "Unnamed device")
+    known = bool(rec.get("known")) or device["self"] or router
     services = {}
     for port in ports:
         services.setdefault(SERVICES[port], port)

@@ -67,8 +67,7 @@ function renderSettings() {
                S.vendors ? "" : "About 1.4 MB, one time")],
     !SNAPSHOT && ["Data",
       setRow("Answer times", "trend", clear("history", "Clear"), `${data.answers || 0} saved`)
-      + setRow("Online history", "presence", clear("sessions", "Clear"), `${data.stays || 0} ${plural(data.stays || 0, "time", "times")} online, last 8 days`)
-      + setRow("Activity log", "activity", clear("events", "Clear"), `${data.events || 0} ${plural(data.events || 0, "entry", "entries")}`)
+      + setRow("Online history and activity", "presence", clear("sessions", "Clear"), `${data.stays || 0} ${plural(data.stays || 0, "time", "times")} online, last ${Math.max(8, keepDays())} days`)
       + setRow("Keep away devices", "keep", choice("keep", [[1, "1 day"], [7, "7 days"], [30, "30 days"]], keepDays()))
       + setRow("Away devices", "away", clear("away", "Forget all"), `${away} ${plural(away, "device", "devices")}`)
       + setRow("Everything", "reset", clear("all", "Reset", true), "Names, groups, notes and history")
@@ -84,7 +83,7 @@ function renderSettings() {
    history keep working with the page closed. Asked once: "Turn on", "Not now" or choosing a background scan in
    Settings answers it for good, so it never comes back after someone turned scanning off on purpose. */
 function offerWatch() {
-  const box = $("watch-offer"), show = !SNAPSHOT && !cfg().every && !cfg().asked;
+  const box = $("watch-offer"), show = !SNAPSHOT && !cfg().every && !cfg().asked && !viewingPast();
   box.hidden = !show;
   if (show) setHTML(box, `<span class="wo-icon">${I.eye}</span>
     <div><b>Keep watching${info("keepwatch")}</b><small>A scan every 5 min${S.startup == null ? "" : ", from sign-in"}</small></div>

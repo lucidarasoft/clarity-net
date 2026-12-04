@@ -12,6 +12,7 @@ from unittest import mock
 
 import support
 from claritynet import store as store_mod
+from claritynet.devices import away_device, describe
 from claritynet.store import EVENTS, HISTORY, SESSION_GAP, Store, internet_target
 from claritynet.system import ScanError
 from support import DAY, NET, found
@@ -62,8 +63,11 @@ class Scans(unittest.TestCase):
         self.assertEqual(store.devices[A]["sessions"], [[T, T + 25 * 60]])
         store.seen([found(A)], T + 25 * 60 + SESSION_GAP + 60, NET)            # after a gap: a new stay
         self.assertEqual(len(store.devices[A]["sessions"]), 2)
-        store.seen([found(A)], T + 9 * DAY, NET)                               # 8 days of presence are kept
-        self.assertEqual(store.devices[A]["sessions"], [[T + 9 * DAY, T + 9 * DAY]])
+        store.seen([found(A)], T + 9 * DAY, NET)                               # kept for the keep time (30 days)
+        self.assertEqual(len(store.devices[A]["sessions"]), 3)
+        store.settings["keep"] = 1                                           # but at least 8 days
+        store.seen([found(A)], T + 18 * DAY, NET)
+        self.assertEqual(store.devices[A]["sessions"], [[T + 18 * DAY, T + 18 * DAY]])
 
     def test_activity_log_is_capped(self):
         store = Store(None)
@@ -73,12 +77,64 @@ class Scans(unittest.TestCase):
         self.assertEqual(len(store.events), EVENTS)
         self.assertEqual(store.events[-1][0], T + (EVENTS * 2 - 1) * 60)       # the newest are kept
 
+    def test_networks_with_the_same_range_stay_apart(self):
+        store = Store(None)
+        home, cafe = "28:77:77:5d:30:ac", "b4:0f:3b:03:a5:a0"
+        store.seen([found(home, "192.168.1.1", gateway=True, host="gpon.net"), found(A)], T, home, NET)
+        store.seen([found(home, "192.168.1.1", gateway=True, host="gpon.net"), found(A), found(B)], T + 60, home, NET)
+        self.assertTrue(store.devices[B]["new"])
+        fresh = store.seen([found(cafe, "192.168.1.1", gateway=True, host="HG7.bbrouter"), found(PHONE)], T + 3600, cafe, NET)
+        self.assertEqual(fresh, [])                                            # a new network starts quiet
+        self.assertEqual(set(store.devices), {cafe, PHONE})
+        self.assertNotIn("new", store.devices[PHONE])
+        self.assertEqual([key for key, _ in store.away({PHONE}, T + 3660)], [cafe])   # home devices are not "away" here
+        rows = {row["id"]: row for row in store.networks_list()}
+        self.assertEqual((rows[home]["name"], rows[cafe]["name"]), ("gpon", "HG7"))
+        self.assertEqual((rows[home]["alerts"], rows[home]["asked"], rows[cafe]["alerts"], rows[cafe]["asked"]),
+                         (True, True, False, False))                       # the first network alerts; a later one asks
+        self.assertEqual([row["id"] for row in store.networks_list()], [cafe, home])   # the connected one first
+        self.assertEqual({key for key, _ in store.devices_of(home)}, {home, A, B})
+        store.seen([found(home, "192.168.1.1", gateway=True), found(A), found(B)], T + 7200, home, NET)
+        self.assertEqual(store.networks[home]["watched"], [[T, T + 60], [T + 7200, T + 7200]])   # away from home: a gap
+
+    def test_a_router_stays_a_router_when_away(self):
+        store = Store(None)
+        router = "28:77:77:5d:30:ac"
+        store.seen([found(router, "192.168.1.1", gateway=True)], T, NET)
+        store.seen([], T + 60, NET)
+        rec = store.get(router)
+        shown = describe(away_device(rec), rec)
+        self.assertEqual((shown["kind"], shown["name"], shown["known"]), ("router", "Router", True))
+
+    def test_a_network_known_by_range_takes_its_router_id(self):
+        store = Store(None)
+        store.seen([found(A)], T, NET)                                         # the router's address not known yet
+        store.update(A, {"label": "TV"})
+        store.seen([found(A)], T + 60, "28:77:77:5d:30:ac", NET)
+        self.assertEqual(list(store.networks), ["28:77:77:5d:30:ac"])
+        self.assertEqual(store.devices[A]["label"], "TV")
+
+    def test_people_name_choose_alerts_and_forget_networks(self):
+        store = Store(None)
+        store.seen([found(A)], T, "net-a", NET)
+        store.seen([found(B)], T + 60, "net-b", NET)
+        store.set_network("net-a", {"name": "  Home  ", "alerts": False})
+        self.assertEqual((store.networks["net-a"]["name"], store.networks["net-a"]["alerts"]), ("Home", False))
+        store.set_network("net-b", {"alerts": True})
+        self.assertTrue(store.alerts_on() and store.networks["net-b"]["asked"])
+        for bad in (("net-b", {"forget": True}), ("nowhere", {"name": "x"})):   # never the connected one
+            with self.assertRaises(ValueError):
+                store.set_network(*bad)
+        store.set_network("net-a", {"forget": True})
+        self.assertEqual(list(store.networks), ["net-b"])
+
     def test_away_lists_this_network_within_keep_time(self):
         store = Store(None)
         store.seen([found(A), found(B)], T, NET)
-        self.assertEqual([key for key, _ in store.away({A}, T + 60, NET)], [B])
-        self.assertEqual(store.away({A}, T + 60, "10.0.0.0/24"), [])
-        self.assertEqual(store.away({A}, T + 31 * DAY, NET), [])
+        self.assertEqual([key for key, _ in store.away({A}, T + 60)], [B])
+        self.assertEqual(store.away({A}, T + 31 * DAY), [])
+        store.seen([found(A)], T + 120, "10.0.0.0/24")                         # another network: its own list
+        self.assertEqual(store.away({A}, T + 180), [])
 
 
 class Pruning(unittest.TestCase):
@@ -223,9 +279,8 @@ class Clearing(unittest.TestCase):
         store = self.filled()
         store.clear("history")
         self.assertFalse(any("history" in rec for rec in store.devices.values()))
-        store.clear("sessions")
+        store.clear("sessions")                                              # presence and activity
         self.assertFalse(any("sessions" in rec for rec in store.devices.values()))
-        store.clear("events")
         self.assertEqual(store.events, [])
         store.clear("away")
         self.assertEqual(list(store.devices), [A])
@@ -265,7 +320,20 @@ class File(unittest.TestCase):
         again = Store(self.path).load()
         self.assertEqual(again.devices["k"]["label"], "NAS")
         self.assertEqual(again.settings, {"every": 300, "notify": False, "keep": 30, "asked": True, "internet": ""})
-        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["version"], 1)
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["version"], 2)
+        again.seen([found(A)], T, NET)                                       # the first scan takes them in
+        self.assertEqual(again.devices["k"]["label"], "NAS")
+        again.save()
+        self.assertNotIn("devices", json.loads(self.path.read_text(encoding="utf-8")))
+
+    def test_a_1_0_file_keeps_what_people_set_up(self):
+        old = {"version": 1, "devices": {A: {"label": "TV", "first_seen": T, "net": NET}, B: {"first_seen": T, "net": NET},
+                                         PHONE: {"known": True, "first_seen": T}}, "events": [[T, A, "joined"]]}
+        self.path.write_text(json.dumps(old), encoding="utf-8")
+        store = Store(self.path).load()
+        store.seen([found("00:04:0e:5a:1c:90", "192.168.1.1", gateway=True)], T + 60, "00:04:0e:5a:1c:90", NET)
+        self.assertEqual(set(store.devices), {A, PHONE, "00:04:0e:5a:1c:90"})   # unnamed B is left out
+        self.assertEqual(store.events, [[T, A, "joined"]])
 
     def test_load_turns_off_a_bad_internet_target(self):
         for value, target in (("8.8.8.8", "8.8.8.8"), ("--flood", ""), (["1.1.1.1"], "")):
@@ -321,7 +389,7 @@ class File(unittest.TestCase):
         for thread in threads:
             thread.join()
         self.assertEqual(problems, [])
-        self.assertIn(A, json.loads(self.path.read_text(encoding="utf-8"))["devices"])
+        self.assertIn(A, json.loads(self.path.read_text(encoding="utf-8"))["networks"][NET]["devices"])
 
     def test_small_file_for_a_busy_week(self):
         store = Store(self.path)

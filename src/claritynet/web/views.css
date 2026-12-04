@@ -37,6 +37,9 @@
 .list.compact .main .spark{height:18px}            /* rows only, not the chart in an open device */
 
 /* ---------- insights view ---------- */
+.ins-watched{display:flex;align-items:center;gap:6px;margin:0 0 12px;color:var(--muted);font-size:13px}
+.ins-watched:empty{display:none}
+.ins-new{display:block;margin-top:12px}
 .ins-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px}
 .ins-day{grid-column:span 8}.ins-week{grid-column:span 4}.ins-top{grid-column:span 7}.ins-mix{grid-column:span 5}
 .bars .hbar b{transition:height .8s var(--ease)}
@@ -47,16 +50,52 @@
 .anim .top .tn i::after{animation:grow 1s var(--ease) backwards;animation-delay:calc(var(--i)*90ms + .35s)}
 
 /* ---------- activity view ---------- */
-.act-tools{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:0 0 12px}
+.tools.act-tools{position:static}
+.act-hour{display:inline-flex;flex:none;align-items:center;gap:4px;height:30px;padding:0 4px 0 11px;border-radius:99px;
+  background:color-mix(in srgb,var(--c-dev) 16%,transparent);color:var(--ink);font-weight:500;font-size:12.5px;white-space:nowrap}
+.act-hour button{display:grid;place-items:center;width:22px;height:22px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
+.act-hour button:hover{background:var(--card);color:var(--ink)}
+.act-hour svg{width:13px;height:13px}
 .act-card{padding:6px 16px 4px}
 .day+.day{margin-top:6px}
-.day h4{position:sticky;top:62px;z-index:2;margin:0 -16px;padding:12px 16px 8px;background:var(--panel)}
+.day h4{position:sticky;top:62px;z-index:2;display:flex;align-items:center;gap:12px;margin:0 -16px;padding:9px 16px;
+  border-block:1px solid var(--line);background:color-mix(in srgb,var(--card) 72%,var(--panel));font-size:12.5px;letter-spacing:.02em}
+.day h4 .h4note{margin-left:0;padding-left:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.strip{display:grid;grid-template-columns:repeat(24,4px);gap:2px;align-items:end;flex:none;height:18px;margin-left:auto}
+.strip button{height:max(2px,calc(var(--h)*100%));padding:0;border:0;border-radius:1px;background:color-mix(in srgb,var(--c-dev) 55%,var(--line));cursor:pointer;transition:background-color .2s}
+.strip button.zero{height:2px;background:var(--line)}
+.strip button:hover,.strip button.on{background:var(--c-dev)}
+.strip button:focus-visible{outline:2px solid var(--navy);outline-offset:1px}
+.day:first-child h4{border-top-color:transparent}
 .day .events{margin:0 -16px}
+.day .events li:first-child{border-top:0}
 .day .events li{grid-template-columns:20px 22px minmax(0,1fr) auto}
 .ev-ico{display:grid;place-items:center;color:var(--muted)}
 .ev-ico svg{width:17px;height:17px}
-.act-empty{padding:28px 0}
+.act-empty{display:grid;justify-items:center;gap:10px;padding:28px 0;text-align:center}
+.act-empty p{margin:0}
 .act-more{display:block;margin:14px auto 0}
+.act-end{margin:14px 0 0;font-size:13px;text-align:center}
+.ev.net{width:10px;height:10px;border-radius:3px;background:var(--c-hub)}
+.ev.fold{width:11px;height:11px;background:radial-gradient(circle,var(--muted) 2px,transparent 2.5px) 0 0/5.5px 5.5px;border-radius:2px;opacity:.8}
+.ev-stay{color:var(--muted);white-space:nowrap}
+.day .events li>span:nth-child(3){font-weight:400}
+.day .events .evname{font-weight:600}
+.ev-net{background:color-mix(in srgb,var(--c-hub) 6%,transparent)}
+.ev-net b{font-weight:600}
+.ev-more{display:inline-flex;align-items:center;gap:4px;margin-left:8px;padding:0;border:0;background:none;color:var(--muted);font-size:13px;cursor:pointer}
+.ev-fold .ev-more{margin:0;color:var(--ink);font-size:13.5px;text-align:left}
+.ev-fold .ev-more b{font-weight:500}
+.ev-more:hover{color:var(--navy)}
+.ev-more svg{width:15px;height:15px;transition:transform .3s var(--ease)}
+.ev-more[aria-expanded=true] svg{transform:rotate(180deg)}
+.ev-names{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px}
+.ev-names .evname{font-size:13px;color:var(--muted)}
+.ev-ico.stack{position:relative}
+.ev-ico.stack svg{position:absolute;width:15px;height:15px;background:var(--panel);border-radius:4px}
+.ev-ico.stack svg:nth-child(2){transform:translate(4px,3px)}
+.ev-ico.stack svg:nth-child(3){transform:translate(8px,6px)}
+.events li.ev-sub{padding-left:44px;background:color-mix(in srgb,var(--card) 35%,transparent)}
 .view .events li{animation:none}
 .view.enter .events li{animation:rise .45s var(--ease) backwards;animation-delay:calc(var(--i)*30ms + .1s)}
 
@@ -68,5 +107,7 @@
   .tabs{flex:1}
   .tabs button{flex:1;justify-content:center;padding:0 8px}
   .tools{top:58px}
+  .day h4 .h4note{display:none}
+  .strip{grid-template-columns:repeat(24,3px)}
   .list.compact .cols{grid-template-columns:30px minmax(0,1fr) auto}
 }
