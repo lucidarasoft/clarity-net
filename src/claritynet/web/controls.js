@@ -222,13 +222,12 @@ let compact = keep.get("density", "roomy") === "compact";
 function paintDensity() {
   document.querySelector(".list").classList.toggle("compact", compact);
   $("density").setAttribute("aria-checked", String(compact));
-  paintViewDot();
 }
 $("density").addEventListener("click", () => { compact = !compact; keep.set("density", compact ? "compact" : "roomy"); paintDensity(); });
-/* The View button: group, sort and row size. A dot shows when one of them is not the usual, so a changed list is no surprise. */
-$("view-btn").innerHTML = `${I.sliders}<span>View</span><i class="view-dot"></i>`;
+/* The View button: group, sort and row size. A group that filters the list also shows as a chip beside it. */
+$("view-btn").innerHTML = `${I.sliders}<span>View</span>`;
 $("view-btn").addEventListener("click", () => toggleMenu($("view-btn")));
-function paintViewDot() { $("view-btn").classList.toggle("set", !!groupSel || order !== "status" || compact); }
+$("chips").addEventListener("click", event => { if (event.target.closest("[data-chip]")) { groupSel = ""; $("group").value = ""; renderList(); } });
 paintDensity();
 
 /* Phones show a mini radar next to the count; a tap grows it to full size, another tap shrinks it. */

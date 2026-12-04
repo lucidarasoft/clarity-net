@@ -203,6 +203,8 @@ const ago = at => {
 };
 const ipNum = ip => (ip || "0.0.0.0").split(".").reduce((sum, part) => sum * 256 + (+part || 0), 0);
 const plural = (n, one, many) => n === 1 ? one : many;
+/* A filter that is on, as a chip with a button to take it off. */
+const chip = (text, key) => `<span class="chip">${esc(text)}<button type="button" data-chip="${key}" aria-label="Remove ${esc(text)}">${I.close}</button></span>`;
 /* Counts in tight places: 1.2k, 12k. */
 const short = n => n < 1000 ? String(n) : (n / 1000).toFixed(n < 9950 ? 1 : 0).replace(/\.0$/, "") + "k";
 const keepDays = () => (S && S.settings && S.settings.keep) || 30;

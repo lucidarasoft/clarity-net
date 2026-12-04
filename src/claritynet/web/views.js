@@ -247,7 +247,7 @@ function dayStrip(day, items) {
   const per = Array(24).fill(0);
   for (const e of items) if (e.key) per[new Date(e.t * 1000).getHours()]++;
   const top = Math.max(1, ...per);
-  return `<span class="strip" role="group" aria-label="Events per hour">${per.map((n, h) => {
+  return `<span class="day-hours" role="group" aria-label="Events per hour">${per.map((n, h) => {
     const at = day + h * HOUR, on = actHour === at;
     return `<button type="button" class="${n ? "" : "zero"}${on ? " on" : ""}" data-hour="${at}" style="--h:${(n / top).toFixed(2)}" title="${esc(hourLabel(at))}: ${n} ${plural(n, "event", "events")}" aria-label="${esc(hourLabel(at))}, ${n} ${plural(n, "event", "events")}" aria-pressed="${on}"></button>`;
   }).join("")}</span>`;
@@ -264,13 +264,13 @@ function renderActivity() {
   if (actFilter !== "all" && !n(actFilter)) actFilter = "all";
   setHTML($("act-seg"), EVENT_FILTERS.filter(([key]) => key === "all" || n(key))
     .map(([key, label]) => `<button type="button" data-act-filter="${key}" aria-pressed="${key === actFilter}">${label}<i>${short(key === "all" ? all.filter(e => e.key).length : n(key))}</i></button>`).join(""));
-  $("act-hour").hidden = !actHour;
-  if (actHour) setHTML($("act-hour"), `${esc(dayLabel(actHour))}, ${esc(hourLabel(actHour))} to ${esc(hourLabel(actHour + HOUR))}<button type="button" id="act-hour-x" aria-label="Show all hours">${I.close}</button>`);
+  const who = {known: "Known only", visitors: "Visitors only"}[actWho], span = {1: "Today", 7: "Last 7 days"}[actSpan];
+  setHTML($("act-chips"), (actHour ? chip(`${dayLabel(actHour)}, ${hourLabel(actHour)} to ${hourLabel(actHour + HOUR)}`, "hour") : "")
+    + (who ? chip(who, "who") : "") + (actGroup ? chip(`Group: ${actGroup}`, "group") : "") + (span ? chip(span, "days") : ""));
   const groups = [...new Set((S.devices || []).map(d => d.group).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   if (actGroup && !groups.includes(actGroup)) actGroup = "";
   $("act-group-wrap").hidden = !groups.length;
   setHTML($("act-group"), `<option value="">All</option>` + groups.map(g => `<option${g === actGroup ? " selected" : ""}>${esc(g)}</option>`).join(""));
-  $("act-view-btn").classList.toggle("set", actWho !== "all" || !!actGroup || !!actSpan);
 
   const list = all.filter(e => actFilter === "all" || e.what === actFilter);
   const days = [];
@@ -335,14 +335,24 @@ function clearActivityFilters() {
   $("act-q").value = ""; $("act-who").value = "all"; $("act-days").value = "0";
   renderActivity();
 }
-$("act-hour").addEventListener("click", event => { if (event.target.closest("#act-hour-x")) { actHour = null; renderActivity(); } });
+$("act-chips").addEventListener("click", event => {
+  const button = event.target.closest("[data-chip]");
+  if (!button) return;
+  const key = button.dataset.chip;
+  if (key === "hour") actHour = null;
+  else if (key === "who") { actWho = "all"; $("act-who").value = "all"; }
+  else if (key === "group") actGroup = "";
+  else { actSpan = 0; $("act-days").value = "0"; }
+  renderActivity();
+});
 $("act-q").addEventListener("input", event => { actQuery = event.target.value.trim().toLowerCase(); actDays = 2; renderActivity(); });
 $("act-who").addEventListener("change", event => { actWho = event.target.value; renderActivity(); });
 $("act-group").addEventListener("change", event => { actGroup = event.target.value; renderActivity(); });
 $("act-days").addEventListener("change", event => { actSpan = +event.target.value; renderActivity(); });
-$("act-view-btn").innerHTML = `${I.sliders}<span>View</span><i class="view-dot"></i>`;
+$("act-view-btn").innerHTML = `${I.sliders}<span>View</span>`;
+$("act-export").innerHTML = I.down;
 $("act-view-btn").addEventListener("click", () => toggleMenu($("act-view-btn")));
-$("act-export").addEventListener("click", () => { closeMenu(); exportActivity(); });
+$("act-export").addEventListener("click", exportActivity);
 $("act-q").insertAdjacentHTML("afterend", I.search);
 $("top").addEventListener("click", event => { const item = event.target.closest("[data-key]"); if (item) openDevice(item.dataset.key); });
 addEventListener("resize", moveInk);

@@ -51,21 +51,17 @@
 
 /* ---------- activity view ---------- */
 .tools.act-tools{position:static}
-.act-hour{display:inline-flex;flex:none;align-items:center;gap:4px;height:30px;padding:0 4px 0 11px;border-radius:99px;
-  background:color-mix(in srgb,var(--c-dev) 16%,transparent);color:var(--ink);font-weight:500;font-size:12.5px;white-space:nowrap}
-.act-hour button{display:grid;place-items:center;width:22px;height:22px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
-.act-hour button:hover{background:var(--card);color:var(--ink)}
-.act-hour svg{width:13px;height:13px}
-.act-card{padding:6px 16px 4px}
+.act-export{flex:none}
+.card.act-card{padding:0 16px;overflow:clip}
 .day+.day{margin-top:6px}
-.day h4{position:sticky;top:62px;z-index:2;display:flex;align-items:center;gap:12px;margin:0 -16px;padding:9px 16px;
+.act-card .day h4{position:sticky;top:62px;z-index:2;display:flex;align-items:center;gap:12px;margin:0 -16px;padding:9px 16px;
   border-block:1px solid var(--line);background:color-mix(in srgb,var(--card) 72%,var(--panel));font-size:12.5px;letter-spacing:.02em}
 .day h4 .h4note{margin-left:0;padding-left:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.strip{display:grid;grid-template-columns:repeat(24,4px);gap:2px;align-items:end;flex:none;height:18px;margin-left:auto}
-.strip button{height:max(2px,calc(var(--h)*100%));padding:0;border:0;border-radius:1px;background:color-mix(in srgb,var(--c-dev) 55%,var(--line));cursor:pointer;transition:background-color .2s}
-.strip button.zero{height:2px;background:var(--line)}
-.strip button:hover,.strip button.on{background:var(--c-dev)}
-.strip button:focus-visible{outline:2px solid var(--navy);outline-offset:1px}
+.day-hours{display:grid;grid-template-columns:repeat(24,4px);gap:2px;align-items:end;flex:none;height:18px;margin-left:auto}
+.day-hours button{height:max(2px,calc(var(--h)*100%));padding:0;border:0;border-radius:1px;background:color-mix(in srgb,var(--c-dev) 55%,var(--line));cursor:pointer;transition:background-color .2s}
+.day-hours button.zero{height:2px;background:var(--line)}
+.day-hours button:hover,.day-hours button.on{background:var(--c-dev)}
+.day-hours button:focus-visible{outline:2px solid var(--navy);outline-offset:1px}
 .day:first-child h4{border-top-color:transparent}
 .day .events{margin:0 -16px}
 .day .events li:first-child{border-top:0}
@@ -109,6 +105,6 @@
   .tabs button{flex:1;justify-content:center;padding:0 8px}
   .tools{top:58px}
   .day h4 .h4note{display:none}
-  .strip{grid-template-columns:repeat(24,3px)}
+  .day-hours{grid-template-columns:repeat(24,3px)}
   .list.compact .cols{grid-template-columns:30px minmax(0,1fr) auto}
 }

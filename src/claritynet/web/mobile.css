@@ -5,7 +5,7 @@
   .wrap{padding-top:14px}
   .bar{flex-wrap:nowrap;min-height:40px}
   .brand{flex:1;min-width:0;gap:8px}
-  .brand #brand{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .brand .brand-demo{display:none}
   .brand #net-info{display:none}
   .net-drop{flex:none}
   .netchip{max-width:34vw}
@@ -44,8 +44,8 @@
   .view-btn{padding:0 12px}
   .view-btn>span{display:none}
   .view-menu{right:0}
-  .act-tools{grid-template-columns:minmax(0,1fr) auto auto}
-  .act-tools .act-hour{grid-column:1/-1;order:4;justify-self:start}
+  .tools .chips{grid-column:1/-1;order:4;overflow-x:auto;scrollbar-width:none}
+  .act-tools{grid-template-columns:minmax(0,1fr) auto auto auto}
   .notice{padding:10px 12px;gap:8px}
   .notice .acts .btn{height:30px}
 

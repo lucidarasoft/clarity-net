@@ -28,16 +28,16 @@ function bar() {
 }
 
 /* ---------- the network chip ---------- */
-/* Which network the page shows. Its menu lists every network this computer was on: open one, rename it,
-   choose its alerts, or forget a past one. */
+/* Which network the page shows, once there are two or more. Its menu lists every network this computer was on:
+   open one, rename it, choose its alerts, or forget a past one. */
 const shownNetwork = () => ((S && S.networks) || []).find(n => n.id === S.viewing) || null;
 const connectedNetwork = () => ((S && S.networks) || []).find(n => n.connected) || null;
 function viewingPast() { const n = shownNetwork(); return !!n && !n.connected; }
 
 function networkChip() {
   const shown = shownNetwork();
-  $("net-drop").hidden = !shown;
-  if (!shown) return;
+  $("net-drop").hidden = !shown || S.networks.length < 2;    // one network: nothing to choose (its range and router are in the "i")
+  if ($("net-drop").hidden) return;
   setHTML($("net"), `<span class="nc-name">${esc(shown.name)}</span>${SNAPSHOT ? "" : I.chev}`);
   $("net").disabled = !!SNAPSHOT;
   $("net").classList.toggle("past", !shown.connected);
