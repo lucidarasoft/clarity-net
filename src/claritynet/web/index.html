@@ -172,8 +172,12 @@ try { const t = localStorage.getItem("claritynet:theme"); if (t === "dark" || t 
             </label>
             <label class="vm-row" id="act-group-wrap" hidden><span>Group</span><select id="act-group"></select></label>
             <label class="vm-row"><span>Days</span>
-              <select id="act-days"><option value="1">Today</option><option value="7">Last 7 days</option><option value="0" selected>All kept</option></select>
+              <select id="act-days"><option value="1">Today</option><option value="7">Last 7 days</option><option value="0" selected>All kept</option><option value="custom">Custom range</option></select>
             </label>
+            <div class="vm-range" id="act-range" hidden>
+              <label class="vm-row"><span>From</span><input id="act-from" type="datetime-local" step="1"></label>
+              <label class="vm-row"><span>To</span><input id="act-to" type="datetime-local" step="1"></label>
+            </div>
           </div>
         </div>
         <button class="ghost act-export" id="act-export" type="button" aria-label="Export shown events (.csv)" title="Export shown events (.csv)"></button>

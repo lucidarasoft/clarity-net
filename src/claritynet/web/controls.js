@@ -125,20 +125,17 @@ $("export").innerHTML = I.down;
 $("export").addEventListener("click", () => toggleMenu($("export")));
 $("net").addEventListener("click", () => toggleMenu($("net"), networkMenu));
 $("net-menu").addEventListener("click", event => {
-  const row = event.target.closest("[data-net]"), id = S.viewing;
-  if (row) { closeMenu(); if (row.dataset.net !== id) showNetwork(row.dataset.net); }
-  else if (event.target.closest("#nm-save")) renameNetwork();
-  else if (event.target.closest("#nm-alerts")) change("/api/network", {id, alerts: $("nm-alerts").getAttribute("aria-checked") !== "true"});
-  else if (event.target.closest("#nm-forget")) {
-    const button = $("nm-forget");
-    if (!button.dataset.sure) return sure(button, "Sure? Forget it");
+  const pick = event.target.closest("[data-net]"), rename = event.target.closest("[data-rename]"), forget = event.target.closest("[data-forget]");
+  if (event.target.closest(".nm-input")) return;
+  if (rename) renameInPlace(rename.dataset.rename);
+  else if (forget) {
+    if (!forget.dataset.sure) return sure(forget, "Forget?");
+    const id = forget.dataset.forget;
+    if (id === S.viewing) viewNet = "";
     closeMenu();
-    viewNet = "";
     change("/api/network", {id, forget: true}, "Network forgotten");
-  }
+  } else if (pick) { closeMenu(); if (pick.dataset.net !== S.viewing) showNetwork(pick.dataset.net); }
 });
-$("net-menu").addEventListener("keydown", event => { if (event.key === "Enter" && event.target.id === "nm-name") renameNetwork(); });
-function renameNetwork() { change("/api/network", {id: S.viewing, name: $("nm-name").value}, "Network renamed"); }
 $("net-on").addEventListener("click", () => change("/api/network", {id: S.viewing, alerts: true}, "Alerts on for this network"));
 $("net-off").addEventListener("click", () => change("/api/network", {id: S.viewing, alerts: false}));
 $("back-net").addEventListener("click", () => showNetwork(""));

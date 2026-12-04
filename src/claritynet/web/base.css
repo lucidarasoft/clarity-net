@@ -46,25 +46,29 @@ svg.i{display:block;flex:none}
 .netchip svg{width:15px;height:15px;color:var(--muted);transition:transform .25s var(--ease)}
 .netchip[aria-expanded=true] svg{transform:rotate(180deg)}
 .netchip.past{border-style:dashed}
-.net-menu{left:0;right:auto;width:300px;transform-origin:top left;letter-spacing:0;text-transform:none;font-weight:400;color:var(--ink)}
+.net-menu{left:0;right:auto;width:320px;transform-origin:top left;letter-spacing:0;text-transform:none;font-weight:400;color:var(--ink)}
 .nm-head{display:flex;align-items:center;gap:6px;margin:4px 8px 6px;font:600 11.5px/1.2 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
-.menu .nm-row{height:auto;min-height:48px;padding:7px 10px}
+.nm-row{position:relative;display:flex;align-items:center;gap:2px;border-radius:8px}
+.nm-row.on,.nm-row:hover{background:var(--card)}
+.nm-pick,.menu .nm-pick{display:flex;flex:1;align-items:center;gap:10px;min-width:0;height:auto;min-height:50px;padding:7px 10px;background:none}
+.nm-act{display:grid;flex:none;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:7px;background:none;color:var(--muted);cursor:pointer;
+  opacity:0;transition:opacity .15s,background-color .15s,color .15s}
+.nm-act:last-child{margin-right:6px}
+.nm-row:hover .nm-act,.nm-row:focus-within .nm-act,.nm-row.editing .nm-act{opacity:1}
+.nm-act:hover,.nm-act:focus-visible{background:var(--panel);color:var(--ink)}
+.nm-act.nm-forget:hover,.nm-act[data-sure]{color:var(--bad)}
+.nm-act[data-sure]{width:auto;padding:0 8px;font-weight:600;font-size:12px}
+.nm-input{width:100%;height:26px;margin:0;padding:0 6px;border:1px solid var(--navy);border-radius:6px;background:var(--panel);font-weight:600;font-size:14px}
+.nm-input:focus{outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--navy) 22%,transparent)}
+@media (hover:none){.nm-act{opacity:1}}
 .nm-ico{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:9px;background:var(--card);color:var(--muted)}
 .nm-ico svg{width:18px;height:18px}
-.nm-row[aria-checked=true] .nm-ico{background:color-mix(in srgb,var(--navy) 14%,var(--card));color:var(--navy)}
+.nm-row.on .nm-ico{background:color-mix(in srgb,var(--navy) 14%,var(--card));color:var(--navy)}
 .nm-txt{display:grid;gap:3px;min-width:0;flex:1}
 .nm-txt b{overflow:hidden;font-weight:600;font-size:14px;text-overflow:ellipsis;white-space:nowrap}
-.menu .nm-txt small{display:flex;align-items:center;gap:5px;margin:0;font-size:12px}
-.nm-tick{flex:none;width:16px;color:var(--navy)}
-.nm-foot{display:grid;gap:8px;margin:6px -6px -6px;padding:10px 12px 12px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--card) 40%,transparent);border-radius:0 0 12px 12px}
-.nm-name{display:flex;gap:6px}
-.nm-name input{flex:1;min-width:0;height:32px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:13.5px}
-.nm-name input:focus{outline:none;border-color:var(--navy)}
-.nm-foot .btn{height:32px}
-.nm-line{display:flex;align-items:center;justify-content:space-between;font-size:13.5px}
-.nm-line>span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
-.nm-line .switch{flex:none;height:32px;padding:0}
-.nm-forget{justify-self:start;gap:6px;color:var(--bad)}
+.menu .nm-txt small{display:block;overflow:hidden;margin:0;font-size:12px;text-overflow:ellipsis;white-space:nowrap}
+.nm-txt small .dot{display:inline-block;margin-right:5px;vertical-align:1px}
+
 .actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-left:auto}
 #status{min-width:7ch;margin-right:4px;color:var(--muted);font-size:13px;text-align:right;font-variant-numeric:tabular-nums}
 /* the scanner has stopped: a red chip, so nobody thinks it is still watching */

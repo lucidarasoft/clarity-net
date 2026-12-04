@@ -41,6 +41,7 @@ const I = {
   power:   glyph(`<path d="M12 3.5v8M7 6.5a7 7 0 1 0 10 0"/>`, 15, 1.8),
   trash:   glyph(`<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5"/>`, 15, 1.8),
   check:   glyph(`<path d="M5 12.5l4.5 4.5L19 7.5"/>`, 16, 2),
+  edit:    glyph(`<path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3zM13.5 7.5l3 3"/>`, 15, 1.8),
   sliders: glyph(`<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>`, 18, 1.8),
   gear:    glyph(`<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>`, 19, 1.6),
   close:   glyph(`<path d="M6 6l12 12M18 6L6 18"/>`, 18, 1.8),
@@ -69,7 +70,7 @@ const TIPS = {
     : "This computer is in the middle. A closer dot answered faster. It is not distance or signal strength.",
   networks: "Every network this computer joined, known by its router, so two networks with the same addresses stay apart. Open one to see its devices and history.",
   newnet: "ClarityNet keeps each network apart, known by its router. This network's devices, history and alerts stay with it. Choose if it may send desktop alerts.",
-  netalerts: "Desktop notices when a new device joins this network, or a watched device comes or goes. Desktop alerts must also be on in Settings.",
+  netalerts: "Which networks may send desktop alerts. A network you only visit, like a cafe, can stay quiet.",
   viewing: "A network this computer is not on now: what ClarityNet saved when it was there. Scans still run on the network you are on.",
   quiet: "Connected, but did not answer this time. Phones do this to save battery.",
   away: () => `Seen before, but not found in this scan. Listed for ${keepDays()} ${plural(keepDays(), "day", "days")} (Settings), or until you forget it. Short visits by devices nobody named go a day after they leave.`,
@@ -196,6 +197,10 @@ async function change(path, data, done) {
 const clock = at => new Date(at * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
 const day = at => new Date(at * 1000).toLocaleDateString([], {day: "numeric", month: "short"});
 const when = at => !at ? "Unknown" : new Date(at * 1000).toDateString() === new Date().toDateString() ? "Today " + clock(at) : day(at) + ", " + clock(at);
+/* To the second, for records: "Today 07:54:12 PM", or the full date and time. */
+const clockS = at => new Date(at * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+const whenS = at => !at ? "Unknown" : new Date(at * 1000).toDateString() === new Date().toDateString() ? "Today " + clockS(at) : day(at) + ", " + clockS(at);
+const stamp = at => new Date(at * 1000).toLocaleString([], {weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit"});
 const took = ms => ms < 1 ? "<1 ms" : Math.round(ms) + " ms";
 const ago = at => {
   const s = Math.max(0, Date.now() / 1000 - at);
@@ -346,9 +351,11 @@ function spark(history, big) {
 }
 
 /* ---------- the "i" popover ---------- */
+/* Also the exact time of anything marked data-at (seconds): hover, focus, tap, or touch and hold. */
 let popFor = null, pinned = false;
+const POPS = ".info, [data-at]";
 function showTip(button, pin) {
-  const text = TIPS[button.dataset.tip];
+  const text = button.dataset.at ? stamp(+button.dataset.at) : TIPS[button.dataset.tip];
   const value = typeof text === "function" ? text() : text || "";
   if (popFor && popFor !== button) popFor.setAttribute("aria-expanded", "false");
   pop.innerHTML = button.dataset.tip === "keys" ? value.split("\n").join("<br>") : esc(value).split("\n").join("<br>");
@@ -369,7 +376,7 @@ function hideTip() {
   pop.classList.remove("show");
 }
 document.addEventListener("click", event => {
-  const button = event.target.closest(".info");
+  const button = event.target.closest(POPS);
   if (button) {
     event.stopPropagation();
     if (popFor === button && pinned) hideTip(); else showTip(button, true);
@@ -379,12 +386,16 @@ document.addEventListener("click", event => {
   hideTip();
 }, true);
 document.addEventListener("mouseover", event => {
-  const button = finePointer && event.target.closest(".info");
+  const button = finePointer && event.target.closest(POPS);
   if (button && !pinned) showTip(button, false);
 });
 document.addEventListener("mouseout", event => {
-  if (finePointer && !pinned && event.target.closest(".info")) hideTip();
+  if (finePointer && !pinned && event.target.closest(POPS)) hideTip();
 });
-document.addEventListener("focusin", event => { if (event.target.matches(".info")) showTip(event.target, false); });
-document.addEventListener("focusout", event => { if (event.target.matches(".info") && !pinned) hideTip(); });
+document.addEventListener("focusin", event => { if (event.target.matches(POPS)) showTip(event.target, false); });
+document.addEventListener("focusout", event => { if (event.target.matches(POPS) && !pinned) hideTip(); });
+document.addEventListener("contextmenu", event => {            // touch and hold on a time: the exact time, not the page menu
+  const at = event.target.closest("[data-at]");
+  if (at) { event.preventDefault(); showTip(at, true); }
+});
 addEventListener("scroll", () => hideTip(), {passive: true});

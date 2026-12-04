@@ -137,6 +137,7 @@ const SAME_SCAN = 90;                       // seconds: a device stay that start
 const FOLD_GAP = 30 * 60, FOLD_MIN = 3;     // visitors coming and going closer than this fold together, 3 or more
 const visitor = d => !d.known && !d.label && !d.group && !d.note && !d.watch;
 let actFilter = "all", actQuery = "", actWho = "all", actGroup = "", actSpan = 0, actHour = null, actDays = 2;
+let actFrom = 0, actTo = 0;                 // a custom range (actSpan -1), in seconds, both ends included
 const actOpen = new Set();                  // folded rows someone opened
 
 /* Every event, newest first: {t, what, key} for devices; {t, what: "arrive" | "depart", keys, first} for this
@@ -186,7 +187,8 @@ const dayStart = at => { const d = new Date(at * 1000); d.setHours(0, 0, 0, 0); 
 
 /* The events the filters let through (all but the type filter, so its counts stay useful). */
 function actMatches(e) {
-  if (actSpan && e.t < midnight() - (actSpan - 1) * DAY) return false;
+  if (actSpan > 0 && e.t < midnight() - (actSpan - 1) * DAY) return false;
+  if (actSpan < 0 && (e.t < actFrom || e.t > actTo)) return false;
   if (actHour && (e.t < actHour || e.t >= actHour + HOUR)) return false;
   if (!e.key) return !actQuery && actWho === "all" && !actGroup;          // this computer's own lines
   const d = device(e.key);
@@ -221,7 +223,7 @@ function eventRow(e, i, sub) {
   const d = device(e.key), stay = e.what === "left" && e.stay ? ` <span class="ev-stay">after ${dur(e.stay)}</span>` : "";
   return `<li class="${sub ? "ev-sub" : ""}" style="--i:${Math.min(i, 12)}"><i class="ev ${esc(e.what)}"></i><span class="ev-ico">${kindIcon(d ? d.kind : "unknown")}</span>
     <span><button class="evname" type="button" data-key="${esc(e.key)}">${esc(d ? d.name : e.key)}</button> ${esc(EVENT_TEXT[e.what])}${stay}</span>
-    <time title="${esc(when(e.t))}">${nowS() - e.t < 3 * HOUR ? ago(e.t) : esc(clock(e.t))}</time></li>`;
+    <time data-at="${e.t}" tabindex="0">${nowS() - e.t < 3 * HOUR ? ago(e.t) : esc(clock(e.t))}</time></li>`;
 }
 
 function netRow(e, i) {
@@ -230,7 +232,7 @@ function netRow(e, i) {
   const many = n ? `<button class="ev-more" type="button" data-open="${id}" aria-expanded="${opened}">${n} ${plural(n, "device", "devices")} ${e.what === "depart" ? "were here" : "here"}${I.chev}</button>` : "";
   const list = opened ? `<div class="ev-names">${e.keys.map(key => { const d = device(key); return d ? `<button class="evname" type="button" data-key="${esc(key)}">${esc(d.name)}</button>` : ""; }).join("")}</div>` : "";
   return `<li class="ev-net${opened ? " open" : ""}" style="--i:${Math.min(i, 12)}"><i class="ev net"></i><span class="ev-ico">${kindIcon("router")}</span>
-    <span><b>${text}</b>${many}${list}</span><time title="${esc(when(e.t))}">${esc(clock(e.t))}</time></li>`;
+    <span><b>${text}</b>${many}${list}</span><time data-at="${e.t}" tabindex="0">${esc(clock(e.t))}</time></li>`;
 }
 
 function foldRow(run, i) {
@@ -239,7 +241,7 @@ function foldRow(run, i) {
   const rows = opened ? run.map((e, k) => eventRow(e, k, true)).join("") : "";
   return `<li class="ev-fold${opened ? " open" : ""}" style="--i:${Math.min(i, 12)}"><i class="ev fold"></i><span class="ev-ico stack">${kinds.map(kindIcon).join("")}</span>
     <span class="ev-fold-txt"><button class="ev-more" type="button" data-open="${id}" aria-expanded="${opened}"><b>${n} visitors came and went</b>${I.chev}</button>${info("fold")}</span>
-    <time>${esc(clock(run[run.length - 1].t))} to ${esc(clock(run[0].t))}</time></li>${rows}`;
+    <time><span data-at="${run[run.length - 1].t}" tabindex="0">${esc(clock(run[run.length - 1].t))}</span> to <span data-at="${run[0].t}" tabindex="0">${esc(clock(run[0].t))}</span></time></li>${rows}`;
 }
 
 /* 24 small bars: that day's device events per hour. A click shows only that hour. */
@@ -264,7 +266,9 @@ function renderActivity() {
   if (actFilter !== "all" && !n(actFilter)) actFilter = "all";
   setHTML($("act-seg"), EVENT_FILTERS.filter(([key]) => key === "all" || n(key))
     .map(([key, label]) => `<button type="button" data-act-filter="${key}" aria-pressed="${key === actFilter}">${label}<i>${short(key === "all" ? all.filter(e => e.key).length : n(key))}</i></button>`).join(""));
-  const who = {known: "Known only", visitors: "Visitors only"}[actWho], span = {1: "Today", 7: "Last 7 days"}[actSpan];
+  const who = {known: "Known only", visitors: "Visitors only"}[actWho];
+  const span = actSpan < 0 ? `${whenS(actFrom)} to ${whenS(actTo)}` : {1: "Today", 7: "Last 7 days"}[actSpan];
+  $("act-range").hidden = actSpan >= 0;
   setHTML($("act-chips"), (actHour ? chip(`${dayLabel(actHour)}, ${hourLabel(actHour)} to ${hourLabel(actHour + HOUR)}`, "hour") : "")
     + (who ? chip(who, "who") : "") + (actGroup ? chip(`Group: ${actGroup}`, "group") : "") + (span ? chip(span, "days") : ""));
   const groups = [...new Set((S.devices || []).map(d => d.group).filter(Boolean))].sort((a, b) => a.localeCompare(b));
@@ -290,18 +294,20 @@ function renderActivity() {
   const next = days[actDays];
   $("act-more").hidden = !next;
   if (next) setText($("act-more"), `Show ${dayLabel(next[0])}`);
-  $("act-end").hidden = !!next || !shown.length || actSpan === 1 || !!actHour;
+  $("act-end").hidden = !!next || !shown.length || actSpan !== 0 || !!actHour;
   setText($("act-end"), `That's everything kept (${Math.max(8, keepDays())} days).`);
 }
 
 /* The events shown (folded rows opened up), as a spreadsheet. */
 function exportActivity() {
   const name = (shownNetwork() || {}).name || "";
-  const lines = [["Time", "Device", "IP address", "Hardware address", "Event", "Stay (minutes)", "Network"]].concat(
+  const two = n => String(n).padStart(2, "0");
+  const local = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
+  const lines = [["Local time", "UTC time", "Device", "IP address", "Hardware address", "Event", "Stay (minutes)", "Network"]].concat(
     activityEvents().filter(actMatches).filter(e => actFilter === "all" || e.what === actFilter).map(e => {
       const d = e.key ? device(e.key) || {} : {};
       const what = e.key ? EVENT_TEXT[e.what] : e.what === "depart" ? "this computer left" : "this computer joined";
-      return [new Date(e.t * 1000).toISOString(), e.key ? d.name : "", d.ip, d.mac, what, e.stay ? Math.round(e.stay / 60) : "", name];
+      return [local(e.t), new Date(e.t * 1000).toISOString().replace(".000", ""), e.key ? d.name : "", d.ip, d.mac, what, e.stay ? Math.round(e.stay / 60) : "", name];
     }));
   saveFile(csv(lines), "activity", "csv");
 }
@@ -331,7 +337,7 @@ $("act-list").addEventListener("click", event => {
   else if (event.target.closest("#act-clear")) clearActivityFilters();
 });
 function clearActivityFilters() {
-  actFilter = "all"; actQuery = ""; actWho = "all"; actGroup = ""; actSpan = 0; actHour = null;
+  actFilter = "all"; actQuery = ""; actWho = "all"; actGroup = ""; actSpan = 0; actHour = null; actFrom = actTo = 0;
   $("act-q").value = ""; $("act-who").value = "all"; $("act-days").value = "0";
   renderActivity();
 }
@@ -342,13 +348,33 @@ $("act-chips").addEventListener("click", event => {
   if (key === "hour") actHour = null;
   else if (key === "who") { actWho = "all"; $("act-who").value = "all"; }
   else if (key === "group") actGroup = "";
-  else { actSpan = 0; $("act-days").value = "0"; }
+  else { actSpan = 0; actFrom = actTo = 0; $("act-days").value = "0"; }
   renderActivity();
 });
+/* A custom range: From and To to the second. They start as the last 7 days; From after To swaps them. */
+const toInput = at => { const d = new Date(at * 1000), two = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
+const fromInput = value => { const t = new Date(value).getTime() / 1000; return isNaN(t) ? null : Math.round(t); };
+function readRange() {
+  const from = fromInput($("act-from").value), to = fromInput($("act-to").value);
+  if (from == null || to == null) return;
+  [actFrom, actTo] = from <= to ? [from, to] : [to, from];
+  actSpan = -1;
+  actDays = 2;
+  renderActivity();
+}
+$("act-from").addEventListener("change", readRange);
+$("act-to").addEventListener("change", readRange);
 $("act-q").addEventListener("input", event => { actQuery = event.target.value.trim().toLowerCase(); actDays = 2; renderActivity(); });
 $("act-who").addEventListener("change", event => { actWho = event.target.value; renderActivity(); });
 $("act-group").addEventListener("change", event => { actGroup = event.target.value; renderActivity(); });
-$("act-days").addEventListener("change", event => { actSpan = +event.target.value; renderActivity(); });
+$("act-days").addEventListener("change", event => {
+  if (event.target.value !== "custom") { actSpan = +event.target.value; renderActivity(); return; }
+  if (!actFrom) { actTo = Math.round(nowS()); actFrom = midnight() - 6 * DAY; }
+  $("act-from").value = toInput(actFrom);
+  $("act-to").value = toInput(actTo);
+  readRange();
+});
 $("act-view-btn").innerHTML = `${I.sliders}<span>View</span>`;
 $("act-export").innerHTML = I.down;
 $("act-view-btn").addEventListener("click", () => toggleMenu($("act-view-btn")));
