@@ -5,6 +5,7 @@
 /* past hours in a soft tint, the current hour in full colour; hover brings an hour forward */
 .hbar b{display:block;width:100%;height:max(3px,calc(var(--h)*100%));border-radius:4px 4px 2px 2px;background:linear-gradient(0deg,color-mix(in srgb,var(--c-dev) 20%,var(--panel)),color-mix(in srgb,var(--c-dev) 42%,var(--panel)));transform-origin:bottom}
 .hbar.zero b{background:var(--line)}
+.hbar.off b{background:repeating-linear-gradient(135deg,var(--line) 0 2px,transparent 2px 6px);opacity:.7}
 .hbar.now b,.hbar:hover b{background:var(--c-dev)}
 .hbar small{position:absolute;left:50%;top:100%;margin-top:6px;transform:translateX(-50%);color:var(--muted);font-size:11px;white-space:nowrap}
 .hbar:first-child small{left:0;transform:none}

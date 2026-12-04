@@ -27,6 +27,48 @@ function bar() {
   if ($("status").title !== title) $("status").title = title;
 }
 
+/* ---------- the network chip ---------- */
+/* Which network the page shows. Its menu lists every network this computer was on: open one, rename it,
+   choose its alerts, or forget a past one. */
+const shownNetwork = () => ((S && S.networks) || []).find(n => n.id === S.viewing) || null;
+const connectedNetwork = () => ((S && S.networks) || []).find(n => n.connected) || null;
+function viewingPast() { const n = shownNetwork(); return !!n && !n.connected; }
+
+function networkChip() {
+  const shown = shownNetwork();
+  $("net-drop").hidden = !shown;
+  if (!shown) return;
+  setHTML($("net"), `<span class="nc-name">${esc(shown.name)}</span>${SNAPSHOT ? "" : I.chev}`);
+  $("net").disabled = !!SNAPSHOT;
+  $("net").classList.toggle("past", !shown.connected);
+  const title = shown.connected ? `${shown.name} · ${shown.cidr}` : `Viewing ${shown.name}`;
+  if ($("net").title !== title) $("net").title = title;
+  const editing = $("net-menu").contains(document.activeElement) && document.activeElement.matches("input");
+  if (!$("net-menu").hidden && !editing) networkMenu();
+}
+
+function networkMenu() {
+  const shown = shownNetwork();
+  const rows = (S.networks || []).map(n => `<button class="nm-row" type="button" role="menuitemradio" aria-checked="${n.id === S.viewing}" data-net="${esc(n.id)}">
+    <span class="nm-ico">${kindIcon("router")}</span><span class="nm-txt"><b>${esc(n.name)}</b>
+    <small>${n.connected ? '<i class="dot on"></i>Connected' : "Last seen " + esc(ago(n.last_seen))} · ${n.devices} ${plural(n.devices, "device", "devices")}</small></span>
+    <span class="nm-tick">${n.id === S.viewing ? I.check : ""}</span></button>`).join("");
+  const foot = shown ? `<div class="nm-foot">
+    <div class="nm-name"><input id="nm-name" type="text" maxlength="60" value="${esc(shown.name)}" aria-label="Name of ${esc(shown.name)}" spellcheck="false" autocomplete="off"><button class="btn sm" type="button" id="nm-save">Rename</button></div>
+    <div class="nm-line"><span>Desktop alerts${info("netalerts")}</span><button class="switch" type="button" role="switch" id="nm-alerts" aria-checked="${shown.alerts}" aria-label="Desktop alerts for ${esc(shown.name)}"><span class="track"><span class="thumb"></span></span></button></div>
+    ${shown.connected ? "" : `<button class="btn sm nm-forget" type="button" id="nm-forget">${I.trash}<span>Forget this network</span></button>`}</div>` : "";
+  setHTML($("net-menu"), `<p class="nm-head">Networks${info("networks")}</p>${rows}${foot}`);
+}
+
+/* Show another network (or, with its id or "", the one this computer is on). */
+async function showNetwork(id) {
+  const here = connectedNetwork();
+  viewNet = here && id === here.id ? "" : id;
+  stateTag = "";
+  open.clear();
+  try { const next = await api("/api/state"); if (next) { draw(next); render(true); } } catch (err) { halted(); }
+}
+
 function paintTheme() {
   if (theme === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme;
   const name = {auto: "Auto", light: "Light", dark: "Dark"}[theme];

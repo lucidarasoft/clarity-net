@@ -14,7 +14,8 @@ By [LucidaraSoft](https://lucidarasoft.com). *Clarity, engineered.*
 - **Private by design.** No account, no cloud, no tracking. Your list stays in one file on your computer.
 - **Names, not numbers.** ClarityNet hears the names phones, TVs and computers give themselves.
   Still not sure? **Find it**: turn a device's Wi-Fi off and on, and ClarityNet points to it.
-- **A live dashboard.** Radar, device list, who is home when, insights and an activity log.
+- **A live dashboard.** Radar, device list, who is home when, insights and an activity log you can search and filter.
+- **Every network apart.** Home, office and cafe each keep their own devices, history and alerts, known by their router.
 - **Alerts.** A desktop notice when a new device joins, or a device you watch comes or goes.
 - **Easy to start.** A Windows installer, or plain Python 3.8 or newer with no other software. Windows, macOS and Linux.
 - **Works offline.** The page loads nothing from the internet. The only download is the optional

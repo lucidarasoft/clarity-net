@@ -19,7 +19,8 @@ try { const t = localStorage.getItem("claritynet:theme"); if (t === "dark" || t 
 <body>
 <div class="wrap">
   <header class="bar">
-    <p class="brand"><svg class="star" viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0,-11 L2.6,-2.6 L11,0 L2.6,2.6 L0,11 L-2.6,2.6 L-11,0 L-2.6,-2.6 Z"/><circle r="2"/></svg><span id="brand">ClarityNet</span><span class="cidr" id="net"></span><span id="net-info"></span></p>
+    <div class="brand"><svg class="star" viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0,-11 L2.6,-2.6 L11,0 L2.6,2.6 L0,11 L-2.6,2.6 L-11,0 L-2.6,-2.6 Z"/><circle r="2"/></svg><span id="brand">ClarityNet</span>
+      <div class="drop net-drop" id="net-drop" hidden><button class="netchip" id="net" type="button" aria-haspopup="menu" aria-expanded="false"></button><div class="menu net-menu" id="net-menu" role="menu" aria-label="Networks" hidden></div></div><span id="net-info"></span></div>
     <div class="actions">
       <span id="status" aria-live="off"></span>
       <button class="icon-btn busy" id="scan" type="button" aria-label="Scan now (R)" title="Scan now (R)" disabled></button>
@@ -105,6 +106,9 @@ try { const t = localStorage.getItem("claritynet:theme"); if (t === "dark" || t 
           <button class="btn sm" id="later" type="button">Not now</button>
           <button class="btn sm" id="known-all" type="button">Mark as known</button>
           <button class="btn sm solid" id="review" type="button">Who's this?</button>
+          <button class="btn sm" id="net-off" type="button" hidden>Alerts off</button>
+          <button class="btn sm solid" id="net-on" type="button" hidden>Alerts on</button>
+          <button class="btn sm solid" id="back-net" type="button" hidden></button>
         </div>
       </div>
 
@@ -114,19 +118,22 @@ try { const t = localStorage.getItem("claritynet:theme"); if (t === "dark" || t 
           <kbd>/</kbd>
         </label>
         <div class="seg" id="seg" role="group" aria-label="Show"></div>
-        <span class="makers" id="makers" hidden><button class="link" id="get-makers" type="button">Get maker names</button><span data-info="makers"></span></span>
-        <label class="sort" id="group-wrap" hidden>Group
-          <select id="group"></select>
-        </label>
-        <label class="sort">Sort
-          <select id="sort">
-            <option value="status">Status</option>
-            <option value="name">Name</option>
-            <option value="ip">IP address</option>
-            <option value="seen">Last seen</option>
-          </select>
-        </label>
-        <button class="ghost" id="density" type="button" aria-pressed="false"></button>
+        <div class="drop view-drop">
+          <button class="view-btn" id="view-btn" type="button" aria-haspopup="dialog" aria-expanded="false" title="Group, sort and row size"></button>
+          <div class="menu view-menu" id="view-menu" role="dialog" aria-label="View options" hidden>
+            <label class="vm-row" id="group-wrap" hidden><span>Group</span><select id="group"></select></label>
+            <label class="vm-row"><span>Sort</span>
+              <select id="sort">
+                <option value="status">Status</option>
+                <option value="name">Name</option>
+                <option value="ip">IP address</option>
+                <option value="seen">Last seen</option>
+              </select>
+            </label>
+            <div class="vm-row"><span>Compact rows</span><button class="switch" id="density" type="button" role="switch" aria-checked="false" aria-label="Compact rows"><span class="track"><span class="thumb"></span></span></button></div>
+            <div class="vm-foot" id="makers" hidden><button class="link" id="get-makers" type="button">Get maker names</button><span data-info="makers"></span></div>
+          </div>
+        </div>
       </div>
 
       <div class="list">
@@ -139,18 +146,40 @@ try { const t = localStorage.getItem("claritynet:theme"); if (t === "dark" || t 
     </section>
 
     <section class="view" id="view-insights" role="tabpanel" aria-label="Insights" hidden>
+      <p class="ins-watched" id="ins-watched"></p>
       <div class="ins-grid">
         <div class="card ins-day" style="--i:0"><h4>Devices online · last 24 hours<span data-info="insights"></span><span class="h4note" id="peak"></span></h4><div class="bars" id="hourly"></div></div>
-        <div class="card ins-week" style="--i:1"><h4>Last 7 days</h4><div class="tiles" id="week-tiles"></div></div>
+        <div class="card ins-week" style="--i:1"><h4>Last 7 days</h4><div class="tiles" id="week-tiles"></div><button class="link ins-new" id="ins-new" type="button" hidden></button></div>
         <div class="card ins-top" style="--i:2"><h4>Most online · 7 days<span class="h4note" id="always"></span></h4><ol class="top" id="top"></ol></div>
         <div class="card ins-mix" style="--i:3"><h4>Connected now, by type<span class="h4note" id="mix-note"></span></h4><div id="mix"></div></div>
       </div>
     </section>
 
     <section class="view" id="view-activity" role="tabpanel" aria-label="Activity" hidden>
-      <div class="act-tools"><div class="seg" id="act-seg" role="group" aria-label="Show"></div><span data-info="activity"></span></div>
+      <div class="tools act-tools">
+        <label class="search"><span class="sr">Search activity</span>
+          <input id="act-q" type="search" placeholder="Search" autocomplete="off" spellcheck="false">
+        </label>
+        <div class="seg" id="act-seg" role="group" aria-label="Show"></div>
+        <span class="act-hour" id="act-hour" hidden></span>
+        <span data-info="activity"></span>
+        <div class="drop view-drop">
+          <button class="view-btn" id="act-view-btn" type="button" aria-haspopup="dialog" aria-expanded="false" title="Who, group, days and export"></button>
+          <div class="menu view-menu" id="act-view-menu" role="dialog" aria-label="Activity options" hidden>
+            <label class="vm-row"><span>Who</span>
+              <select id="act-who"><option value="all">Everyone</option><option value="known">Known only</option><option value="visitors">Visitors only</option></select>
+            </label>
+            <label class="vm-row" id="act-group-wrap" hidden><span>Group</span><select id="act-group"></select></label>
+            <label class="vm-row"><span>Days</span>
+              <select id="act-days"><option value="1">Today</option><option value="7">Last 7 days</option><option value="0" selected>All kept</option></select>
+            </label>
+            <div class="vm-foot"><button class="link" id="act-export" type="button">Export shown events (.csv)</button></div>
+          </div>
+        </div>
+      </div>
       <div class="card act-card"><div id="act-list"></div></div>
       <button class="btn sm act-more" id="act-more" type="button" hidden></button>
+      <p class="muted act-end" id="act-end" hidden></p>
     </section>
   </main>
 

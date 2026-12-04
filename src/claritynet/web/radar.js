@@ -114,7 +114,7 @@ function sector(from, to, link) {
 /* The way to the internet: the line up from the middle and the chip at its end. Online or Offline is the
    system's own check; a time shows only when the person turned on the internet check (Settings). */
 function plotInternet() {
-  const net = S.internet, chip = $("inet");
+  const net = viewingPast() ? null : S.internet, chip = $("inet");
   chip.hidden = !net;
   if (!net) return;
   const timed = !!net.target && net.ms != null, off = net.online === false && !timed;

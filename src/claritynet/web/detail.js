@@ -2,7 +2,7 @@
 /* Everything else about one device, in cards, plus the things you can change or do. */
 const pings = new Map();               // key -> {busy: true} or {results, at} from "Ping now"
 function detailHTML(d) {
-  const ro = !!SNAPSHOT;
+  const ro = !!SNAPSHOT || viewingPast();
   let n = 0;
   const at = () => `style="--i:${n++}"`;
   const maker = d.vendor || (d.private ? "Hidden" : !d.mac ? "Unknown" : S.vendors ? "Not listed" : "Not looked up");
@@ -145,7 +145,7 @@ function toggle(row, want) {
   if (detail) { detail.classList.add("anim"); setTimeout(() => detail.classList.remove("anim"), 1600); }
   if (show) open.add(row.dataset.key); else open.delete(row.dataset.key);
   /* Opening a new device counts as having seen it: it leaves the "new" notice but stays unknown. */
-  if (show && d && d.new && !SNAPSHOT) change("/api/device", {key: d.key, seen: true});
+  if (show && d && d.new && !SNAPSHOT && !viewingPast()) change("/api/device", {key: d.key, seen: true});
 }
 
 /* A toast for devices that just joined (the program itself sends the desktop alerts). */

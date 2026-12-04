@@ -20,7 +20,7 @@ PASSER_BY = 15 * 60                               # unnamed visits shorter than 
 SAVE_EVERY = 120                                  # scan results reach the file at most this often (seconds)
 EVENTS = 300                                      # activity log entries kept (joined, back, left)
 SESSION_GAP = 20 * 60                             # scans closer than this count as one unbroken stay
-SESSION_DAYS = 8                                  # presence history kept per device
+SESSION_DAYS = 8                                  # presence history kept per device, at least (or the keep time)
 INTERVALS = (0, 60, 300, 900)                     # background scan choices in seconds (0 = off)
 INTERNET_NAMES = {"cloudflare": "1.1.1.1", "google": "8.8.8.8"}   # short names for the internet check
 KIND_NAMES = ("router", "computer", "phone", "tv", "speaker", "printer", "console", "plug", "unknown")
@@ -55,16 +55,56 @@ def internet_target(value):
     return str(address)
 
 
+def set_up(rec):
+    """A person named, typed, grouped, noted or marked this device."""
+    return any(rec.get(field) for field in CLEAN)
+
+
+def _stay(sessions, now, days):
+    """Add a scan at `now` to a list of [start, end] stays and drop the ones older than `days`."""
+    if sessions and now - sessions[-1][1] <= SESSION_GAP:
+        sessions[-1][1] = round(now)
+    else:
+        sessions.append([round(now), round(now)])
+    return [stay for stay in sessions if stay[1] >= now - days * 86400]
+
+
 class Store:
     """What the dashboard remembers between runs, in devices.json: the names, types and "known"
     marks people set, when each device was first and last seen, and its recent answer times.
+    Each network (known by its router's hardware address, or its range when that isn't known) keeps its
+    own devices and activity; `devices` and `events` are those of the network of the last scan.
     Devices are keyed by hardware address (or by IP address when that isn't known)."""
 
     def __init__(self, path=STORE_FILE):
-        self.path, self.lock, self.devices, self.events = path, threading.RLock(), {}, []
+        self.path, self.lock = path, threading.RLock()
+        self.networks, self.current = {}, ""        # id -> network (see _enter); current: the last scan's network
+        self._loose = {"devices": {}, "events": []}   # devices before the first scan (and a 1.0 file's set-up ones)
         self.settings, self._fresh = {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": ""}, []   # asked: "Keep watching" was answered
         self._saved, self._dirty = float("-inf"), False   # _saved: time.monotonic() of the last write (never yet)
         self._introduced = {}                       # mac -> (name, system) heard from devices not seen yet
+
+    def _part(self):
+        return self.networks.get(self.current) or self._loose
+
+    @property
+    def devices(self):
+        return self._part()["devices"]
+
+    @devices.setter
+    def devices(self, value):
+        self._part()["devices"] = value
+
+    @property
+    def events(self):
+        return self._part()["events"]
+
+    @events.setter
+    def events(self, value):
+        self._part()["events"] = value
+
+    def _days(self):
+        return max(SESSION_DAYS, self.settings.get("keep", 30))
 
     def load(self):
         data = {}
@@ -75,11 +115,14 @@ class Store:
                 pass
         if not isinstance(data, dict):
             data = {}
-        devices, events, settings = data.get("devices"), data.get("events"), data.get("settings")
-        if isinstance(devices, dict):
-            self.devices = {str(k): v for k, v in devices.items() if isinstance(v, dict)}
-        if isinstance(events, list):
-            self.events = [e for e in events if isinstance(e, list) and len(e) == 3][-EVENTS:]
+        networks, settings = data.get("networks"), data.get("settings")
+        if isinstance(networks, dict):
+            self.networks = {str(k): self._tidy(v) for k, v in networks.items() if isinstance(v, dict)}
+            self.current = data.get("current") if data.get("current") in self.networks else ""
+        if isinstance(data.get("devices"), dict):    # a 1.0 file, or no scan yet: what people set up joins the first network
+            self._loose = self._tidy({"devices": {k: v for k, v in data["devices"].items()
+                                                  if isinstance(v, dict) and (set_up(v) or v.get("known"))},
+                                      "events": data.get("events")})
         if isinstance(settings, dict):
             self.settings.update({k: v for k, v in settings.items() if k in self.settings})
         try:
@@ -88,13 +131,22 @@ class Store:
             self.settings["internet"] = ""
         return self
 
+    @staticmethod
+    def _tidy(network):
+        devices, events = network.get("devices"), network.get("events")
+        network["devices"] = {str(k): v for k, v in devices.items() if isinstance(v, dict)} if isinstance(devices, dict) else {}
+        network["events"] = [e for e in events if isinstance(e, list) and len(e) == 3][-EVENTS:] if isinstance(events, list) else []
+        return network
+
     def save(self):
         """Write devices.json now. The lock is held to the end, so two threads never write the temp file at once."""
         if not self.path:
             return
         with self.lock:
-            text = json.dumps({"version": 1, "settings": self.settings, "devices": self.devices, "events": self.events},
-                              indent=1, ensure_ascii=False)
+            data = {"version": 2, "settings": self.settings, "current": self.current, "networks": self.networks}
+            if self._loose["devices"]:
+                data.update(self._loose)
+            text = json.dumps(data, indent=1, ensure_ascii=False)
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 temp = self.path.with_suffix(".tmp")
@@ -138,11 +190,36 @@ class Store:
             if value and rec.get(field) != value:
                 rec[field], self._dirty = value, True
 
-    def seen(self, found, now, net):
-        """Record one finished scan. A device never seen before is "new" (except on the very first scan)."""
+    def enter(self, net, cidr, now):
+        """Make `net` the current network, creating it when it is new. Returns True for a network never seen.
+        The first network ever is watched with alerts (the global setting decides); a later new one asks first.
+        A network first known only by its range takes its router's id once a scan learns it."""
+        with self.lock:
+            return self._enter(net, cidr, now)
+
+    def _enter(self, net, cidr, now):
+        fresh = net not in self.networks
+        if fresh and cidr != net and self.networks.get(cidr, {}).get("router") == "":
+            self.networks[net], fresh = self.networks.pop(cidr), False
+        if fresh:
+            first = not self.networks
+            self.networks[net] = dict(self._loose if first else {"devices": {}, "events": []},
+                                      name=f"Network {len(self.networks) + 1}", named=False, cidr=cidr, router="",
+                                      host="", first_seen=round(now), watched=[], alerts=first, asked=first)
+            if first:
+                self._loose = {"devices": {}, "events": []}
+        self.current = net
+        network = self.networks[net]
+        network.update(cidr=cidr, last_seen=round(now), watched=_stay(network.setdefault("watched", []), now, self._days()))
+        return fresh
+
+    def seen(self, found, now, net, cidr=""):
+        """Record one finished scan of network `net` (its id; `cidr` its range, when that differs).
+        A device never seen before is "new", except on the first scan of a network."""
         with self.lock:
             self._fresh = []
-            first_run = not any("first_seen" in rec for rec in self.devices.values())
+            first_run = self.enter(net, cidr or net, now)
+            network = self.networks[net]
             present = set()
             for device in found:
                 key = device["mac"] or device["ip"]
@@ -156,7 +233,7 @@ class Store:
                     self._log(now, key, "back")
                 rec["present"] = True
                 rec.setdefault("first_seen", round(now))
-                rec.update(last_seen=round(now), ip=device["ip"], mac=device["mac"], net=net)
+                rec.update(last_seen=round(now), ip=device["ip"], mac=device["mac"])
                 for field in ("host", "vendor", "model"):
                     if device.get(field):
                         rec[field] = device[field]
@@ -165,18 +242,18 @@ class Store:
                 if device["self"] or device["gateway"]:
                     rec["known"] = True
                     rec.pop("new", None)
+                if device["gateway"]:
+                    rec["router"] = True
+                    network.update(router=device["mac"], host=device.get("host") or network.get("host", ""))
+                    if not network["named"] and short_name(network["host"]):
+                        network["name"] = short_name(network["host"])
                 if device["self"]:
                     rec["self"] = True
                 answer = device["ms"] if device["responding"] and not device["self"] else None
                 rec.setdefault("history", []).append([round(now), answer])
                 del rec["history"][:-HISTORY]
-                sessions = rec.setdefault("sessions", [])
-                if sessions and now - sessions[-1][1] <= SESSION_GAP:
-                    sessions[-1][1] = round(now)
-                else:
-                    sessions.append([round(now), round(now)])
-                rec["sessions"] = [stay for stay in sessions if stay[1] >= now - SESSION_DAYS * 86400]
-            for key, _ in self.away(present, now, net):
+                rec["sessions"] = _stay(rec.setdefault("sessions", []), now, self._days())
+            for key, _ in self.away(present, now):
                 rec = self.devices[key]
                 if rec.get("present"):
                     self._log(now, key, "left")
@@ -185,8 +262,12 @@ class Store:
                     rec.setdefault("history", []).append([round(now), None])
                     del rec["history"][:-HISTORY]
             keep = self.settings.get("keep", 30) * 86400
-            for key in [k for k, rec in self.devices.items() if self._expired(rec, now, keep)]:
-                del self.devices[key]
+            for some in self.networks.values():
+                for key in [k for k, rec in some["devices"].items() if self._expired(rec, now, keep)]:
+                    del some["devices"][key]
+            for gone in [k for k, some in self.networks.items()
+                         if k != net and not some["devices"] and now - some.get("last_seen", now) > keep]:
+                del self.networks[gone]
             fresh = list(self._fresh)
             self._dirty = True
         self.flush(SAVE_EVERY)
@@ -197,7 +278,7 @@ class Store:
         """Devices nobody set up: gone longer than the keep time, or visitors gone a day. A visitor is a device
         that made up its address (guest phones in a cafe get a new one per visit) or stayed only a few
         minutes, and wasn't seen on 3 or more days. Anything a person named, typed, grouped or marked stays."""
-        if rec.get("self") or "first_seen" not in rec or any(rec.get(field) for field in CLEAN):
+        if rec.get("self") or "first_seen" not in rec or set_up(rec):
             return False
         gone = now - rec.get("last_seen", now)
         if gone > keep:
@@ -244,12 +325,54 @@ class Store:
             return [{"t": at, "key": key, "what": what, "name": self.name(key)}
                     for at, key, what in reversed(self.events[-limit:])]
 
-    def away(self, present, now, net):
+    def away(self, present, now):
         """[(key, record)] of devices seen on this network before but not in this scan."""
         with self.lock:
             return [(key, dict(rec)) for key, rec in self.devices.items()
-                    if key not in present and "first_seen" in rec and not rec.get("self") and rec.get("net") == net
+                    if key not in present and "first_seen" in rec and not rec.get("self")
                     and rec.get("last_seen", 0) > now - self.settings.get("keep", 30) * 86400]
+
+    def devices_of(self, net):
+        """[(key, record)] of another network's devices (all away from here), newest first."""
+        with self.lock:
+            found = self.networks.get(net, {}).get("devices", {})
+            return sorted(((key, dict(rec)) for key, rec in found.items() if "first_seen" in rec and not rec.get("self")),
+                          key=lambda item: -item[1].get("last_seen", 0))
+
+    def networks_list(self):
+        """Every network this computer was on, the current one first, then the most recently seen."""
+        with self.lock:
+            rows = [{"id": key, "name": n["name"], "cidr": n.get("cidr", ""), "router": n.get("router", ""),
+                     "connected": key == self.current, "first_seen": n.get("first_seen"), "last_seen": n.get("last_seen"),
+                     "devices": sum(1 for rec in n["devices"].values() if not rec.get("self")),
+                     "alerts": bool(n.get("alerts")), "asked": bool(n.get("asked"))} for key, n in self.networks.items()]
+            return sorted(rows, key=lambda row: (not row["connected"], -(row["last_seen"] or 0)))
+
+    def watched(self, net):
+        """When this computer was on network `net`: [[start, end], ...]."""
+        with self.lock:
+            return [list(stay) for stay in self.networks.get(net, {}).get("watched", [])]
+
+    def alerts_on(self):
+        """Desktop alerts may come from the current network."""
+        with self.lock:
+            return bool(self.networks.get(self.current, {}).get("alerts"))
+
+    def set_network(self, net, changes):
+        """A person renamed a network, chose its alerts, or forgot it (never the current one).
+        An unknown network or forgetting the current one raises ValueError."""
+        with self.lock:
+            if net not in self.networks or (changes.get("forget") and net == self.current):
+                raise ValueError(net)
+            network = self.networks[net]
+            if changes.get("forget"):
+                del self.networks[net]
+            if "name" in changes:
+                name = CLEAN["label"](changes["name"])
+                network.update(name=name or short_name(network.get("host", "")) or network["name"], named=bool(name))
+            if "alerts" in changes:
+                network.update(alerts=bool(changes["alerts"]), asked=True)
+        self.save()
 
     def update(self, key, changes):
         """Apply what a person changed (the fields of CLEAN). Empty values remove the setting.
@@ -268,20 +391,22 @@ class Store:
         self.save()
 
     def clear(self, what, key=None):
-        """Delete remembered data. what: "history" (answer times), "sessions" (presence), "events" (activity),
+        """Delete remembered data. what: "history" (answer times), "sessions" (presence and activity),
         "away" (devices not found in the last scan), "all" (every device and event; settings stay),
         or "device" (one device's answer times, presence and activity, given its key)."""
         with self.lock:
             if what == "all":
-                self.devices, self.events = {}, []
+                self.networks = {key: dict(n, devices={}, events=[]) for key, n in self.networks.items() if key == self.current}
+                self._loose = {"devices": {}, "events": []}
             elif what == "away":
                 for gone in [k for k, rec in self.devices.items() if rec.get("present") is False and not rec.get("self")]:
                     del self.devices[gone]
-            elif what == "events":
-                self.events = []
             elif what in ("history", "sessions"):
                 for rec in self.devices.values():
                     rec.pop(what, None)
+                if what == "sessions":                # activity is built from presence
+                    self.events = []
+                    self._part()["watched"] = []
             elif what == "device" and key in self.devices:
                 for field in ("history", "sessions"):
                     self.devices[key].pop(field, None)
@@ -298,9 +423,12 @@ class Store:
                 size = self.path.stat().st_size if self.path else 0
             except OSError:
                 pass
-            return {"path": str(self.path or ""), "bytes": size, "devices": len(self.devices), "events": len(self.events),
-                    "answers": sum(len(rec.get("history", [])) for rec in self.devices.values()),
-                    "stays": sum(len(rec.get("sessions", [])) for rec in self.devices.values())}
+            parts = list(self.networks.values()) or [self._loose]
+            every = [rec for part in parts for rec in part["devices"].values()]
+            return {"path": str(self.path or ""), "bytes": size, "devices": len(every),
+                    "events": sum(len(part["events"]) for part in parts), "networks": len(self.networks),
+                    "answers": sum(len(rec.get("history", [])) for rec in every),
+                    "stays": sum(len(rec.get("sessions", [])) for rec in every)}
 
     def forget(self, key):
         with self.lock:

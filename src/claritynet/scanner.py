@@ -167,7 +167,7 @@ class Scanner:
             if found is not None:
                 if self.demo and not self.scans:
                     self._demo_seed(found, now)
-                fresh = self.store.seen(found, now, self.network.get("cidr", ""))
+                fresh = self.store.seen(found, now, self.network.get("id", ""), self.network.get("cidr", ""))
                 self.devices = found
                 self._alert(fresh)
             self.error, self.finished, self.progress = error, now, 1.0
@@ -179,7 +179,7 @@ class Scanner:
 
     def _alert(self, fresh):
         """Desktop notifications for new devices and for devices someone chose to watch."""
-        if self.demo or not self.store.settings.get("notify"):
+        if self.demo or not self.store.settings.get("notify") or not self.store.alerts_on():
             return
         joined = [self.store.name(key) for _, key, what in fresh if what == "joined"]
         if joined:
@@ -198,15 +198,20 @@ class Scanner:
             if every and not self.scanning and not finding and self.scans and time.monotonic() - self._done_at >= every:
                 self.start()
 
-    def snapshot(self):
-        """Everything the dashboard needs, as plain data."""
+    def snapshot(self, net=""):
+        """Everything the dashboard needs, as plain data. `net`: the id of another network to show
+        (its devices, all away, and its history); empty or unknown shows the network of the last scan."""
         with self.lock:
             store = self.store
-            devices = [describe(device, store.get(device["mac"] or device["ip"])) for device in self.devices]
-            if self.finished:
-                present = {device["key"] for device in devices}
-                devices += [describe(away_device(rec), rec)
-                            for _, rec in store.away(present, time.time(), self.network.get("cidr", ""))]
+            here = store.current
+            viewing = net if net and net != here and net in store.networks else here
+            if viewing != here:
+                devices = [describe(away_device(rec), rec) for _, rec in store.devices_of(viewing)]
+            else:
+                devices = [describe(device, store.get(device["mac"] or device["ip"])) for device in self.devices]
+                if self.finished:
+                    present = {device["key"] for device in devices}
+                    devices += [describe(away_device(rec), rec) for _, rec in store.away(present, time.time())]
             internet, target = dict(self.internet), store.settings["internet"]
             if internet["target"] != target:      # the check was turned off or changed since the last scan
                 internet.update(target=target, ms=None)
@@ -215,7 +220,8 @@ class Scanner:
                 "scan": self.scans, "finished": self.finished, "error": self.error,
                 "network": dict(self.network), "internet": internet, "vendors": bool(VENDORS) or self.demo, "demo": self.demo, "hearing": self.hearing, "started": self.started,
                 "find": None if self.finding is None else {k: list(v) if isinstance(v, list) else v for k, v in self.finding.items()},
-                "kinds": list(KIND_NAMES), "devices": devices, "events": store.recent(),
+                "kinds": list(KIND_NAMES), "devices": devices, "events": store.recent() if viewing == here else [],
+                "networks": store.networks_list(), "viewing": viewing, "watched": store.watched(viewing),
                 "settings": dict(store.settings), "platform": SYSTEM,
                 "startup": None if self.demo else startup_enabled(), "data": store.facts(),
                 "version": __version__, "build": __build__,           # saved reports record which build made them
@@ -278,6 +284,7 @@ class Scanner:
         if me and ipaddress.ip_address(me) in net:
             addresses.add(me)
         router_mac = table.get(gateway, "")
+        self.network.update(router=router_mac, id=router_mac or str(net))   # a network is known by its router
         devices = []
         for ip in sorted(addresses, key=ipaddress.ip_address):
             mac = found["mac"] if ip == me else table.get(ip, "")
@@ -330,8 +337,10 @@ class Scanner:
         return doors
 
     def _demo_seed(self, found, now):
-        """Give the demo a past: answer-time history, some devices marked known, one that left."""
+        """Give the demo a past: answer-time history, some devices marked known, one that left, and a visit
+        to a cafe earlier (a second network, while home was not watched)."""
         rng = random.Random(7)
+        self.store.enter(DEMO[0][1], "192.168.1.0/24", now)
         for device in found:
             rec = self.store.devices.setdefault(device["mac"], {})
             if device["ip"].endswith((".27", ".50", ".52")):
@@ -368,8 +377,11 @@ class Scanner:
                         b = min(now, base + (end + rng.uniform(-.4, .4)) * 3600)
                         if b > a:
                             stays.append([round(a), round(b)])
-                if ending != ".60":
-                    stays.append([round(now - 2400), round(now)])
+                if ending != ".60":                       # here now: the last stay runs to now
+                    if stays and stays[-1][1] >= now - 2400:
+                        stays[-1][1] = round(now)
+                    else:
+                        stays.append([round(now - 2400), round(now)])
                 rec["sessions"] = stays
             elif ending == ".71":
                 rec["sessions"] = [[round(now - 3600), round(now)]]
@@ -379,6 +391,7 @@ class Scanner:
             [round(midnight - day * 86400 + 9 * 3600), round(min(now - 3 * 3600, midnight - day * 86400 + 17 * 3600))]
             for day in range(6, -1, -1) if midnight - day * 86400 + 9 * 3600 < now - 3 * 3600]
         self.store.devices["4e:11:9c:20:aa:01"]["group"] = "Office"
+        self._demo_cafe(now, rng)
         self.store.events = [[round(now - 2 * 86400), "f6:1b:2c:9d:40:7e", "left"],
                              [round(now - 2 * 86400 + 5400), "f6:1b:2c:9d:40:7e", "back"],
                              [round(now - 3 * 3600), "4e:11:9c:20:aa:01", "left"],
@@ -387,10 +400,35 @@ class Scanner:
                              [round(now - 1500), "ce:44:19:a0:5b:22", "left"],
                              [round(now - 600), "ce:44:19:a0:5b:22", "back"]]
 
+    def _demo_cafe(self, now, rng):
+        """From 20 to 14 hours ago this computer was at a cafe: home has a gap, the cafe has its own devices.
+        (Within a day, so the cafe's visitors are not dropped yet and the 24-hour chart shows the gap.)"""
+        start = now - 20.5 * 3600
+        left, back = start - 0.3 * 3600, start + 5.8 * 3600
+        home = self.store.networks[DEMO[0][1]]
+        home.update(name="Home", named=True)
+        home["watched"] = [[round(now - 7 * 86400), round(left)], [round(back), round(now)]]
+        for rec in home["devices"].values():          # nothing was seen at home meanwhile
+            stays = []
+            for a, b in rec.get("sessions", []):
+                stays += [[a, round(left)], [round(back), b]] if a < left and b > back else [[a, b]]
+            rec["sessions"] = stays
+        arrive, depart = start, start + 5.83 * 3600
+        devices = {}
+        for mac, host, maker, (begin, end), extra in DEMO_CAFE:
+            a, b = start + (begin - 15.5) * 3600, start + (end - 15.5) * 3600
+            ip = "192.168.1.1" if extra.get("router") else f"192.168.1.{rng.randint(2, 250)}"
+            devices[mac] = dict(first_seen=round(a), last_seen=round(b), ip=ip, mac=mac,
+                                host=host, vendor=maker, present=False, sessions=[[round(a), round(b)]], **extra)
+        self.store.networks[DEMO_CAFE[0][0]] = {
+            "name": "Cafe", "named": True, "cidr": "192.168.1.0/24", "router": DEMO_CAFE[0][0], "host": "HG7.bbrouter",
+            "first_seen": round(arrive), "last_seen": round(depart), "watched": [[round(arrive), round(depart)]],
+            "alerts": False, "asked": True, "devices": devices, "events": []}
+
     def _demo_scan(self):
         """Made-up devices, for trying out the dashboard without touching the network."""
         self.network = {"cidr": "192.168.1.0/24", "self": "192.168.1.23", "gateway": "192.168.1.1",
-                        "hosts": 254, "trimmed": False}
+                        "hosts": 254, "trimmed": False, "router": DEMO[0][1], "id": DEMO[0][1]}
         for phase, start, end in (("Pinging 254 addresses", 0.05, 0.65), ("Waiting for quiet devices", 0.67, 0.83),
                                   ("Asking devices what they are", 0.85, 0.99)):
             for beat in range(8):
@@ -426,3 +464,15 @@ DEMO = [    # address ending, hardware address, name, maker, answer time (None =
 DEMO_FIND = "9a:be:07:c3:11:f0"   # the unnamed device the demo's "Find it" finds
 DEMO_MODELS = {1: "AVM FRITZ!Box 7590", 24: "Sonos One", 27: "Roku Ultra", 50: "Synology DS220+"}   # what UPnP told
 DEMO_VISITOR = [(96, "ea:52:7b:08:d1:36", "Guest-iPad.local", "", 8.0, 0, [62078])]
+DEMO_CAFE = [    # the cafe: hardware address, name, maker, (arrived, left) as hours on a 15:30 to 21:20 clock, more fields
+    ("b4:0f:3b:03:a5:a0", "HG7.bbrouter", "Huawei Technologies", (15.5, 21.33), {"router": True, "known": True}),
+    ("a4:83:e7:3b:77:10", "studio-macbook.local", "Apple", (15.5, 21.33), {"self": True}),
+    ("3e:91:0a:55:c2:18", "", "", (15.6, 16.4), {}),
+    ("d2:44:7b:19:e0:6c", "Galaxy-S23.lan", "", (16.1, 19.8), {}),
+    ("66:0f:c3:a8:12:9e", "", "", (17.0, 17.3), {}),
+    ("00:1a:11:f2:b8:41", "", "Google", (15.5, 21.33), {}),
+    ("8a:3d:5e:70:aa:02", "iPhone.local", "", (18.2, 20.9), {}),
+    ("7e:20:b1:4c:09:d3", "", "", (19.1, 19.5), {}),         # a group of guests coming and going
+    ("ba:61:0e:93:5f:27", "", "", (19.3, 19.9), {}),
+    ("12:c8:44:a7:3e:b0", "", "", (19.6, 20.2), {}),
+]

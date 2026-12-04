@@ -36,7 +36,35 @@ svg.i{display:block;flex:none}
 /* ---------- top bar ---------- */
 .bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px 18px;min-height:44px}
 .brand{display:flex;align-items:center;gap:10px;margin:0;font:600 12px/1 var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
-.brand .cidr{font-weight:500;letter-spacing:0;text-transform:none;color:var(--muted);font-variant-numeric:tabular-nums}
+/* the network chip and its menu */
+.net-drop{position:relative;min-width:0}
+.netchip{display:inline-flex;align-items:center;gap:4px;max-width:260px;height:28px;padding:0 6px 0 11px;border:1px solid var(--line);border-radius:99px;
+  background:var(--card);font:500 13px/1 var(--sans);letter-spacing:0;text-transform:none;color:var(--ink);cursor:pointer;transition:border-color .2s,background-color .2s}
+.netchip:hover:not(:disabled),.netchip[aria-expanded=true]{border-color:color-mix(in srgb,var(--navy) 45%,var(--line))}
+.netchip:disabled{padding-right:11px;cursor:default}
+.netchip .nc-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.netchip svg{width:15px;height:15px;color:var(--muted);transition:transform .25s var(--ease)}
+.netchip[aria-expanded=true] svg{transform:rotate(180deg)}
+.netchip.past{border-style:dashed}
+.net-menu{left:0;right:auto;width:300px;transform-origin:top left;letter-spacing:0;text-transform:none;font-weight:400;color:var(--ink)}
+.nm-head{display:flex;align-items:center;gap:6px;margin:4px 8px 6px;font:600 11.5px/1.2 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.menu .nm-row{height:auto;min-height:48px;padding:7px 10px}
+.nm-ico{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:9px;background:var(--card);color:var(--muted)}
+.nm-ico svg{width:18px;height:18px}
+.nm-row[aria-checked=true] .nm-ico{background:color-mix(in srgb,var(--navy) 14%,var(--card));color:var(--navy)}
+.nm-txt{display:grid;gap:3px;min-width:0;flex:1}
+.nm-txt b{overflow:hidden;font-weight:600;font-size:14px;text-overflow:ellipsis;white-space:nowrap}
+.menu .nm-txt small{display:flex;align-items:center;gap:5px;margin:0;font-size:12px}
+.nm-tick{flex:none;width:16px;color:var(--navy)}
+.nm-foot{display:grid;gap:8px;margin:6px -6px -6px;padding:10px 12px 12px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--card) 40%,transparent);border-radius:0 0 12px 12px}
+.nm-name{display:flex;gap:6px}
+.nm-name input{flex:1;min-width:0;height:32px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:13.5px}
+.nm-name input:focus{outline:none;border-color:var(--navy)}
+.menu .nm-foot .btn{width:auto;height:32px;justify-content:center}
+.nm-line{display:flex;align-items:center;justify-content:space-between;font-size:13.5px}
+.nm-line>span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.menu .nm-line .switch{flex:none;width:auto;height:32px;padding:0}
+.menu .nm-forget{gap:6px;color:var(--bad)}
 .actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-left:auto}
 #status{min-width:7ch;margin-right:4px;color:var(--muted);font-size:13px;text-align:right;font-variant-numeric:tabular-nums}
 /* the scanner has stopped: a red chip, so nobody thinks it is still watching */

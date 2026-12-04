@@ -97,6 +97,16 @@ class Api(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertNotEqual(headers["X-ClarityNet-Tag"], tag)
 
+    def test_networks_shown_renamed_and_forgotten(self):
+        status, headers, raw = self.client.call("GET", "/api/state")
+        state, tag = json.loads(raw), headers["X-ClarityNet-Tag"]
+        cafe = state["networks"][1]["id"]
+        status, headers, raw = self.client.call("GET", "/api/state", headers={"X-ClarityNet-Have": tag, "X-ClarityNet-Net": cafe})
+        self.assertEqual((status, json.loads(raw)["viewing"]), (200, cafe))     # another network: no stale 204
+        self.assertEqual(self.client.post("/api/network", {"id": cafe, "name": "Corner cafe"})[1]["networks"][1]["name"], "Corner cafe")
+        self.assertEqual(self.client.post("/api/network", {"id": state["networks"][0]["id"], "forget": True})[0], 400)
+        self.assertEqual(self.client.post("/api/network", {"id": 5})[0], 400)
+
     def test_bad_requests(self):
         self.assertEqual(self.client.call("POST", "/api/nope", {})[0], 404)
         self.assertEqual(self.client.call("GET", "/api/nope")[0], 404)
@@ -172,7 +182,7 @@ class Api(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             server.print_devices(self.scanner)
         text = out.getvalue()
-        self.assertIn("devices on 192.168.1.0/24", text)
+        self.assertIn("devices on Home (192.168.1.0/24)", text)
         self.assertIn("this computer", text)
         self.assertIn("192.168.1.50", text)
         self.assertNotIn("Old-Laptop", text)                            # away devices are not listed
