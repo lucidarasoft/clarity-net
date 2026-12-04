@@ -4,7 +4,7 @@ function draw(state) {
   S = state;
   if (stopped) { stopped = false; scope.classList.remove("off"); toast("Scanner is running again"); }
   const net = S.network || {};
-  $("brand").textContent = S.demo ? "ClarityNet demo" : "ClarityNet";
+  setHTML($("brand"), S.demo ? 'ClarityNet<span class="brand-demo"> demo</span>' : "ClarityNet");
   networkChip();
   if ($("net-info").dataset.cidr !== (net.cidr || "")) {      // only when it changes, so an open "i" stays put
     $("net-info").dataset.cidr = net.cidr || "";
@@ -197,7 +197,7 @@ function renderList() {
     if (awayOpen) items.push(...folded.map(item));
   }
   patchList(rows, items);
-  paintViewDot();
+  setHTML($("chips"), groupSel ? chip(`Group: ${groupSel}`, "group") : "");
   $("empty").hidden = !!list.length;
   const shown = new Set(list.map(d => d.key));
   arms.forEach((arm, key) => arm.el.classList.toggle("dim", !shown.has(key)));

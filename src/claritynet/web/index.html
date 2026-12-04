@@ -118,6 +118,7 @@ try { const t = localStorage.getItem("claritynet:theme"); if (t === "dark" || t 
           <kbd>/</kbd>
         </label>
         <div class="seg" id="seg" role="group" aria-label="Show"></div>
+        <span class="chips" id="chips"></span>
         <div class="drop view-drop">
           <button class="view-btn" id="view-btn" type="button" aria-haspopup="dialog" aria-expanded="false" title="Group, sort and row size"></button>
           <div class="menu view-menu" id="view-menu" role="dialog" aria-label="View options" hidden>
@@ -161,7 +162,7 @@ try { const t = localStorage.getItem("claritynet:theme"); if (t === "dark" || t 
           <input id="act-q" type="search" placeholder="Search" autocomplete="off" spellcheck="false">
         </label>
         <div class="seg" id="act-seg" role="group" aria-label="Show"></div>
-        <span class="act-hour" id="act-hour" hidden></span>
+        <span class="chips" id="act-chips"></span>
         <span data-info="activity"></span>
         <div class="drop view-drop">
           <button class="view-btn" id="act-view-btn" type="button" aria-haspopup="dialog" aria-expanded="false" title="Who, group, days and export"></button>
@@ -173,9 +174,9 @@ try { const t = localStorage.getItem("claritynet:theme"); if (t === "dark" || t 
             <label class="vm-row"><span>Days</span>
               <select id="act-days"><option value="1">Today</option><option value="7">Last 7 days</option><option value="0" selected>All kept</option></select>
             </label>
-            <div class="vm-foot"><button class="link" id="act-export" type="button">Export shown events (.csv)</button></div>
           </div>
         </div>
+        <button class="ghost act-export" id="act-export" type="button" aria-label="Export shown events (.csv)" title="Export shown events (.csv)"></button>
       </div>
       <div class="card act-card"><div id="act-list"></div></div>
       <button class="btn sm act-more" id="act-more" type="button" hidden></button>

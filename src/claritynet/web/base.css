@@ -60,11 +60,11 @@ svg.i{display:block;flex:none}
 .nm-name{display:flex;gap:6px}
 .nm-name input{flex:1;min-width:0;height:32px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:13.5px}
 .nm-name input:focus{outline:none;border-color:var(--navy)}
-.menu .nm-foot .btn{width:auto;height:32px;justify-content:center}
+.nm-foot .btn{height:32px}
 .nm-line{display:flex;align-items:center;justify-content:space-between;font-size:13.5px}
 .nm-line>span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
-.menu .nm-line .switch{flex:none;width:auto;height:32px;padding:0}
-.menu .nm-forget{gap:6px;color:var(--bad)}
+.nm-line .switch{flex:none;height:32px;padding:0}
+.nm-forget{justify-self:start;gap:6px;color:var(--bad)}
 .actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-left:auto}
 #status{min-width:7ch;margin-right:4px;color:var(--muted);font-size:13px;text-align:right;font-variant-numeric:tabular-nums}
 /* the scanner has stopped: a red chip, so nobody thinks it is still watching */
@@ -87,8 +87,8 @@ svg.i{display:block;flex:none}
 .switch[aria-checked=true] .thumb{transform:translateX(15px);background:var(--on)}
 .drop{position:relative}
 .menu{position:absolute;right:0;top:calc(100% + 6px);z-index:15;min-width:190px;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:var(--shadow);transform-origin:top right;animation:menu .16s var(--ease)}
-.menu button{display:flex;align-items:center;gap:10px;width:100%;height:38px;padding:0 10px;border:0;border-radius:8px;background:none;font-size:14px;text-align:left;cursor:pointer}
-.menu button:hover,.menu button:focus-visible{background:var(--card)}
+.menu [role^=menuitem]{display:flex;align-items:center;gap:10px;width:100%;height:38px;padding:0 10px;border:0;border-radius:8px;background:none;font-size:14px;text-align:left;cursor:pointer}
+.menu [role^=menuitem]:hover,.menu [role^=menuitem]:focus-visible{background:var(--card)}
 .menu small{margin-left:auto;color:var(--muted);font-size:12px}
 
 /* buttons: a quiet outline that tints on hover; .solid is a tinted fill. Nothing flips to a dark block. */
