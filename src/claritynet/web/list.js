@@ -5,7 +5,6 @@ function draw(state) {
   if (stopped) { stopped = false; scope.classList.remove("off"); toast("Scanner is running again"); }
   const net = S.network || {};
   setHTML($("brand"), S.demo ? 'ClarityNet<span class="brand-demo"> demo</span>' : "ClarityNet");
-  networkChip();
   if ($("net-info").dataset.cidr !== (net.cidr || "")) {      // only when it changes, so an open "i" stays put
     $("net-info").dataset.cidr = net.cidr || "";
     $("net-info").innerHTML = net.cidr ? info("net") : "";
@@ -76,6 +75,7 @@ function render(force) {
   if (S.error) return showError();
   $("err").hidden = true;
   $("first").hidden = true;
+  networkChip();                       // here, not in draw: a rename or forget from this page only renders
   const past = viewingPast(), shown = shownNetwork();
   const devs = S.devices, present = devs.filter(d => !d.away), others = present.filter(d => !d.self);
   const counts = Object.fromEntries(Object.entries(FILTERS).map(([key, [, fn]]) => [key, devs.filter(fn).length]));

@@ -59,8 +59,8 @@ function detailHTML(d) {
   const answer = d.away ? "None" : d.via === "ping" ? "Ping" : d.via === "tcp" ? "Port" : d.via === "mdns" ? "Name" : "None";
   const activity = kv([
     !d.self && ["Answer", esc(answer) + (d.ms != null && !d.away ? " · " + took(d.ms) : ""), "answer"],
-    ["First seen", esc(when(d.first_seen))],
-    ["Last seen", d.away ? esc(when(d.last_seen)) : "Now"],
+    ["First seen", esc(whenS(d.first_seen))],
+    ["Last seen", d.away ? esc(whenS(d.last_seen)) : "Now"],
     !d.self && hist.length > 1 && ["Answered", `${rate} of ${hist.length} scans`],
   ]);
 

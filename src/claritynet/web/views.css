@@ -75,6 +75,8 @@
 .ev.net{width:10px;height:10px;border-radius:3px;background:var(--c-hub)}
 .ev.fold{width:11px;height:11px;background:radial-gradient(circle,var(--muted) 2px,transparent 2.5px) 0 0/5.5px 5.5px;border-radius:2px;opacity:.8}
 .ev-stay{color:var(--muted);white-space:nowrap}
+.events [data-at]{border-radius:4px;cursor:default;-webkit-touch-callout:none;user-select:none;transition:color .15s}
+.events [data-at]:hover,.events [data-at]:focus-visible{color:var(--ink);text-decoration:underline dotted;text-underline-offset:3px}
 .day .events li>span:nth-child(3){font-weight:400}
 .day .events .evname{font-weight:600}
 .ev-net{background:color-mix(in srgb,var(--c-hub) 6%,transparent)}

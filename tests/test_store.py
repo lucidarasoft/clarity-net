@@ -125,8 +125,11 @@ class Scans(unittest.TestCase):
         for bad in (("net-b", {"forget": True}), ("nowhere", {"name": "x"})):   # never the connected one
             with self.assertRaises(ValueError):
                 store.set_network(*bad)
+        store.set_network("net-b", {"alerts": False})
+        self.assertFalse(store.alerts_on())                                  # two networks: each one's own choice
         store.set_network("net-a", {"forget": True})
         self.assertEqual(list(store.networks), ["net-b"])
+        self.assertTrue(store.alerts_on())                                   # one network: the global switch decides
 
     def test_away_lists_this_network_within_keep_time(self):
         store = Store(None)

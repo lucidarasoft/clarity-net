@@ -354,9 +354,10 @@ class Store:
             return [list(stay) for stay in self.networks.get(net, {}).get("watched", [])]
 
     def alerts_on(self):
-        """Desktop alerts may come from the current network."""
+        """Desktop alerts may come from the current network. With one network there is nothing to choose:
+        the global setting alone decides."""
         with self.lock:
-            return bool(self.networks.get(self.current, {}).get("alerts"))
+            return len(self.networks) <= 1 or bool(self.networks.get(self.current, {}).get("alerts"))
 
     def set_network(self, net, changes):
         """A person renamed a network, chose its alerts, or forgot it (never the current one).

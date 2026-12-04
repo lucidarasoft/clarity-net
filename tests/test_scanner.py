@@ -280,6 +280,7 @@ class Find(unittest.TestCase):
 class Alerts(unittest.TestCase):
     def alerts(self, fresh, notify=True, demo=False, watch=(), network=True):
         store = Store(None)
+        store.enter("other", support.NET, 0)                 # two networks, so each one's alert choice counts
         store.enter("first", support.NET, 0)
         store.networks["first"]["alerts"] = network
         store.settings["notify"] = notify

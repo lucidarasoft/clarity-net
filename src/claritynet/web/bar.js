@@ -29,7 +29,7 @@ function bar() {
 
 /* ---------- the network chip ---------- */
 /* Which network the page shows, once there are two or more. Its menu lists every network this computer was on:
-   open one, rename it, choose its alerts, or forget a past one. */
+   open one, rename it in place (the pencil), or forget a past one. Alerts per network are in Settings. */
 const shownNetwork = () => ((S && S.networks) || []).find(n => n.id === S.viewing) || null;
 const connectedNetwork = () => ((S && S.networks) || []).find(n => n.connected) || null;
 function viewingPast() { const n = shownNetwork(); return !!n && !n.connected; }
@@ -48,16 +48,43 @@ function networkChip() {
 }
 
 function networkMenu() {
-  const shown = shownNetwork();
-  const rows = (S.networks || []).map(n => `<button class="nm-row" type="button" role="menuitemradio" aria-checked="${n.id === S.viewing}" data-net="${esc(n.id)}">
-    <span class="nm-ico">${kindIcon("router")}</span><span class="nm-txt"><b>${esc(n.name)}</b>
-    <small>${n.connected ? '<i class="dot on"></i>Connected' : "Last seen " + esc(ago(n.last_seen))} · ${n.devices} ${plural(n.devices, "device", "devices")}</small></span>
-    <span class="nm-tick">${n.id === S.viewing ? I.check : ""}</span></button>`).join("");
-  const foot = shown ? `<div class="nm-foot">
-    <div class="nm-name"><input id="nm-name" type="text" maxlength="60" value="${esc(shown.name)}" aria-label="Name of ${esc(shown.name)}" spellcheck="false" autocomplete="off"><button class="btn sm" type="button" id="nm-save">Rename</button></div>
-    <div class="nm-line"><span>Desktop alerts${info("netalerts")}</span><button class="switch" type="button" role="switch" id="nm-alerts" aria-checked="${shown.alerts}" aria-label="Desktop alerts for ${esc(shown.name)}"><span class="track"><span class="thumb"></span></span></button></div>
-    ${shown.connected ? "" : `<button class="btn sm nm-forget" type="button" id="nm-forget">${I.trash}<span>Forget this network</span></button>`}</div>` : "";
-  setHTML($("net-menu"), `<p class="nm-head">Networks${info("networks")}</p>${rows}${foot}`);
+  const rows = (S.networks || []).map(n => `<div class="nm-row${n.id === S.viewing ? " on" : ""}" data-row="${esc(n.id)}">
+    <button class="nm-pick" type="button" role="menuitemradio" aria-checked="${n.id === S.viewing}" data-net="${esc(n.id)}">
+      <span class="nm-ico">${kindIcon("router")}</span><span class="nm-txt"><b>${esc(n.name)}</b>
+      <small>${n.connected ? '<i class="dot on"></i>Connected' : "Last seen " + esc(ago(n.last_seen))} · ${n.devices} ${plural(n.devices, "device", "devices")}</small></span></button>
+    <button class="nm-act" type="button" data-rename="${esc(n.id)}" aria-label="Rename ${esc(n.name)}" title="Rename">${I.edit}</button>
+    ${n.connected ? "" : `<button class="nm-act nm-forget" type="button" data-forget="${esc(n.id)}" aria-label="Forget ${esc(n.name)}" title="Forget this network">${I.trash}</button>`}</div>`).join("");
+  setHTML($("net-menu"), `<p class="nm-head">Networks${info("networks")}</p>${rows}`);
+}
+
+/* Rename in place: the name becomes a field. Enter or leaving it saves; Esc puts the name back. */
+function renameInPlace(id) {
+  const row = $("net-menu").querySelector(`[data-row="${CSS.escape(id)}"]`), n = (S.networks || []).find(x => x.id === id);
+  if (!row || !n) return;
+  $("net-menu")._html = null;          // edited by hand: the next networkMenu() must redraw it
+  row.querySelector(".nm-pick").outerHTML = `<div class="nm-pick"><span class="nm-ico">${kindIcon("router")}</span><span class="nm-txt">
+    <input class="nm-input" type="text" maxlength="60" value="${esc(n.name)}" aria-label="New name for ${esc(n.name)}" spellcheck="false" autocomplete="off">
+    <small>Enter to save, Esc to cancel</small></span></div>`;
+  const field = row.querySelector(".nm-input");
+  row.classList.add("editing");
+  field.focus();
+  field.select();
+  let done = false;
+  const finish = save => {
+    if (done) return;
+    done = true;
+    const value = field.value.trim();
+    if (save && value && value !== n.name) change("/api/network", {id, name: value}, "Network renamed");
+    else networkMenu();
+    const again = $("net-menu").querySelector(`[data-rename="${CSS.escape(id)}"]`);
+    if (again) again.focus();
+  };
+  field.addEventListener("keydown", event => {
+    if (event.key === "Enter") { event.preventDefault(); finish(true); }
+    else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); finish(false); }
+  });
+  field.addEventListener("blur", () => finish(true));
+  field.addEventListener("click", event => event.stopPropagation());
 }
 
 /* Show another network (or, with its id or "", the one this computer is on). */

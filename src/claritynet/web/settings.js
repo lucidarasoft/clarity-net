@@ -56,7 +56,10 @@ function renderSettings() {
   const sections = [
     !SNAPSHOT && ["Scanning",
       setRow("Background scan", "background", choice("every", [[0, "Off"], [60, "1 min"], [300, "5 min"], [900, "15 min"]], c.every))
-      + setRow("Desktop alerts", "alerts", setSwitch("notify", c.notify))],
+      + setRow("Desktop alerts", "alerts", setSwitch("notify", c.notify))
+      + (c.notify && (S.networks || []).length > 1 ? `<div class="set-sub"><p class="set-sub-head">Alerts from${info("netalerts")}</p>${S.networks.map(n =>
+        setRow(esc(n.name), "", `<button class="switch" type="button" role="switch" data-set="netalert" data-net="${esc(n.id)}" aria-checked="${n.alerts}" aria-label="Desktop alerts from ${esc(n.name)}"><span class="track"><span class="thumb"></span></span></button>`,
+          n.connected ? "Connected now" : "Last seen " + esc(ago(n.last_seen)))).join("")}</div>` : "")],
     ["Appearance", setRow("Theme", "", choice("theme", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], theme))],
     !SNAPSHOT && ["Internet", setRow("Internet check", "internet", choice("internet", internetChoices(c.internet || ""), c.internet || ""), internetNote())],
     !SNAPSHOT && ["System",
@@ -107,7 +110,7 @@ $("watch-offer").addEventListener("click", async event => {
   change("/api/settings", {every: 300}, done);
 });
 
-const CLEARED = {history: "Answer times cleared", sessions: "Online history cleared", events: "Activity log cleared",
+const CLEARED = {history: "Answer times cleared", sessions: "Online history and activity cleared",
                  away: "Away devices forgotten", all: "Everything reset"};
 $("settings").addEventListener("click", event => {
   const copyBtn = event.target.closest("[data-copy]");
@@ -120,6 +123,10 @@ $("settings").addEventListener("click", event => {
     if (name === "internet") {
       const label = (internetChoices(value).find(([v]) => v === value) || [])[1];
       return change("/api/settings", {internet: value}, value ? `Internet check on: ${label}` : "Internet check off");
+    }
+    if (name === "netalert") {
+      const n = (S.networks || []).find(x => x.id === set.dataset.net), on = !(n && n.alerts);
+      return change("/api/network", {id: set.dataset.net, alerts: on}, `Alerts ${on ? "on" : "off"} for ${n ? n.name : "this network"}`);
     }
     if (name === "notify") return change("/api/settings", {notify: !cfg().notify}, cfg().notify ? "Desktop alerts off" : "Desktop alerts on");
     if (name === "theme") { setTheme(value, set); return renderSettings(); }
