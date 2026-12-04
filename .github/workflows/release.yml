@@ -6,6 +6,8 @@
 # MAJOR.MINOR in the tags (0 after a MINOR or MAJOR change). The build ID (time, run, attempt) is new each
 # build. "Re-run all jobs" keeps the version (the tag on this commit) with a new build ID; PyPI keeps the
 # files it already has. Pushes that change only docs or tests don't run.
+# Release notes: the merged pull request's body ({version} becomes the version, "Closes #N" lines are left out),
+# then a Full Changelog link. A pull request with no body gets GitHub's generated notes.
 # PyPI uses trusted publishing (no token): CONTRIBUTING.md > Versions and releases.
 name: release
 
@@ -32,6 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write                           # to create the release and its tag
+      pull-requests: read                       # the merged pull request's body is the release notes
     outputs:
       version: ${{ steps.version.outputs.version }}
       build: ${{ steps.version.outputs.build }}
@@ -62,8 +65,17 @@ jobs:
             body=$(gh release view "$TAG" --json body --jq .body)
             gh release edit "$TAG" --notes "Build: $BUILD"$'\n'"${body#*$'\n'}"
           else
-            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "ClarityNet ${TAG#v}" \
-              --notes "Build: $BUILD" --generate-notes
+            body=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].body // ""' \
+              | sed -E '/^(closes|fixes|resolves) #[0-9]+/Id' | sed "s/{version}/${TAG#v}/g")
+            if [ -n "${body//[[:space:]]/}" ]; then
+              since=$(git describe --tags --abbrev=0 2>/dev/null || true)
+              link=${since:+$'\n\n'"**Full Changelog**: https://github.com/$GITHUB_REPOSITORY/compare/$since...$TAG"}
+              gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "ClarityNet ${TAG#v}" \
+                --notes "Build: $BUILD"$'\n\n'"$body$link"
+            else
+              gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "ClarityNet ${TAG#v}" \
+                --notes "Build: $BUILD" --generate-notes
+            fi
           fi
       - uses: actions/upload-artifact@v4
         with:

@@ -16,7 +16,7 @@ Needs Python 3.8+ and nothing else. Works on Windows, macOS and Linux.
 Only scan networks you own or have permission to scan.
 """
 
-__version__ = "1.0.dev0"         # MAJOR.MINOR; a release sets the patch from the git tags (tools/version.py)
+__version__ = "1.1.dev0"         # MAJOR.MINOR; a release sets the patch from the git tags (tools/version.py)
 __build__ = ""                   # the release's build ID, for example "261116-0231-run57.1"; empty from source
 __author__ = "Oshan Pitigala"
 
