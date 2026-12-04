@@ -173,7 +173,7 @@ function activityEvents() {
 /* The count on the Activity tab: device events today. Kept fresh even while another view is shown. */
 function activityBadge() {
   const since = midnight(), today = activityEvents().filter(e => e.t >= since && e.key).length;
-  setText($("t-activity"), today ? String(today) : "");
+  setText($("t-activity"), today ? short(today) : "");
   $("t-activity").title = today ? `${today} today` : "";
 }
 
@@ -238,7 +238,7 @@ function foldRow(run, i) {
   const kinds = [...new Set(run.map(e => (device(e.key) || {}).kind || "unknown"))].slice(0, 3);
   const rows = opened ? run.map((e, k) => eventRow(e, k, true)).join("") : "";
   return `<li class="ev-fold${opened ? " open" : ""}" style="--i:${Math.min(i, 12)}"><i class="ev fold"></i><span class="ev-ico stack">${kinds.map(kindIcon).join("")}</span>
-    <button class="ev-more" type="button" data-open="${id}" aria-expanded="${opened}"><b>${n} visitors came and went</b>${info("fold")}${I.chev}</button>
+    <span class="ev-fold-txt"><button class="ev-more" type="button" data-open="${id}" aria-expanded="${opened}"><b>${n} visitors came and went</b>${I.chev}</button>${info("fold")}</span>
     <time>${esc(clock(run[run.length - 1].t))} to ${esc(clock(run[0].t))}</time></li>${rows}`;
 }
 

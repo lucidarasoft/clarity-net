@@ -140,11 +140,11 @@ function render(force) {
   $("t-devices").textContent = past ? devs.length : present.length;
   $("views-mini").textContent = past ? `${shown.name} · ${devs.length} ${plural(devs.length, "device", "devices")}`
     : `${present.length} ${plural(present.length, "device", "devices")} · ${others.filter(d => d.responding).length} online`;
-  moveInk();
 
   renderList();
   renderView();
   activityBadge();
+  moveInk();                           // the tab badges may have changed width
   plot(present);
   plotInternet();
   offerWatch();
