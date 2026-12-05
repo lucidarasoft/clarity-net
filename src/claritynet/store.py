@@ -121,10 +121,8 @@ class Store:
         if isinstance(networks, dict):
             self.networks = {str(k): self._tidy(v) for k, v in networks.items() if isinstance(v, dict)}
             self.current = data.get("current") if data.get("current") in self.networks else ""
-        if isinstance(data.get("devices"), dict):    # a 1.0 file, or no scan yet: what people set up joins the first network
-            self._loose = self._tidy({"devices": {k: v for k, v in data["devices"].items()
-                                                  if isinstance(v, dict) and (set_up(v) or v.get("known"))},
-                                      "events": data.get("events")})
+        if isinstance(data.get("devices"), dict):    # a 1.0 file, or no scan yet: they join the first network (see _carried)
+            self._loose = self._tidy({"devices": data["devices"], "events": data.get("events")})
         if isinstance(settings, dict):
             self.settings.update({k: v for k, v in settings.items() if k in self.settings})
         try:
@@ -206,6 +204,8 @@ class Store:
             self.networks[net], fresh = self.networks.pop(cidr), False
         if fresh:
             first, choice = not self.networks, self.settings["new_net"]
+            if first:
+                self._loose["devices"] = self._carried(self._loose["devices"], cidr)
             self.networks[net] = dict(self._loose if first else {"devices": {}, "events": []},
                                       name=f"Network {len(self.networks) + 1}", named=False, cidr=cidr, router="",
                                       host="", first_seen=round(now), watched=[],
@@ -217,6 +217,18 @@ class Store:
         network = self.networks[net]
         network.update(cidr=cidr, last_seen=round(now), watched=_stay(network.setdefault("watched", []), now, self._days()))
         return fresh
+
+    @staticmethod
+    def _carried(devices, cidr):
+        """Devices from before the first scan that join the first network: what a person set up, and, from a 1.0
+        file (which kept every network in one list, each device with its range in "net"), every device seen on
+        this range, so the names it heard, first seen and history stay. Devices of other ranges are left out."""
+        kept = {}
+        for key, rec in devices.items():
+            if set_up(rec) or rec.get("known") or rec.get("net") == cidr:
+                rec.pop("net", None)               # 1.1 knows a device's network by where it is kept
+                kept[key] = rec
+        return kept
 
     def seen(self, found, now, net, cidr=""):
         """Record one finished scan of network `net` (its id; `cidr` its range, when that differs).

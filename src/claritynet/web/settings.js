@@ -175,8 +175,8 @@ const netsFocus = () => !$("nets-find").hidden && finePointer ? $("nets-q") : $(
 function alertRows(c) {
   const nets = S.networks || [], on = nets.filter(n => n.alerts).length;
   return setRow("Desktop alerts", "alerts", setSwitch("notify", c.notify))
-    + (c.notify ? setRow("New networks", "newnets", choice("new_net", [["ask", "Ask"], ["on", "On"], ["off", "Off"]], c.new_net || "ask"), "When this computer joins one", "sub")
-      + (nets.length > 1 ? setRow("Networks that alert", "netbells", `<button class="btn sm" type="button" data-set="nets">Choose${I.next}</button>`, `${on} of ${nets.length}`, "sub") : "") : "");
+    + (c.notify ? setRow("New networks", "newnets", choice("new_net", [["ask", "Ask"], ["on", "On"], ["off", "Off"]], c.new_net || "ask"), "When this computer joins one", "set-dep")
+      + (nets.length > 1 ? setRow("Networks that alert", "netbells", `<button class="btn sm" type="button" data-set="nets">Choose${I.next}</button>`, `${on} of ${nets.length}`, "set-dep") : "") : "");
 }
 
 /* Slide to the Networks page or back. `instant`: no slide (opening Settings straight on a page). */

@@ -168,7 +168,7 @@ function servicesLine(d, tags, ro) {
       <i class="svc-bar"><b style="transform:scaleX(${(done / of).toFixed(3)})"></b></i></div>`;
   }
   if (!d.checked) return ro ? "<span>Not checked</span>"
-    : '<div class="svc row"><span class="svc-none">Not checked</span><button class="btn sm" type="button" data-act="services">Check services</button></div>';
+    : '<div class="svc svc-ask"><span class="svc-none">Not checked</span><button class="btn sm" type="button" data-act="services">Check services</button></div>';
   return `<div class="svc">${tags.length ? `<span class="tags">${tags.join("")}</span>` : "<span>None found</span>"}
     <small class="svc-meta">Checked ${esc(ago(d.checked))}${ro ? "" : ' · <button class="link" type="button" data-act="services">Check again</button>'}</small></div>`;
 }

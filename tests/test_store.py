@@ -371,13 +371,23 @@ class File(unittest.TestCase):
         again.save()
         self.assertNotIn("devices", json.loads(self.path.read_text(encoding="utf-8")))
 
-    def test_a_1_0_file_keeps_what_people_set_up(self):
-        old = {"version": 1, "devices": {A: {"label": "TV", "first_seen": T, "net": NET}, B: {"first_seen": T, "net": NET},
-                                         PHONE: {"known": True, "first_seen": T}}, "events": [[T, A, "joined"]]}
+    def test_a_1_0_file_keeps_its_devices_on_the_first_network(self):
+        cafe = "c2:11:22:33:44:55"
+        old = {"version": 1, "devices": {
+            A: {"label": "TV", "first_seen": T, "net": "10.0.0.0/24"},              # set up: kept, whatever its range
+            B: {"first_seen": T - 86400, "dhcp": "android_5f2c9a1b", "host": "android_5f2c9a1b", "net": NET,
+                "sessions": [[T - 86400, T - 3600]]},                               # unnamed, same range: kept with what it said
+            PHONE: {"known": True, "first_seen": T},
+            cafe: {"first_seen": T, "net": "10.0.0.0/24"}},                        # unnamed, another range: left out
+            "events": [[T, A, "joined"]]}
         self.path.write_text(json.dumps(old), encoding="utf-8")
         store = Store(self.path).load()
-        store.seen([found("00:04:0e:5a:1c:90", "192.168.1.1", gateway=True)], T + 60, "00:04:0e:5a:1c:90", NET)
-        self.assertEqual(set(store.devices), {A, PHONE, "00:04:0e:5a:1c:90"})   # unnamed B is left out
+        store.seen([found("00:04:0e:5a:1c:90", "192.168.1.1", gateway=True), found(B)], T + 60, "00:04:0e:5a:1c:90", NET)
+        self.assertEqual(set(store.devices), {A, B, PHONE, "00:04:0e:5a:1c:90"})
+        self.assertEqual((store.get(B)["dhcp"], store.get(B)["first_seen"]), ("android_5f2c9a1b", T - 86400))
+        self.assertEqual(store.name(B), "android_5f2c9a1b")
+        self.assertNotIn("new", store.devices[B])
+        self.assertNotIn("net", store.devices[B])
         self.assertEqual(store.events, [[T, A, "joined"]])
 
     def test_load_turns_off_a_bad_internet_target(self):

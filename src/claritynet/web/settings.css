@@ -29,9 +29,9 @@
 .set-row.flash::after{content:"";position:absolute;inset:0 -10px;z-index:-1;border-radius:12px;opacity:0;pointer-events:none;background:color-mix(in srgb,var(--star-a) 13%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--star-a) 40%,transparent);animation:flash 2s var(--ease) .45s}
 .set-row b{display:flex;align-items:center;font-weight:500;font-size:14px}
 .set-row .btn svg{margin-right:-6px;color:var(--muted)}
-/* a choice that only applies while the switch above is on: set in, and it rises in when it appears */
-.set-row.sub{margin-left:14px;padding-left:12px;border-left:2px solid var(--line);animation:rise .35s var(--ease)}
-.set-row.sub+.set-row.sub{border-top:0}
+/* a choice that only applies while the switch above is on: a row like the others, right under it; it rises in
+   when the switch turns on (no rule or frame around it: it belongs to the switch, it is not a box of its own) */
+.set-row.set-dep{animation:rise .35s var(--ease)}
 .set-row small{display:block;margin-top:2px;color:var(--muted);font-size:12.5px}
 .set-row .seg{flex:none}
 .set-row .seg button{height:30px;padding:0 10px}

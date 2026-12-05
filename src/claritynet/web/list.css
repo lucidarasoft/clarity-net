@@ -133,7 +133,7 @@ select.mini{height:30px;padding:0 24px 0 8px;background-position:right 7px cente
 .kv dt:has(+dd>.tags),.kv dt:has(+dd>.svc){align-items:flex-start}
 /* Services: what a port check found and when, its progress, or a button to check now */
 .svc{display:flex;flex:1;flex-direction:column;align-items:flex-end;gap:5px;min-width:0}
-.svc.row{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px 10px}
+.svc.svc-ask{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px 10px}
 .svc .tags{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px}
 .svc-none{color:var(--muted);font-weight:400;white-space:nowrap}
 .svc-meta{color:var(--muted);font-weight:400;font-size:12px}
