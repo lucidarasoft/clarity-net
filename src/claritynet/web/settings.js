@@ -56,13 +56,13 @@ function renderSettings() {
   const c = cfg(), nets = S.networks || [], data = S.data || {}, away = (S.devices || []).filter(d => d.away).length;
   const size = data.bytes ? (data.bytes < 1048576 ? Math.max(1, Math.round(data.bytes / 1024)) + " KB" : (data.bytes / 1048576).toFixed(1) + " MB") : "";
   const clear = (what, label, danger) => `<button class="btn sm${danger ? " warn" : ""}" type="button" data-clear="${what}">${label}</button>`;
-  const sections = [
+  const sections = [      // the page's own look first (one short row), then what the program does, which belongs together
+    ["Appearance", setRow("Theme", "", choice("theme", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], theme))],
     !SNAPSHOT && ["Scanning",
       setRow("Background scan", "background", choice("every", [[0, "Off"], [60, "1 min"], [300, "5 min"], [900, "15 min"]], c.every))],
     !SNAPSHOT && ["Alerts", alertRows(c)],
     !SNAPSHOT && ["Networks",
       setRow("Your networks", "netmanage", `<button class="btn sm" type="button" data-set="nets">Manage${I.next}</button>`, `${nets.length} ${plural(nets.length, "network", "networks")}`)],
-    ["Appearance", setRow("Theme", "", choice("theme", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], theme))],
     !SNAPSHOT && ["Internet", setRow("Internet check", "internet", choice("internet", internetChoices(c.internet || ""), c.internet || ""), internetNote())],
     !SNAPSHOT && ["System",
       (S.startup == null ? "" : setRow("Start at sign-in", "startup", setSwitch("startup", S.startup)))
