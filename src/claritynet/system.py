@@ -222,6 +222,10 @@ SERVICES = {    # the well-known doors that get one knock each
     8009: "Chromecast", 8060: "Roku", 8080: "Web page on port 8080", 9100: "Printing", 62078: "iPhone or iPad sync",
 }
 WEB_PAGES = ((80, "http://{}/"), (443, "https://{}/"), (8080, "http://{}:8080/"))
+# A scan knocks at most these two (phones and web pages answer them) and only on devices that ignore ping:
+# a burst of knocks on many ports looks like an attack to security software on the device.
+QUICK_PORTS = (62078, 80)
+PORT_GAP = 1.2          # a port check knocks one port at a time, this many seconds apart, for the same reason
 
 
 def knock(ip, port, timeout=0.6):

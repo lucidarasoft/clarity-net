@@ -243,13 +243,22 @@ class Handler(BaseHTTPRequestHandler):
             wake(mac, str(ipaddress.ip_network(cidr).broadcast_address) if cidr else "")
 
     def network(self):
-        """Rename a network, choose its alerts, or forget it: {"id", "name" | "alerts" | "forget"};
-        or choose the alerts of several, or forget them: {"ids": [...], "alerts" | "forget"}."""
+        """Rename a network, choose its alerts or port checks, or forget it: {"id", "name" | "alerts" | "ports" | "forget"};
+        or the same for several: {"ids": [...], "alerts" | "ports" | "forget"}."""
         data = self.body()
         ids = data.get("ids") if "ids" in data else [data.get("id")]
         if not isinstance(ids, list) or not all(map(valid_key, ids)):
             raise ValueError
-        self.scanner.store.set_networks(ids, {k: data[k] for k in ("name", "alerts", "forget") if k in data})
+        self.scanner.store.set_networks(ids, {k: data[k] for k in ("name", "alerts", "ports", "forget") if k in data})
+        if data.get("ports"):
+            self.scanner.plan_checks()            # turned on here: check this network's devices now, slowly
+
+    def services(self):
+        """Check what one device offers, now (slowly, in the background): {"key"}."""
+        key = self.body().get("key")
+        if not valid_key(key):
+            raise ValueError
+        self.scanner.check_services([key])
 
     UNREADABLE = "That request could not be read."
     POST = {    # path -> (action, message for a bad request)
@@ -266,6 +275,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/known": (change, UNREADABLE),
         "/api/wake": (change, UNREADABLE),
         "/api/network": (network, UNREADABLE),
+        "/api/services": (services, "That device is not here right now."),
     }
 
 

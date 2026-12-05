@@ -22,6 +22,7 @@ EVENTS = 300                                      # activity log entries kept (j
 SESSION_GAP = 20 * 60                             # scans closer than this count as one unbroken stay
 SESSION_DAYS = 8                                  # presence history kept per device, at least (or the keep time)
 INTERVALS = (0, 60, 300, 900)                     # background scan choices in seconds (0 = off)
+PORT_RECHECK = 86400                              # on a network with port checks on, a device is checked again after this
 NEW_NET = ("ask", "on", "off")                    # alerts for a network joined later: ask, send them, or stay quiet
 INTERNET_NAMES = {"cloudflare": "1.1.1.1", "google": "8.8.8.8"}   # short names for the internet check
 KIND_NAMES = ("router", "computer", "phone", "tv", "speaker", "printer", "console", "plug", "unknown")
@@ -208,7 +209,8 @@ class Store:
             self.networks[net] = dict(self._loose if first else {"devices": {}, "events": []},
                                       name=f"Network {len(self.networks) + 1}", named=False, cidr=cidr, router="",
                                       host="", first_seen=round(now), watched=[],
-                                      alerts=first or choice == "on", asked=first or choice != "ask")
+                                      alerts=first or choice == "on", asked=first or choice != "ask",
+                                      ports=first)     # port checks: the first network is usually home; others start quiet
             if first:
                 self._loose = {"devices": {}, "events": []}
         self.current = net
@@ -350,7 +352,8 @@ class Store:
             rows = [{"id": key, "name": n["name"], "cidr": n.get("cidr", ""), "router": n.get("router", ""),
                      "connected": key == self.current, "first_seen": n.get("first_seen"), "last_seen": n.get("last_seen"),
                      "devices": sum(1 for rec in n["devices"].values() if not rec.get("self")),
-                     "alerts": bool(n.get("alerts")), "asked": bool(n.get("asked"))} for key, n in self.networks.items()]
+                     "alerts": bool(n.get("alerts")), "asked": bool(n.get("asked")), "ports": bool(n.get("ports"))}
+                    for key, n in self.networks.items()]
             return sorted(rows, key=lambda row: (not row["connected"], -(row["last_seen"] or 0)))
 
     def watched(self, net):
@@ -365,7 +368,7 @@ class Store:
             return len(self.networks) <= 1 or bool(self.networks.get(self.current, {}).get("alerts"))
 
     def set_networks(self, ids, changes):
-        """A person renamed a network, chose the alerts of some, or forgot some (never the current one).
+        """A person renamed a network, chose the alerts or port checks of some, or forgot some (never the current one).
         Every id is checked first, so a bad list changes nothing: an unknown network, forgetting the current
         one, or one name for several networks raises ValueError."""
         with self.lock:
@@ -381,7 +384,27 @@ class Store:
                     network.update(name=name or short_name(network.get("host", "")) or network["name"], named=bool(name))
                 if "alerts" in changes:
                     network.update(alerts=bool(changes["alerts"]), asked=True)
+                if "ports" in changes:
+                    network["ports"] = bool(changes["ports"])
         self.save()
+
+    def port_checks(self, net):
+        """Port checks run on their own on network `net` (a person's choice per network)."""
+        with self.lock:
+            return bool(self.networks.get(net, {}).get("ports"))
+
+    def due(self, keys, now):
+        """The keys of this network's devices whose last port check is a day old, or that were never checked."""
+        with self.lock:
+            return [key for key in keys if now - self.devices.get(key, {}).get("ports_at", 0) >= PORT_RECHECK]
+
+    def checked(self, net, key, ports, now):
+        """Remember what a port check of device `key` on network `net` found."""
+        with self.lock:
+            rec = self.networks.get(net, {}).get("devices", {}).get(key)
+            if rec is not None:
+                rec.update(ports=sorted(ports), ports_at=round(now))
+                self._dirty = True
 
     def update(self, key, changes):
         """Apply what a person changed (the fields of CLEAN). Empty values remove the setting.

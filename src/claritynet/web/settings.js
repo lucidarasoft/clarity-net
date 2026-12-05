@@ -209,6 +209,7 @@ function renderNets() {
   const counts = {all: nets.length, on: nets.filter(n => n.alerts).length, past: nets.filter(n => !n.connected).length};
   morphHTML($("nets-seg"), [["all", "All"], ["on", "Alerts on"], ["past", "Past"]].map(([value, label]) =>
     `<button type="button" data-filter="${value}" aria-pressed="${netFilter === value}">${label}<i>${counts[value]}</i></button>`).join(""));
+  setHTML($("nets-legend"), `<span>${I.door}Port checks</span>${nets.length > 1 ? `<span>${I.bellSm}Alerts</span>` : ""}${info("portchecks")}`);
   alertsNote($("nets-hint"), $("nets-body"));
 
   const list = nets.filter(n => (netFilter === "all" || (netFilter === "on" ? n.alerts : !n.connected)) && netMatch(n, q));
@@ -240,9 +241,10 @@ $("nets-body").addEventListener("input", event => {
 $("nets-body").addEventListener("click", event => {
   const t = event.target;
   if (t.closest(".nm-input")) return;
-  const bell = t.closest("[data-bell]"), rename = t.closest("[data-rename]"), forget = t.closest("[data-forget]"),
+  const bell = t.closest("[data-bell]"), door = t.closest("[data-ports]"), rename = t.closest("[data-rename]"), forget = t.closest("[data-forget]"),
         pick = t.closest("[data-net]"), filter = t.closest("[data-filter]"), bulk = t.closest("[data-bulk]");
   if (bell) ringBell(bell.dataset.bell);
+  else if (door) togglePorts(door.dataset.ports);
   else if (rename) renameInPlace(rename.dataset.rename, $("nets-list"), renderNets);
   else if (forget) forgetNetwork(forget);
   else if (pick) { closeSettings(); if (pick.dataset.net !== S.viewing) showNetwork(pick.dataset.net); }

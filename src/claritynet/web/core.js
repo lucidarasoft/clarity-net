@@ -52,6 +52,8 @@ const I = {
   bellSm:  glyph(`<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5a2.2 2.2 0 0 0 4 0"/>`, 15, 1.8),
   bellOffSm: glyph(`<path d="M6 16.5V11a6 6 0 0 1 9.2-5.1M18 11v5.5l1.5 1.5H8M10 20.5a2.2 2.2 0 0 0 4 0M4 4l16 16"/>`, 15, 1.8),
   back:    glyph(`<path d="M14.5 5.5L8 12l6.5 6.5"/>`, 18, 1.8),
+  door:    glyph(`<path d="M3.5 20.5h17M15 4.5h3v16M6 20.5V5l9-2v17.5"/><circle cx="12.4" cy="12" r="1.1" fill="currentColor" stroke="none"/>`, 15, 1.8),   // a door left ajar
+  dooroff: glyph(`<path d="M3.5 20.5h17M15 4.5h3v16M6 20.5V5l9-2v17.5M3.5 3.5l17 17"/>`, 15, 1.8),
   next:    glyph(`<path d="M9.5 6.5L15 12l-5.5 5.5"/>`, 15, 1.9),
   chev:    glyph(`<path d="M6 9.5l6 6 6-6"/>`, 18, 1.8),
   eye:     glyph(`<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>`, 18, 1.8),
@@ -75,6 +77,8 @@ const TIPS = {
   newnet: "ClarityNet keeps each network apart, known by its router. This network's devices, history and alerts stay with it. Choose if it may send desktop alerts.",
   newnets: "What happens when this computer joins a network for the first time. Ask: a notice asks you. On: it sends desktop alerts. Off: it stays quiet. Desktop alerts must be on.",
   netmanage: "Every network this computer joined. Choose which ones send desktop alerts, rename them, or forget old ones. A network you only visit, like a cafe, can stay quiet.",
+  portchecks: "Port checks find what each device offers, like a web page, file sharing or printing. They knock on a few well-known ports, slowly. Security software on other devices may still see this as a scan, so they are off on networks you only visit. Turn them on for networks you trust, like your home.",
+  services: "What this device offers, found by a port check. On networks with Port checks on (Settings > Networks), devices are checked once a day. Check services checks this one device now, slowly, about 20 seconds.",
   netquiet: "Turns desktop alerts off for every network this computer is not on now. Scans and history go on as before.",
   netold: "Deletes networks not seen in the last 30 days, with their devices, names and history. The network you are on now stays.",
   viewing: "A network this computer is not on now: what ClarityNet saved when it was there. Scans still run on the network you are on.",
@@ -157,6 +161,7 @@ async function api(path, method, data) {
   return body;
 }
 
+const watchingCheck = () => !document.hidden && (S.devices || []).some(d => d.checking && open.has(d.key));
 async function poll() {
   if (polling) return;
   polling = true;
@@ -165,7 +170,8 @@ async function poll() {
       const next = await api("/api/state");
       if (next) draw(next);
       if (S.scanning) await sleep(400);
-    } while (S.scanning);
+      else if (watchingCheck()) await sleep(1000);       // an open device's port check: show its progress
+    } while (S.scanning || watchingCheck());
   } catch (err) { halted(); }
   polling = false;
 }

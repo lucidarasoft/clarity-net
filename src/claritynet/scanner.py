@@ -9,14 +9,15 @@ import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout, as_completed
+from functools import partial
 
 from . import __build__, __version__
 from .actions import desktop_notify, startup_enabled
 from .devices import away_device, describe
 from .names import DhcpListener, NameLookups
 from .store import KIND_NAMES, SAVE_EVERY, Store
-from .system import (MAX_ADDRESSES, SERVICES, SYSTEM, ScanError, default_gateways, interface_details, knock, link_type,
-                     local_ip, neighbours, nudge, online, ping, worker_count)
+from .system import (MAX_ADDRESSES, PORT_GAP, QUICK_PORTS, SERVICES, SYSTEM, ScanError, default_gateways, interface_details,
+                     knock, link_type, local_ip, neighbours, nudge, online, ping, worker_count)
 from .vendors import VENDORS
 
 FIND_FOR = 120          # a "Find it" watch ends after this many seconds
@@ -24,6 +25,8 @@ FIND_EVERY = 2          # and checks the devices this often
 FIND_MISSES = 2         # checks in a row with no answer before a device counts as gone
 JOIN_SCAN_GAP = 60      # a device that joins starts a scan, at most once in this many seconds
 INTERNET_WAIT = 3       # at the end of a scan, the internet answers get at most this many more seconds
+CHECK_WORKERS = 32      # devices whose ports are checked at the same time (each one slowly, see PORT_GAP)
+DEMO_GAP = 0.35         # the demo's port checks: quicker, so the progress is easy to see
 
 
 def note_round(state, targets, replies, seen, misses):
@@ -86,6 +89,7 @@ class Scanner:
         self.hearing = False                                      # listening for devices that join
         self.started = round(time.time())                         # when this program started, for "Running since"
         self.finding, self._find_stop = None, threading.Event()   # the "Find it" watch, see find()
+        self.checking = {}                                        # key -> [ports knocked, of how many]: port checks running
 
     def listen(self):
         """Hear the names devices give themselves as they join (not in the demo)."""
@@ -168,14 +172,74 @@ class Scanner:
                 if self.demo and not self.scans:
                     self._demo_seed(found, now)
                 fresh = self.store.seen(found, now, self.network.get("id", ""), self.network.get("cidr", ""))
+                self._known_ports(found)
                 self.devices = found
                 self._alert(fresh)
             self.error, self.finished, self.progress = error, now, 1.0
             self._done_at = time.monotonic()
             self.scans += 1
             self.scanning = False
+        if found is not None:
+            self.plan_checks()
         if self.on_done:
             self.on_done(self)
+
+    # ---- port checks: what each device offers, found slowly so it never looks like an attack ----
+
+    def _known_ports(self, found):
+        """What earlier port checks found joins each device (a scan itself knocks only QUICK_PORTS)."""
+        for device in found:
+            known = self.store.get(device["mac"] or device["ip"]).get("ports", [])
+            device["ports"] = sorted(set(device["ports"]) | set(known))
+
+    def plan_checks(self):
+        """On a network with port checks on, check the devices not checked in the last day."""
+        with self.lock:
+            net = self.network.get("id", "")
+            keys = [device["mac"] or device["ip"] for device in self.devices if not device["self"] and device["ip"]]
+        if self.store.port_checks(net):
+            self.check_services(self.store.due(keys, time.time()))
+
+    def check_services(self, keys):
+        """Check what these present devices offer, in the background: each one gets one knock per well-known
+        port, PORT_GAP apart. A device being checked already is skipped. A key that is not a present device
+        (or this computer) raises ValueError."""
+        with self.lock:
+            here = {device["mac"] or device["ip"]: device["ip"] for device in self.devices
+                    if not device["self"] and not device.get("away") and device["ip"]}
+            if any(key not in here for key in keys):
+                raise ValueError(keys)
+            jobs = [key for key in dict.fromkeys(keys) if key not in self.checking]
+            for key in jobs:
+                self.checking[key] = [0, len(SERVICES)]
+            net = self.network.get("id", "")
+        if jobs:
+            threading.Thread(target=self._check_all, args=(net, {key: here[key] for key in jobs}), daemon=True).start()
+
+    def _check_all(self, net, jobs):
+        with ThreadPoolExecutor(max_workers=min(CHECK_WORKERS, len(jobs))) as pool:
+            list(pool.map(self._check_one, [net] * len(jobs), list(jobs), list(jobs.values())))
+
+    def _check_one(self, net, key, ip):
+        knocking = self._demo_knock if self.demo else partial(knock, timeout=1.5)      # unhurried: one port at a time
+        gap, found = DEMO_GAP if self.demo else PORT_GAP, []
+        try:
+            for count, port in enumerate(SERVICES, 1):
+                if count > 1:
+                    time.sleep(gap)
+                state, _ = knocking(ip, port)
+                if state == "open":
+                    found.append(port)
+                with self.lock:
+                    self.checking[key][0] = count
+            self.store.checked(net, key, found, time.time())
+            with self.lock:
+                for device in self.devices:
+                    if (device["mac"] or device["ip"]) == key:
+                        device["ports"] = sorted(found)
+        finally:
+            with self.lock:
+                self.checking.pop(key, None)
 
     def _alert(self, fresh):
         """Desktop notifications for new devices and for devices someone chose to watch."""
@@ -208,7 +272,8 @@ class Scanner:
             if viewing != here:
                 devices = [describe(away_device(rec), rec) for _, rec in store.devices_of(viewing)]
             else:
-                devices = [describe(device, store.get(device["mac"] or device["ip"])) for device in self.devices]
+                devices = [dict(describe(device, store.get(device["mac"] or device["ip"])),
+                                checking=self.checking.get(device["mac"] or device["ip"])) for device in self.devices]
                 if self.finished:
                     present = {device["key"] for device in devices}
                     devices += [describe(away_device(rec), rec) for _, rec in store.away(present, time.time())]
@@ -270,12 +335,13 @@ class Scanner:
             self._step(0.67 + 0.02 * beat)
         table = neighbours(net) or early
 
-        # 3. Names, and one knock on each well-known door to see what every device offers.
+        # 3. Names, and for devices that ignore ping, a knock on two doors phones and web pages answer.
+        #    (What every device offers is found later and slowly, by port checks.)
         self._step(0.85, "Asking devices what they are")
         others = (set(table) | set(replies)) - {me}
         lookups.start(others)
         began = time.monotonic()
-        doors = self._knock(others)
+        doors = self._knock(others - set(replies))
         names = lookups.wait(max(0.3, 2.5 - (time.monotonic() - began)))
         table.update(neighbours(net))             # devices that only answered multicast DNS or UPnP
         heard = {ip for ip in set(lookups.bonjour) | set(lookups.upnp) if ipaddress.ip_address(ip) in net}
@@ -305,10 +371,10 @@ class Scanner:
         return devices
 
     def _knock(self, addresses):
-        """Which well-known services answer where: {ip: {"open": [ports], "ms": fastest answer}}.
+        """Who answers a knock on QUICK_PORTS: {ip: {"open": [ports], "ms": fastest answer}}.
         An address only appears if it answered at all, even just to say no."""
         doors = {}
-        jobs = [(ip, port) for port in SERVICES for ip in sorted(addresses)]
+        jobs = [(ip, port) for port in QUICK_PORTS for ip in sorted(addresses)]
         if not jobs:
             return doors
         with ThreadPoolExecutor(max_workers=self.workers) as pool:
@@ -326,14 +392,6 @@ class Scanner:
             except FuturesTimeout:                     # a very busy network: keep what we have
                 for future in futures:
                     future.cancel()
-        # A secure page (443) but no plain one (80): the quick knock on 80 may just have been too slow.
-        # Ask once more, slowly, so the web link opens as http and without a certificate warning.
-        recheck = [ip for ip, door in doors.items() if 443 in door["open"] and 80 not in door["open"]]
-        if recheck:
-            with ThreadPoolExecutor(max_workers=min(8, len(recheck))) as pool:
-                for ip, (state, _) in zip(recheck, pool.map(lambda ip: knock(ip, 80, timeout=2), recheck)):
-                    if state == "open":
-                        doors[ip]["open"].append(80)
         return doors
 
     def _demo_seed(self, found, now):
@@ -349,10 +407,13 @@ class Scanner:
                        known=not device["ip"].endswith((".60", ".71")))
             if not rec["known"]:
                 rec.update(new=True, first_seen=round(now - 3600))
+            rec.update(ports=DEMO_PORTS.get(device["mac"], []), ports_at=round(now - rng.uniform(1, 20) * 3600))
             base = device["ms"]
             rec["history"] = [[round(now - (30 - i) * 60),
                                None if (base is None and rng.random() < .8) or rng.random() < .06
                                else round((base or 20) * rng.lognormvariate(0, .35), 1)] for i in range(30)]
+        for field in ("ports", "ports_at"):
+            self.store.devices[DEMO_UNCHECKED].pop(field)
         self.store.devices["4e:11:9c:20:aa:01"] = {
             "first_seen": round(now - 9 * 86400), "last_seen": round(now - 3 * 3600), "ip": "192.168.1.88",
             "mac": "4e:11:9c:20:aa:01", "host": "Old-Laptop.local", "net": "192.168.1.0/24", "known": True,
@@ -456,7 +517,14 @@ class Scanner:
             self.store.networks[router] = {
                 "name": name or f"Network {number + 3}", "named": bool(name), "cidr": "10.0.0.0/24", "router": router,
                 "host": "gateway.lan", "first_seen": round(arrive), "last_seen": round(depart),
-                "watched": [[round(arrive), round(depart)]], "alerts": alerts, "asked": True, "devices": devices, "events": []}
+                "watched": [[round(arrive), round(depart)]], "alerts": alerts, "asked": True, "devices": devices, "events": [],
+                "ports": alerts}                          # places trusted enough for alerts get port checks too
+
+    @staticmethod
+    def _demo_knock(ip, port):
+        """The demo's port check: the made-up devices answer from DEMO_PORTS (nothing is sent)."""
+        mac = next((mac for last, mac, *_ in DEMO + DEMO_VISITOR if ip == f"192.168.1.{last}"), "")
+        return ("open" if port in DEMO_PORTS.get(mac, []) else "closed"), 1.0
 
     def _demo_scan(self):
         """Made-up devices, for trying out the dashboard without touching the network."""
@@ -471,7 +539,7 @@ class Scanner:
         self.internet = {"online": True, "target": target, "ms": round(random.uniform(11, 19), 1) if target else None}
         rows = DEMO + (DEMO_VISITOR if self.scans % 2 else [])
         return [{"ip": f"192.168.1.{last}", "mac": mac, "host": host, "vendor": maker, "ms": took, "ttl": ttl,
-                 "via": "" if took is None else "ping" if ttl else "tcp", "ports": ports,
+                 "via": "" if took is None else "ping" if ttl else "tcp", "ports": [],
                  "responding": took is not None or last == 23, "self": last == 23, "gateway": last == 1,
                  "link": "wifi" if last == 23 else "", "model": DEMO_MODELS.get(last, "")}
                 for last, mac, host, maker, took, ttl, ports in sorted(rows)]
@@ -495,8 +563,10 @@ DEMO = [    # address ending, hardware address, name, maker, answer time (None =
     (80, "3c:5a:b4:66:0c:9f", "Chromecast-Ultra.local",   "Google",                 3.3,   64,  [8009]),
 ]
 DEMO_FIND = "9a:be:07:c3:11:f0"   # the unnamed device the demo's "Find it" finds
+DEMO_UNCHECKED = "3c:2a:f4:1a:2b:3c"   # the printer: not checked yet when the demo starts, so its check shows
 DEMO_MODELS = {1: "AVM FRITZ!Box 7590", 24: "Sonos One", 27: "Roku Ultra", 50: "Synology DS220+"}   # what UPnP told
 DEMO_VISITOR = [(96, "ea:52:7b:08:d1:36", "Guest-iPad.local", "", 8.0, 0, [62078])]
+DEMO_PORTS = {mac: ports for _, mac, _, _, _, _, ports in DEMO + DEMO_VISITOR}   # what a port check finds
 DEMO_CAFE = [    # the cafe: hardware address, name, maker, (arrived, left) as hours on a 15:30 to 21:20 clock, more fields
     ("b4:0f:3b:03:a5:a0", "HG7.bbrouter", "Huawei Technologies", (15.5, 21.33), {"router": True, "known": True}),
     ("a4:83:e7:3b:77:10", "studio-macbook.local", "Apple", (15.5, 21.33), {"self": True}),

@@ -50,8 +50,9 @@ function networkChip() {
   if (!$("net-menu").hidden && !typingName()) networkMenu();   // not while a name is being typed
 }
 
-/* One network as a row, in the menu and in Settings > Networks: open it, its bell, rename, forget (past ones only).
-   The bell shows only with two or more networks: with one, the Desktop alerts switch alone decides. */
+/* One network as a row, in the menu and in Settings > Networks: open it, its bell, rename, forget (past ones only),
+   and on the page its port checks (the door). The bell shows only with two or more networks: with one, the
+   Desktop alerts switch alone decides. */
 function networkRow(n, inMenu) {
   const id = esc(n.id), name = esc(n.name), many = S.networks.length > 1;
   const status = (n.connected ? '<i class="dot on"></i>Connected' : "Last seen " + esc(ago(n.last_seen))) + ` · ${n.devices} ${plural(n.devices, "device", "devices")}`;
@@ -60,6 +61,8 @@ function networkRow(n, inMenu) {
       <span class="nm-ico">${kindIcon("router")}</span><span class="nm-txt"><b>${name}</b><small>${status}</small></span></button>
     <button class="nm-act" type="button" data-rename="${id}" aria-label="Rename ${name}" title="Rename">${I.edit}</button>
     ${n.connected ? "" : `<button class="nm-act nm-forget" type="button" data-forget="${id}" aria-label="Forget ${name}" title="Forget this network">${I.trash}</button>`}
+    ${inMenu ? "" : `<button class="bell door${n.ports ? " on" : ""}" type="button" data-ports="${id}" aria-pressed="${n.ports}" aria-label="Port checks on ${name}"
+      title="${n.ports ? "Port checks on. Click to turn off" : "Port checks off. Click to turn on"}">${n.ports ? I.door : I.dooroff}</button>`}
     ${many ? `<button class="bell${n.alerts ? " on" : ""}" type="button" data-bell="${id}" aria-pressed="${n.alerts}" aria-label="Desktop alerts from ${name}"
       title="${n.alerts ? "Alerts on. Click to turn off" : "Alerts off. Click to turn on"}">${n.alerts ? I.bellSm : I.bellOffSm}</button>` : ""}</${inMenu ? "div" : "li"}>`;
 }
@@ -102,6 +105,13 @@ async function ringBell(id) {
   if (on && !calm) document.querySelectorAll(`[data-bell="${CSS.escape(id)}"] svg`).forEach(svg => svg.animate(
     [{transform: "rotate(0)"}, {transform: "rotate(16deg)"}, {transform: "rotate(-12deg)"}, {transform: "rotate(6deg)"}, {transform: "rotate(0)"}],
     {duration: 650, easing: "ease-out"}));
+}
+
+/* The door: port checks on or off for one network. Turned on for the network this computer is on, its devices
+   not checked in the last day are checked now (the program does it, slowly). */
+function togglePorts(id) {
+  const n = networkOf(id);
+  if (n) change("/api/network", {id, ports: !n.ports}, `Port checks ${n.ports ? "off" : "on"} for ${n.name}`);
 }
 
 /* Forget a past network: the first click asks, the second forgets. */

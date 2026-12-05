@@ -96,9 +96,9 @@ def fake_knock(ip, port, timeout=0.6):
 
 
 class Pipeline(unittest.TestCase):
-    def scan(self, internet="", said=True):
-        """One scan on fakes. `internet`: the internet check's target; `said`: the system's own internet check.
-        Every address pinged ends up in self.pinged."""
+    def scan(self, internet="", said=True, knock=fake_knock):
+        """One scan on fakes. `internet`: the internet check's target; `said`: the system's own internet check;
+        `knock`: the port knock. Every address pinged ends up in self.pinged."""
         self.pinged = []
 
         def ping(ip):
@@ -109,14 +109,28 @@ class Pipeline(unittest.TestCase):
         network = {"net": ipaddress.ip_network("192.168.1.0/29"), "me": ME, "mac": MY_MAC, "gateway": ROUTER,
                    "trimmed": False, "link": "cable"}
         with no_sleep(), mock.patch.object(scanner, "find_network", return_value=network), \
-                mock.patch.object(scanner, "ping", ping), mock.patch.object(scanner, "knock", fake_knock), \
+                mock.patch.object(scanner, "ping", ping), mock.patch.object(scanner, "knock", knock), \
                 mock.patch.object(scanner, "online", return_value=said), \
                 mock.patch.object(scanner, "neighbours", return_value=arp), mock.patch.object(scanner, "nudge"), \
-                mock.patch.object(scanner, "NameLookups", FakeLookups):
+                mock.patch.object(scanner, "NameLookups", FakeLookups), \
+                mock.patch.object(Scanner, "plan_checks"):            # port checks run in a thread: tested on their own
             sweep = Scanner(store=Store(None))
             sweep.store.configure({"internet": internet})
             sweep.run()
         return sweep, {device["ip"]: device for device in sweep.devices}
+
+    def rescan(self, sweep):
+        """One more scan of the same fakes, by the same scanner."""
+        arp = {ROUTER: ROUTER_MAC, NAS: "00:11:32:d4:90:6a", PHONE: "f6:1b:2c:9d:40:7e"}
+        network = {"net": ipaddress.ip_network("192.168.1.0/29"), "me": ME, "mac": MY_MAC, "gateway": ROUTER,
+                   "trimmed": False, "link": "cable"}
+        with no_sleep(), mock.patch.object(scanner, "find_network", return_value=network), \
+                mock.patch.object(scanner, "ping", fake_ping), mock.patch.object(scanner, "knock", fake_knock), \
+                mock.patch.object(scanner, "online", return_value=True), \
+                mock.patch.object(scanner, "neighbours", return_value=arp), mock.patch.object(scanner, "nudge"), \
+                mock.patch.object(scanner, "NameLookups", FakeLookups), mock.patch.object(Scanner, "plan_checks"):
+            sweep.run()
+        return {device["ip"]: device for device in sweep.devices}
 
     def test_who_is_found_and_how(self):
         sweep, by_ip = self.scan()
@@ -131,10 +145,64 @@ class Pipeline(unittest.TestCase):
         self.assertEqual((by_ip[NAS]["model"], by_ip[ROUTER]["model"]), ("Synology DS220+", ""))
         self.assertEqual(sweep.network["cidr"], "192.168.1.0/29")
 
-    def test_services_and_slow_web_page_recheck(self):
-        _, by_ip = self.scan()
-        self.assertEqual(by_ip[NAS]["ports"], [80, 443])
-        self.assertEqual((by_ip[PHONE]["ports"], by_ip[PHONE]["ms"]), ([62078], 4.0))
+    def test_a_scan_knocks_only_two_doors_and_only_where_ping_got_no_answer(self):
+        knocked = []
+
+        def knock(ip, port, timeout=0.6):
+            knocked.append((ip, port))
+            return fake_knock(ip, port, timeout)
+        _, by_ip = self.scan(knock=knock)
+        self.assertTrue(knocked)
+        self.assertEqual({port for _, port in knocked}, set(scanner.QUICK_PORTS))
+        self.assertFalse({ip for ip, _ in knocked} & {ROUTER, NAS, ME})     # they answered ping
+        self.assertEqual((by_ip[PHONE]["ports"], by_ip[PHONE]["ms"], by_ip[NAS]["ports"]), ([62078], 4.0, []))
+
+    def test_a_port_check_knocks_one_port_at_a_time_and_is_remembered(self):
+        sweep, _ = self.scan()
+        net, key, knocked = sweep.network["id"], "00:11:32:d4:90:6a", []
+
+        def knock(ip, port, timeout):
+            knocked.append(port)
+            return fake_knock(ip, port, 2)
+        sweep.checking[key] = [0, len(scanner.SERVICES)]
+        with mock.patch.object(scanner, "knock", knock), no_sleep() as slept:
+            sweep._check_one(net, key, NAS)
+        self.assertEqual(knocked, list(scanner.SERVICES))
+        self.assertEqual([c.args for c in slept.call_args_list], [(scanner.PORT_GAP,)] * (len(scanner.SERVICES) - 1))
+        self.assertEqual(sweep.checking, {})
+        self.assertEqual(sweep.store.get(key)["ports"], [80, 443])
+        shown = next(d for d in sweep.snapshot()["devices"] if d["ip"] == NAS)
+        self.assertEqual(([s["port"] for s in shown["services"]], shown["checking"], bool(shown["checked"])), ([80, 443], None, True))
+        self.assertEqual(self.rescan(sweep)[NAS]["ports"], [80, 443])       # later scans keep what the check found
+
+    def test_checks_run_on_their_own_only_where_port_checks_are_on_and_due(self):
+        sweep, _ = self.scan()
+        net = sweep.network["id"]
+        self.assertTrue(sweep.store.port_checks(net))                       # the first network: on
+        sweep.store.checked(net, "00:11:32:d4:90:6a", [80], time.time())    # checked just now: not due
+        with mock.patch.object(sweep, "check_services") as check:
+            sweep.plan_checks()
+        due = check.call_args.args[0]
+        self.assertIn("f6:1b:2c:9d:40:7e", due)
+        self.assertNotIn("00:11:32:d4:90:6a", due)
+        self.assertNotIn(MY_MAC, due)
+        sweep.store.set_networks([net], {"ports": False})
+        with mock.patch.object(sweep, "check_services") as check:
+            sweep.plan_checks()
+        check.assert_not_called()
+
+    def test_check_services_only_for_present_devices_and_once_at_a_time(self):
+        sweep, _ = self.scan()
+        for bad in (["nowhere"], [MY_MAC]):                                 # unknown, or this computer
+            with self.assertRaises(ValueError):
+                sweep.check_services(bad)
+        sweep.checking["00:11:32:d4:90:6a"] = [3, 15]
+        with mock.patch.object(scanner.threading, "Thread") as thread:
+            sweep.check_services(["00:11:32:d4:90:6a"])                     # running already: not again
+            thread.assert_not_called()
+            sweep.check_services(["f6:1b:2c:9d:40:7e"])
+            self.assertEqual(thread.call_args.kwargs["args"][1], {"f6:1b:2c:9d:40:7e": PHONE})
+        self.assertEqual(sweep.checking["f6:1b:2c:9d:40:7e"], [0, len(scanner.SERVICES)])
 
     def test_results_reach_the_store_and_snapshot(self):
         sweep, _ = self.scan()

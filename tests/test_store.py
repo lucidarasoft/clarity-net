@@ -145,6 +145,22 @@ class Scans(unittest.TestCase):
         store.set_networks(["a", "b", "a"], {"forget": True})               # an id sent twice counts once
         self.assertEqual(set(store.networks), {"c", "here"})
 
+    def test_port_checks_per_network_and_when_a_device_is_due(self):
+        store = Store(None)
+        store.seen([found(A), found(B)], T, "home", NET)
+        store.seen([found(A)], T + 60, "cafe", NET)
+        self.assertEqual((store.port_checks("home"), store.port_checks("cafe"), store.port_checks("nowhere")), (True, False, False))
+        self.assertEqual({row["id"]: row["ports"] for row in store.networks_list()}, {"home": True, "cafe": False})
+        store.set_networks(["cafe"], {"ports": True})
+        self.assertTrue(store.port_checks("cafe"))
+        self.assertEqual(store.due([A], T + 60), [A])                         # never checked
+        store.checked("cafe", A, [443, 80], T + 60)
+        self.assertEqual((store.get(A)["ports"], store.get(A)["ports_at"]), ([80, 443], T + 60))
+        self.assertEqual(store.due([A], T + 3600), [])                        # checked an hour ago
+        self.assertEqual(store.due([A], T + 60 + 86400), [A])                 # a day later: again
+        self.assertNotIn("ports", store.networks["home"]["devices"][A])       # each network keeps its own
+        store.checked("nowhere", A, [80], T)                                  # a network forgotten meanwhile: nothing breaks
+
     def test_new_networks_ask_alert_or_stay_quiet(self):
         store = Store(None)
         store.configure({"new_net": "loud"})                                 # not a choice: ignored

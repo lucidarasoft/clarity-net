@@ -52,6 +52,9 @@
 .nets-top{position:sticky;top:0;z-index:2;display:grid;gap:10px;margin:0 -20px;padding:14px 20px 10px;background:var(--panel)}
 .nets-top:has(> :not([hidden])){border-bottom:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
 .nets-find{max-width:none}
+.nets-legend{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;margin:-2px 0 0;color:var(--muted);font-size:12px}
+.nets-legend span{display:inline-flex;align-items:center;gap:5px}
+.nets-legend .info{margin-left:-6px}
 .seg.nets-seg button{flex:1;justify-content:center;height:32px;padding:0 8px}
 .nets .alerts-note{margin:12px 0 2px}
 .nets-list{display:grid;gap:0;margin:6px -8px 0;padding:0;list-style:none}
