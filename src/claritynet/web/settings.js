@@ -31,7 +31,7 @@ function closeSettings() {
 
 const choice = (name, options, current) => `<div class="seg" role="group">${options.map(([value, label]) =>
   `<button type="button" data-set="${name}" data-value="${value}" aria-pressed="${String(value) === String(current)}">${label}</button>`).join("")}</div>`;
-const setRow = (label, tipKey, control, note) => `<div class="set-row"><div><b>${label}${tipKey ? info(tipKey) : ""}</b>${note ? `<small>${note}</small>` : ""}</div>${control}</div>`;
+const setRow = (label, tipKey, control, note, cls) => `<div class="set-row${cls ? " " + cls : ""}"><div><b>${label}${tipKey ? info(tipKey) : ""}</b>${note ? `<small>${note}</small>` : ""}</div>${control}</div>`;
 const setSwitch = (name, on) => `<button class="switch" type="button" role="switch" data-set="${name}" aria-checked="${!!on}" aria-label="${name}"><span class="track"><span class="thumb"></span></span></button>`;
 
 const INTERNET = [["", "Off"], ["1.1.1.1", "Cloudflare"], ["8.8.8.8", "Google"]];      // another address comes from --internet
@@ -53,16 +53,15 @@ function aboutCard() {
 function renderSettings() {
   if (!S) return;
   if (netPage) return renderNets();        // the main page is drawn again on the way back
-  const c = cfg(), data = S.data || {}, away = (S.devices || []).filter(d => d.away).length;
+  const c = cfg(), nets = S.networks || [], data = S.data || {}, away = (S.devices || []).filter(d => d.away).length;
   const size = data.bytes ? (data.bytes < 1048576 ? Math.max(1, Math.round(data.bytes / 1024)) + " KB" : (data.bytes / 1048576).toFixed(1) + " MB") : "";
   const clear = (what, label, danger) => `<button class="btn sm${danger ? " warn" : ""}" type="button" data-clear="${what}">${label}</button>`;
   const sections = [
     !SNAPSHOT && ["Scanning",
-      setRow("Background scan", "background", choice("every", [[0, "Off"], [60, "1 min"], [300, "5 min"], [900, "15 min"]], c.every))
-      + setRow("Desktop alerts", "alerts", setSwitch("notify", c.notify))],
+      setRow("Background scan", "background", choice("every", [[0, "Off"], [60, "1 min"], [300, "5 min"], [900, "15 min"]], c.every))],
+    !SNAPSHOT && ["Alerts", alertRows(c)],
     !SNAPSHOT && ["Networks",
-      setRow("Alerts on new networks", "newnets", choice("new_net", [["ask", "Ask"], ["on", "On"], ["off", "Off"]], c.new_net || "ask"))
-      + setRow("Your networks", "netmanage", `<button class="btn sm" type="button" data-set="nets">Manage${I.next}</button>`, networksNote())],
+      setRow("Your networks", "netmanage", `<button class="btn sm" type="button" data-set="nets">Manage${I.next}</button>`, `${nets.length} ${plural(nets.length, "network", "networks")}`)],
     ["Appearance", setRow("Theme", "", choice("theme", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], theme))],
     !SNAPSHOT && ["Internet", setRow("Internet check", "internet", choice("internet", internetChoices(c.internet || ""), c.internet || ""), internetNote())],
     !SNAPSHOT && ["System",
@@ -171,9 +170,13 @@ const quietable = () => (S.networks || []).filter(n => !n.connected && n.alerts)
 const oldNetworks = () => (S.networks || []).filter(n => !n.connected && Date.now() / 1000 - (n.last_seen || 0) > OLD_DAYS * DAY);
 const netsFocus = () => !$("nets-find").hidden && finePointer ? $("nets-q") : $("set-back");
 
-function networksNote() {
+/* Alerts, all in one place: the switch first; only while it is on, the choices that depend on it (what new
+   networks do, and which networks alert), so nothing on screen says "on" while alerts are off. */
+function alertRows(c) {
   const nets = S.networks || [], on = nets.filter(n => n.alerts).length;
-  return `${nets.length} ${plural(nets.length, "network", "networks")}` + (!cfg().notify ? ", desktop alerts off" : nets.length > 1 ? `, alerts from ${on}` : "");
+  return setRow("Desktop alerts", "alerts", setSwitch("notify", c.notify))
+    + (c.notify ? setRow("New networks", "newnets", choice("new_net", [["ask", "Ask"], ["on", "On"], ["off", "Off"]], c.new_net || "ask"), "When this computer joins one", "sub")
+      + (nets.length > 1 ? setRow("Networks that alert", "netbells", `<button class="btn sm" type="button" data-set="nets">Choose${I.next}</button>`, `${on} of ${nets.length}`, "sub") : "") : "");
 }
 
 /* Slide to the Networks page or back. `instant`: no slide (opening Settings straight on a page). */
@@ -205,12 +208,14 @@ function showNetsPage(on, instant) {
 function renderNets() {
   const nets = S.networks || [], many = nets.length > NET_MENU_ROWS, q = netQuery.trim().toLowerCase();
   $("nets-find").hidden = !many;
+  const bells = hasBells();
+  if (!bells && netFilter === "on") netFilter = "all";
   $("nets-seg").hidden = nets.length < 2;
   const counts = {all: nets.length, on: nets.filter(n => n.alerts).length, past: nets.filter(n => !n.connected).length};
-  morphHTML($("nets-seg"), [["all", "All"], ["on", "Alerts on"], ["past", "Past"]].map(([value, label]) =>
+  morphHTML($("nets-seg"), [["all", "All"], bells && ["on", "Alerts on"], ["past", "Past"]].filter(Boolean).map(([value, label]) =>
     `<button type="button" data-filter="${value}" aria-pressed="${netFilter === value}">${label}<i>${counts[value]}</i></button>`).join(""));
-  setHTML($("nets-legend"), `<span>${I.door}Port checks</span>${nets.length > 1 ? `<span>${I.bellSm}Alerts</span>` : ""}${info("portchecks")}`);
-  alertsNote($("nets-hint"), $("nets-body"));
+  setHTML($("nets-legend"), `<span>${I.door}Port checks${info("portchecks")}</span>` + (bells ? `<span>${I.bellSm}Alerts${info("netbells")}</span>` : ""));
+  alertsNote($("nets-hint"));
 
   const list = nets.filter(n => (netFilter === "all" || (netFilter === "on" ? n.alerts : !n.connected)) && netMatch(n, q));
   const shown = list.slice(0, netShow);
@@ -223,7 +228,7 @@ function renderNets() {
   $("nets-more").hidden = !more;
   if (more) setHTML($("nets-more"), `<span>${shown.length} of ${list.length}</span><button class="btn sm" type="button" data-more>Show ${Math.min(NET_PAGE, more)} more</button>`);
 
-  const quiet = quietable().length, old = oldNetworks().length;
+  const quiet = bells ? quietable().length : 0, old = oldNetworks().length;
   $("nets-bulk").hidden = !quiet && !old;
   setHTML($("nets-bulk"), `<h3>Clean up</h3>`
     + (quiet ? setRow("Quiet all past networks", "netquiet", '<button class="btn sm" type="button" data-bulk="quiet">Quiet</button>', `${quiet} past ${plural(quiet, "network has", "networks have")} alerts on`) : "")

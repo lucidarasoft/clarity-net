@@ -70,18 +70,15 @@ svg.i{display:block;flex:none}
 /* the bell: alerts on (filled, warm) or off (muted, struck); always shown, it is the row's state */
 .bell{display:grid;flex:none;place-items:center;width:30px;height:30px;margin-right:6px;padding:0;border:0;border-radius:9px;background:none;color:var(--muted);cursor:pointer;transition:background-color .2s,color .2s}
 .bell:hover,.bell:focus-visible{background:var(--panel);color:var(--ink)}
-.bell.on{background:color-mix(in srgb,var(--accent) 13%,transparent);color:var(--accent)}
-.bell.on svg path{fill:color-mix(in srgb,var(--accent) 30%,transparent)}
-.bell.on:hover{background:color-mix(in srgb,var(--accent) 22%,transparent)}
+.bell.on{background:color-mix(in srgb,var(--navy) 13%,transparent);color:var(--navy)}     /* on: calm, never a warning colour */
+.bell.on svg path{fill:color-mix(in srgb,var(--navy) 25%,transparent)}
+.bell.on:hover{background:color-mix(in srgb,var(--navy) 22%,transparent)}
 .bell svg{transform-origin:50% 15%}
-/* Desktop alerts off: the bells keep their choice but look at rest, and a note over the rows says why */
-.alerts-off [data-bell].on{background:var(--card);color:var(--muted)}
-.alerts-off [data-bell].on svg path{fill:none}
-/* the door: port checks on this network (calm navy: a matter of trust, not of noise) */
-.bell.door.on{background:color-mix(in srgb,var(--navy) 13%,transparent);color:var(--navy)}
+/* Desktop alerts off: no bells, and a note over the rows says why */
+/* the door: port checks on this network, drawn in the same calm way as a bell */
 .bell.door.on svg path{fill:none}
-.bell.door.on:hover{background:color-mix(in srgb,var(--navy) 22%,transparent)}
 .nm-row .bell.door{margin-right:0}
+.nm-row .bell.door:last-child{margin-right:6px}
 .alerts-note{display:flex;align-items:center;gap:10px;padding:8px 8px 8px 11px;border-radius:11px;background:color-mix(in srgb,var(--star-a) 11%,var(--bg));font-size:13px;animation:rise .35s var(--ease)}
 .alerts-note p{display:grid;flex:1;gap:1px;min-width:0;margin:0}
 .alerts-note b{font-weight:600}

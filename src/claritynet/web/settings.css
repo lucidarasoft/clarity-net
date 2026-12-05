@@ -29,6 +29,9 @@
 .set-row.flash::after{content:"";position:absolute;inset:0 -10px;z-index:-1;border-radius:12px;opacity:0;pointer-events:none;background:color-mix(in srgb,var(--star-a) 13%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--star-a) 40%,transparent);animation:flash 2s var(--ease) .45s}
 .set-row b{display:flex;align-items:center;font-weight:500;font-size:14px}
 .set-row .btn svg{margin-right:-6px;color:var(--muted)}
+/* a choice that only applies while the switch above is on: set in, and it rises in when it appears */
+.set-row.sub{margin-left:14px;padding-left:12px;border-left:2px solid var(--line);animation:rise .35s var(--ease)}
+.set-row.sub+.set-row.sub{border-top:0}
 .set-row small{display:block;margin-top:2px;color:var(--muted);font-size:12.5px}
 .set-row .seg{flex:none}
 .set-row .seg button{height:30px;padding:0 10px}
@@ -54,7 +57,7 @@
 .nets-find{max-width:none}
 .nets-legend{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;margin:-2px 0 0;color:var(--muted);font-size:12px}
 .nets-legend span{display:inline-flex;align-items:center;gap:5px}
-.nets-legend .info{margin-left:-6px}
+.nets-legend .info{margin-left:0}
 .seg.nets-seg button{flex:1;justify-content:center;height:32px;padding:0 8px}
 .nets .alerts-note{margin:12px 0 2px}
 .nets-list{display:grid;gap:0;margin:6px -8px 0;padding:0;list-style:none}

@@ -51,10 +51,11 @@ function networkChip() {
 }
 
 /* One network as a row, in the menu and in Settings > Networks: open it, its bell, rename, forget (past ones only),
-   and on the page its port checks (the door). The bell shows only with two or more networks: with one, the
-   Desktop alerts switch alone decides. */
+   and on the page its port checks (the door). Bells show only while Desktop alerts is on, and with two or more
+   networks (with one, the Desktop alerts switch alone decides). */
+const hasBells = () => !!cfg().notify && S.networks.length > 1;
 function networkRow(n, inMenu) {
-  const id = esc(n.id), name = esc(n.name), many = S.networks.length > 1;
+  const id = esc(n.id), name = esc(n.name);
   const status = (n.connected ? '<i class="dot on"></i>Connected' : "Last seen " + esc(ago(n.last_seen))) + ` · ${n.devices} ${plural(n.devices, "device", "devices")}`;
   return `<${inMenu ? "div" : "li"} class="nm-row${n.id === S.viewing ? " on" : ""}" data-row="${id}" data-key="${id}">
     <button class="nm-pick" type="button"${inMenu ? ` role="menuitemradio" aria-checked="${n.id === S.viewing}"` : ""} data-net="${id}" title="${name}${n.cidr ? " · " + esc(n.cidr) : ""}">
@@ -63,7 +64,7 @@ function networkRow(n, inMenu) {
     ${n.connected ? "" : `<button class="nm-act nm-forget" type="button" data-forget="${id}" aria-label="Forget ${name}" title="Forget this network">${I.trash}</button>`}
     ${inMenu ? "" : `<button class="bell door${n.ports ? " on" : ""}" type="button" data-ports="${id}" aria-pressed="${n.ports}" aria-label="Port checks on ${name}"
       title="${n.ports ? "Port checks on. Click to turn off" : "Port checks off. Click to turn on"}">${n.ports ? I.door : I.dooroff}</button>`}
-    ${many ? `<button class="bell${n.alerts ? " on" : ""}" type="button" data-bell="${id}" aria-pressed="${n.alerts}" aria-label="Desktop alerts from ${name}"
+    ${hasBells() ? `<button class="bell${n.alerts ? " on" : ""}" type="button" data-bell="${id}" aria-pressed="${n.alerts}" aria-label="Desktop alerts from ${name}"
       title="${n.alerts ? "Alerts on. Click to turn off" : "Alerts off. Click to turn on"}">${n.alerts ? I.bellSm : I.bellOffSm}</button>` : ""}</${inMenu ? "div" : "li"}>`;
 }
 
@@ -74,7 +75,7 @@ function networkMenu() {
       + (many ? `<label class="search nm-search"><span class="sr">Find a network</span><input id="nm-q" type="search" placeholder="Find a network" autocomplete="off" spellcheck="false" data-autofocus>${I.search}</label>` : "")
       + `<div class="alerts-note" hidden></div><div class="nm-list"></div><button class="nm-manage" type="button" role="menuitem" data-manage></button>`;
   }
-  alertsNote(menu.querySelector(".alerts-note"), menu);
+  alertsNote(menu.querySelector(".alerts-note"));
   const q = many ? $("nm-q").value.trim().toLowerCase() : "", found = S.networks.filter(n => netMatch(n, q));
   let rows = found.slice(0, NET_MENU_ROWS);                 // the connected one first, then the most recent
   const viewing = found.find(n => n.id === S.viewing);
@@ -83,25 +84,22 @@ function networkMenu() {
   setHTML(menu.querySelector(".nm-manage"), `${I.sliders}<span>Manage networks</span><small>${q && found.length > rows.length ? `${found.length - rows.length} more` : S.networks.length}</small>`);
 }
 
-/* While Desktop alerts are off: a note that says so, with "Turn on", over the network rows (menu and Settings >
-   Networks), and the bells at rest. Only with two or more networks, when there are bells. */
-function alertsNote(note, box) {
+/* While Desktop alerts are off there are no bells: a note over the network rows (menu and Settings > Networks)
+   says why, with "Turn on". Only with two or more networks, where there would be bells. */
+function alertsNote(note) {
   const off = !cfg().notify && S.networks.length > 1;
   note.hidden = !off;
-  box.classList.toggle("alerts-off", off);
-  if (off) setHTML(note, `<span class="an-ico">${I.bellOffSm}</span><p><b>Desktop alerts are off</b><small>Turning on a bell turns them on too.</small></p>
+  if (off) setHTML(note, `<span class="an-ico">${I.bellOffSm}</span><p><b>Desktop alerts are off</b><small>Turn them on to choose which networks alert.</small></p>
     <button class="btn sm" type="button" data-notify>Turn on</button>`);
 }
 const alertsOn = () => change("/api/settings", {notify: true}, "Desktop alerts on");
 
-/* The bell: alerts on or off for one network. Turning one on while Desktop alerts are off turns those on too:
-   that is what the person asked for. Turning one on rings it once. */
+/* The bell: alerts on or off for one network. Turning them on rings it once. */
 async function ringBell(id) {
   const n = networkOf(id);
   if (!n) return;
-  const on = !n.alerts, wake = on && !cfg().notify;
-  await change("/api/network", {id, alerts: on}, wake ? "" : `Alerts ${on ? "on" : "off"} for ${n.name}`);
-  if (wake) await change("/api/settings", {notify: true}, `Alerts on for ${n.name}. Desktop alerts are on too`);
+  const on = !n.alerts;
+  await change("/api/network", {id, alerts: on}, `Alerts ${on ? "on" : "off"} for ${n.name}`);
   if (on && !calm) document.querySelectorAll(`[data-bell="${CSS.escape(id)}"] svg`).forEach(svg => svg.animate(
     [{transform: "rotate(0)"}, {transform: "rotate(16deg)"}, {transform: "rotate(-12deg)"}, {transform: "rotate(6deg)"}, {transform: "rotate(0)"}],
     {duration: 650, easing: "ease-out"}));
