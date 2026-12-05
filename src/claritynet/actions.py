@@ -18,16 +18,16 @@ DEFAULT_PORT = 8765                               # the dashboard's usual port (
 
 
 def probe(ip, rounds=3):
-    """Check one device right now, a few times: a ping, or when it ignores pings, a knock on a
-    port that phones, web pages and file sharing listen on."""
+    """Check one device right now, a few times: a ping, or when it ignores pings, a knock on one port that
+    phones or web pages listen on (a different one each try, never a burst)."""
     results = []
-    for _ in range(rounds):
+    for tried in range(rounds):
         reply = ping(ip)
         if reply:
             results.append({"ms": reply[0], "how": "ping"})
             continue
-        took = next((ms for state, ms in (knock(ip, port, timeout=0.35) for port in (62078, 80, 443)) if state), None)
-        results.append({"ms": took, "how": "port" if took is not None else ""})
+        state, took = knock(ip, (62078, 80, 443)[tried % 3], timeout=0.35)
+        results.append({"ms": took, "how": "port"} if state else {"ms": None, "how": ""})
     return results
 
 

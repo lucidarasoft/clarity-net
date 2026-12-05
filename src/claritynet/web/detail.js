@@ -44,7 +44,8 @@ function detailHTML(d) {
   const hist = d.history || [];
   const pts = hist.filter(x => x[1] != null).map(x => x[1]);
   const rate = hist.length ? Math.round(100 * pts.length / hist.length) + "%" : "None";
-  const services = (d.self || d.away ? [] : d.services || []).filter(svc => svc.port !== 22).map(svc => `<span class="tag" title="Port ${esc(svc.port)}">${esc(svc.label)}</span>`);
+  const listed = d.self || d.away ? [] : d.services || [], plain = listed.filter(svc => svc.port !== 22);   // SSH has its own line
+  const services = (plain.length ? plain : listed).map(svc => `<span class="tag" title="Port ${esc(svc.port)}">${esc(svc.label)}</span>`);
   const identity = kv([
     ["IP address", `<span>${esc(d.ip || "Unknown")}</span>${copyBtn(d.ip, "IP address")}`],
     ["Hardware", `<span>${esc(d.mac || "Unknown")}</span>${copyBtn(d.mac, "hardware address")}`],
@@ -54,7 +55,7 @@ function detailHTML(d) {
     d.model && ["Model", `<span title="${esc(d.model)}">${esc(d.model)}</span>`],
     !d.self && ["System", `<span>${d.system ? esc(d.system) : "Unknown"}</span>`, d.system ? (d.system_said ? "system_said" : "system") : ""],
     ports.has(22) && ["Remote login", `<span>ssh ${esc(d.ip)}</span>${copyBtn("ssh " + d.ip, "login command")}`, "ssh"],
-    services.length && ["Services", `<span class="tags">${services.join("")}</span>`],
+    !d.self && !d.away ? ["Services", servicesLine(d, services, ro), "services"] : ro && services.length && ["Services", `<span class="tags">${services.join("")}</span>`],
   ]);
   const answer = d.away ? "None" : d.via === "ping" ? "Ping" : d.via === "tcp" ? "Port" : d.via === "mdns" ? "Name" : "None";
   const activity = kv([
@@ -156,4 +157,18 @@ function announce() {
   if (!joined.length) return;
   const names = joined.map(d => d.name).join(", ");
   toast(joined.length === 1 ? "New device: " + names : `${joined.length} new devices`);
+}
+
+/* Services: what a port check found, and when; the check running (with its progress); or not checked yet,
+   with a button to check this one device now (slowly, in the background). */
+function servicesLine(d, tags, ro) {
+  if (d.checking) {
+    const [done, of] = d.checking;
+    return `<div class="svc"><span class="svc-busy"><i class="spin"></i>Checking · ${done} of ${of}</span>
+      <i class="svc-bar"><b style="transform:scaleX(${(done / of).toFixed(3)})"></b></i></div>`;
+  }
+  if (!d.checked) return ro ? "<span>Not checked</span>"
+    : '<div class="svc row"><span class="svc-none">Not checked</span><button class="btn sm" type="button" data-act="services">Check services</button></div>';
+  return `<div class="svc">${tags.length ? `<span class="tags">${tags.join("")}</span>` : "<span>None found</span>"}
+    <small class="svc-meta">Checked ${esc(ago(d.checked))}${ro ? "" : ' · <button class="link" type="button" data-act="services">Check again</button>'}</small></div>`;
 }

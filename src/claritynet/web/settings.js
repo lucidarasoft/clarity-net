@@ -81,8 +81,8 @@ function renderSettings() {
           <button class="copy" type="button" data-copy="${esc(data.path)}" aria-label="Copy file location" title="Copy">${I.copy}</button></div>` : "")],
     ["About", aboutCard()],
   ].filter(Boolean);
-  patchList($("set-body"), sections.map(([title, body], i) => ({key: title,       // each section updates on its own
-    html: `<section class="set-sec" data-key="${title}" style="--i:${i}"><h3>${title}</h3>${body}</section>`})));
+  patchList($("set-body"), sections.map(([title, body], i) => ({key: title,       // each section updates on its own, controls in place
+    html: `<section class="set-sec" data-key="${title}" style="--i:${i}"><h3>${title}</h3>${body}</section>`})), true);
 }
 
 /* First run only: one button to keep watching (a scan every 5 minutes, and start at sign-in), so alerts and
@@ -207,17 +207,14 @@ function renderNets() {
   $("nets-find").hidden = !many;
   $("nets-seg").hidden = nets.length < 2;
   const counts = {all: nets.length, on: nets.filter(n => n.alerts).length, past: nets.filter(n => !n.connected).length};
-  setHTML($("nets-seg"), [["all", "All"], ["on", "Alerts on"], ["past", "Past"]].map(([value, label]) =>
+  morphHTML($("nets-seg"), [["all", "All"], ["on", "Alerts on"], ["past", "Past"]].map(([value, label]) =>
     `<button type="button" data-filter="${value}" aria-pressed="${netFilter === value}">${label}<i>${counts[value]}</i></button>`).join(""));
-  const off = !cfg().notify && nets.length > 1;
-  $("nets-hint").hidden = !off;
-  $("nets-body").classList.toggle("alerts-off", off);
-  if (off) setHTML($("nets-hint"), `<span class="nh-ico">${I.belloff}</span><p>Desktop alerts are off, so no network sends them.</p>
-    <button class="btn sm" type="button" data-notify>Turn on</button>`);
+  setHTML($("nets-legend"), `<span>${I.door}Port checks</span>${nets.length > 1 ? `<span>${I.bellSm}Alerts</span>` : ""}${info("portchecks")}`);
+  alertsNote($("nets-hint"), $("nets-body"));
 
   const list = nets.filter(n => (netFilter === "all" || (netFilter === "on" ? n.alerts : !n.connected)) && netMatch(n, q));
   const shown = list.slice(0, netShow);
-  if (!typingName()) patchList($("nets-list"), shown.map(n => ({key: n.id, html: networkRow(n, false)})));
+  if (!typingName()) patchList($("nets-list"), shown.map(n => ({key: n.id, html: networkRow(n, false)})), true);
   $("nets-empty").hidden = list.length > 0;
   if (!list.length) setHTML($("nets-empty"), q ? `<p>No networks match <b>${esc(netQuery.trim())}</b>.</p><button class="btn sm" type="button" data-clear-q>Clear search</button>`
     : netFilter === "on" ? `<p>No network sends alerts.</p><small>Click a bell to turn alerts on.</small>`
@@ -244,16 +241,17 @@ $("nets-body").addEventListener("input", event => {
 $("nets-body").addEventListener("click", event => {
   const t = event.target;
   if (t.closest(".nm-input")) return;
-  const bell = t.closest("[data-bell]"), rename = t.closest("[data-rename]"), forget = t.closest("[data-forget]"),
+  const bell = t.closest("[data-bell]"), door = t.closest("[data-ports]"), rename = t.closest("[data-rename]"), forget = t.closest("[data-forget]"),
         pick = t.closest("[data-net]"), filter = t.closest("[data-filter]"), bulk = t.closest("[data-bulk]");
   if (bell) ringBell(bell.dataset.bell);
+  else if (door) togglePorts(door.dataset.ports);
   else if (rename) renameInPlace(rename.dataset.rename, $("nets-list"), renderNets);
   else if (forget) forgetNetwork(forget);
   else if (pick) { closeSettings(); if (pick.dataset.net !== S.viewing) showNetwork(pick.dataset.net); }
   else if (filter) { netFilter = filter.dataset.filter; netShow = NET_PAGE; renderNets(); }
   else if (t.closest("[data-more]")) { netShow += NET_PAGE; renderNets(); }
   else if (t.closest("[data-clear-q]")) { $("nets-q").value = netQuery = ""; renderNets(); $("nets-q").focus(); }
-  else if (t.closest("[data-notify]")) change("/api/settings", {notify: true}, "Desktop alerts on");
+  else if (t.closest("[data-notify]")) alertsOn();
   else if (bulk) {
     if (!bulk.dataset.sure) return sure(bulk, "Click again");
     const ids = (bulk.dataset.bulk === "quiet" ? quietable() : oldNetworks()).map(n => n.id), count = `${ids.length} ${plural(ids.length, "network", "networks")}`;

@@ -46,11 +46,11 @@ svg.i{display:block;flex:none}
 .netchip svg{width:15px;height:15px;color:var(--muted);transition:transform .25s var(--ease)}
 .netchip[aria-expanded=true] svg{transform:rotate(180deg)}
 .netchip.past{border-style:dashed}
-.net-menu{left:0;right:auto;width:340px;max-height:min(640px,calc(100dvh - 80px));overflow-y:auto;overscroll-behavior:contain;transform-origin:top left;letter-spacing:0;text-transform:none;font-weight:400;color:var(--ink)}
+.net-menu{left:0;right:auto;width:360px;max-height:min(640px,calc(100dvh - 80px));overflow-y:auto;overscroll-behavior:contain;transform-origin:top left;letter-spacing:0;text-transform:none;font-weight:400;color:var(--ink)}
 .nm-head{display:flex;align-items:center;gap:6px;margin:4px 8px 6px;font:600 11.5px/1.2 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .nm-row{position:relative;display:flex;align-items:center;gap:2px;border-radius:8px}
 .nm-row.on,.nm-row:hover{background:var(--card)}
-.nm-pick,.menu .nm-pick{display:flex;flex:1;align-items:center;gap:10px;min-width:0;height:auto;min-height:50px;padding:7px 10px;background:none}
+.nm-pick,.menu .nm-pick{display:flex;flex:1;align-items:center;gap:10px;min-width:0;height:auto;min-height:44px;padding:5px 8px;background:none}
 .nm-act{display:grid;flex:none;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:7px;background:none;color:var(--muted);cursor:pointer;
   opacity:0;transition:opacity .15s,background-color .15s,color .15s}
 .nm-act:last-child{margin-right:6px}
@@ -61,19 +61,36 @@ svg.i{display:block;flex:none}
 .nm-input{width:100%;height:26px;margin:0;padding:0 6px;border:1px solid var(--navy);border-radius:6px;background:var(--panel);font-weight:600;font-size:14px}
 .nm-input:focus{outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--navy) 22%,transparent)}
 @media (hover:none){.nm-act{opacity:1}}
-.nm-ico{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:9px;background:var(--card);color:var(--muted)}
-.nm-ico svg{width:18px;height:18px}
+.nm-ico{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:8px;background:var(--card);color:var(--muted)}
+.nm-ico svg{width:17px;height:17px}
 .nm-row.on .nm-ico{background:color-mix(in srgb,var(--navy) 14%,var(--card));color:var(--navy)}
-.nm-txt{display:grid;gap:3px;min-width:0;flex:1}
-.nm-txt b{overflow:hidden;font-weight:600;font-size:14px;text-overflow:ellipsis;white-space:nowrap}
-.nm-txt small,.menu .nm-txt small{display:block;overflow:hidden;margin:0;color:var(--muted);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
+.nm-txt{display:grid;gap:1px;min-width:0;flex:1}
+.nm-txt b{overflow:hidden;font-weight:600;font-size:14px;line-height:1.3;text-overflow:ellipsis;white-space:nowrap}
+.nm-txt small,.menu .nm-txt small{display:block;overflow:hidden;margin:0;color:var(--muted);font-size:12px;line-height:1.35;text-overflow:ellipsis;white-space:nowrap}
 /* the bell: alerts on (filled, warm) or off (muted, struck); always shown, it is the row's state */
-.bell{display:grid;flex:none;place-items:center;width:32px;height:32px;margin-right:6px;padding:0;border:0;border-radius:9px;background:none;color:var(--muted);cursor:pointer;transition:background-color .2s,color .2s}
+.bell{display:grid;flex:none;place-items:center;width:30px;height:30px;margin-right:6px;padding:0;border:0;border-radius:9px;background:none;color:var(--muted);cursor:pointer;transition:background-color .2s,color .2s}
 .bell:hover,.bell:focus-visible{background:var(--panel);color:var(--ink)}
 .bell.on{background:color-mix(in srgb,var(--accent) 13%,transparent);color:var(--accent)}
 .bell.on svg path{fill:color-mix(in srgb,var(--accent) 30%,transparent)}
 .bell.on:hover{background:color-mix(in srgb,var(--accent) 22%,transparent)}
 .bell svg{transform-origin:50% 15%}
+/* Desktop alerts off: the bells keep their choice but look at rest, and a note over the rows says why */
+.alerts-off [data-bell].on{background:var(--card);color:var(--muted)}
+.alerts-off [data-bell].on svg path{fill:none}
+/* the door: port checks on this network (calm navy: a matter of trust, not of noise) */
+.bell.door.on{background:color-mix(in srgb,var(--navy) 13%,transparent);color:var(--navy)}
+.bell.door.on svg path{fill:none}
+.bell.door.on:hover{background:color-mix(in srgb,var(--navy) 22%,transparent)}
+.nm-row .bell.door{margin-right:0}
+.alerts-note{display:flex;align-items:center;gap:10px;padding:8px 8px 8px 11px;border-radius:11px;background:color-mix(in srgb,var(--star-a) 11%,var(--bg));font-size:13px;animation:rise .35s var(--ease)}
+.alerts-note p{display:grid;flex:1;gap:1px;min-width:0;margin:0}
+.alerts-note b{font-weight:600}
+.alerts-note small{color:var(--muted);font-size:12px}
+.alerts-note .btn{flex:none}
+.an-ico{display:grid;color:var(--star-a)}
+.menu .alerts-note{margin:0 4px 6px}
+.menu .alerts-note .btn{height:32px;padding:0 12px}
+.menu .alerts-note small{display:none}     /* the menu says it in one line; Settings > Networks says more */
 .nm-search{display:block;max-width:none;margin:0 4px 6px}
 .nm-search input{height:36px}
 .nm-search>svg{top:9px}

@@ -205,8 +205,9 @@ try { const t = localStorage.getItem("claritynet:theme"); if (t === "dark" || t 
         <div class="nets-top">
           <label class="search nets-find" id="nets-find" hidden><span class="sr">Find a network</span><input id="nets-q" type="search" placeholder="Find a network" autocomplete="off" spellcheck="false"></label>
           <div class="seg nets-seg" id="nets-seg" role="group" aria-label="Show" hidden></div>
+          <p class="nets-legend" id="nets-legend"></p>
         </div>
-        <div class="nets-hint" id="nets-hint" hidden></div>
+        <div class="alerts-note" id="nets-hint" hidden></div>
         <ol class="nets-list" id="nets-list" aria-label="Networks"></ol>
         <div class="nets-empty" id="nets-empty" hidden></div>
         <div class="nets-more" id="nets-more" hidden></div>

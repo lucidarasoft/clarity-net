@@ -16,6 +16,8 @@ By [LucidaraSoft](https://lucidarasoft.com). *Clarity, engineered.*
   Still not sure? **Find it**: turn a device's Wi-Fi off and on, and ClarityNet points to it.
 - **A live dashboard.** Radar, device list, who is home when, insights and an activity log you can search and filter.
 - **Every network apart.** Home, office and cafe each keep their own devices, history and alerts, known by their router.
+- **Quiet on networks you visit.** ClarityNet finds devices without port checks. It checks what each device offers
+  (a web page, file sharing, printing) only on networks you trust, and slowly.
 - **Alerts.** A desktop notice when a new device joins, or a device you watch comes or goes.
 - **Easy to start.** A Windows installer, or plain Python 3.8 or newer with no other software. Windows, macOS and Linux.
 - **Works offline.** The page loads nothing from the internet. The only download is the optional
@@ -66,6 +68,9 @@ click it to open the page, right-click it to scan now or quit. A small orange do
 - **Allow it through the firewall.** If Windows or macOS asks whether Python may use the network, click
   **Allow**. That lets ClarityNet hear the names devices give when they join.
 - **Linux:** hearing those names needs administrator rights. Everything else works without them.
+- **Port checks.** To show what a device offers, ClarityNet knocks on a few well-known ports, one at a time.
+  Security software on other devices may still see this as a scan and warn its owner, so port checks are off on
+  new networks (your first network is usually home, so it starts on). Choose per network in Settings > Networks.
 - **Windows SmartScreen** may say it doesn't know the installer yet. Choose **More info**, then **Run anyway**.
   This goes away once the installer is signed.
 - **Your data** stays in `%LOCALAPPDATA%\claritynet` (Windows), `~/Library/Caches/claritynet` (macOS)
