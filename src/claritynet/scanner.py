@@ -392,6 +392,7 @@ class Scanner:
             for day in range(6, -1, -1) if midnight - day * 86400 + 9 * 3600 < now - 3 * 3600]
         self.store.devices["4e:11:9c:20:aa:01"]["group"] = "Office"
         self._demo_cafe(now, rng)
+        self._demo_trips(midnight, rng)
         self.store.events = [[round(now - 2 * 86400), "f6:1b:2c:9d:40:7e", "left"],
                              [round(now - 2 * 86400 + 5400), "f6:1b:2c:9d:40:7e", "back"],
                              [round(now - 3 * 3600), "4e:11:9c:20:aa:01", "left"],
@@ -407,12 +408,8 @@ class Scanner:
         left, back = start - 0.3 * 3600, start + 5.8 * 3600
         home = self.store.networks[DEMO[0][1]]
         home.update(name="Home", named=True)
-        home["watched"] = [[round(now - 7 * 86400), round(left)], [round(back), round(now)]]
-        for rec in home["devices"].values():          # nothing was seen at home meanwhile
-            stays = []
-            for a, b in rec.get("sessions", []):
-                stays += [[a, round(left)], [round(back), b]] if a < left and b > back else [[a, b]]
-            rec["sessions"] = stays
+        home["watched"] = [[round(now - 7 * 86400), round(now)]]
+        self._demo_away(left, back)
         arrive, depart = start, start + 5.83 * 3600
         devices = {}
         for mac, host, maker, (begin, end), extra in DEMO_CAFE:
@@ -424,6 +421,42 @@ class Scanner:
             "name": "Cafe", "named": True, "cidr": "192.168.1.0/24", "router": DEMO_CAFE[0][0], "host": "HG7.bbrouter",
             "first_seen": round(arrive), "last_seen": round(depart), "watched": [[round(arrive), round(depart)]],
             "alerts": False, "asked": True, "devices": devices, "events": []}
+
+    def _demo_away(self, left, back):
+        """This computer was away from home from `left` to `back`: home was not watched, nothing was seen there."""
+        home = self.store.networks[DEMO[0][1]]
+        for rec in [home] + list(home["devices"].values()):
+            field = "watched" if rec is home else "sessions"
+            stays = []
+            for a, b in rec.get(field, []):
+                stays += [[a, round(left)], [round(back), b]] if a < left and b > back else [[a, b]]
+            rec[field] = stays
+
+    def _demo_trips(self, midnight, rng):
+        """The places this laptop went over three months (DEMO_TRIPS), each its own network with a router,
+        a few devices and one visit, so the network menu and Settings > Networks have something to show."""
+        for number, (name, days, hours, count, alerts) in enumerate(DEMO_TRIPS):
+            arrive = midnight - days * 86400 + hours[0] * 3600
+            depart = midnight - days * 86400 + hours[1] * 3600
+            if days < 7:
+                self._demo_away(arrive, depart)
+            router = "02:5e:%02x:%02x:%02x:01" % (number, rng.randrange(256), rng.randrange(256))
+            devices = {router: dict(first_seen=round(arrive), last_seen=round(depart), ip="10.0.0.1", mac=router,
+                                    host="gateway.lan", present=False, router=True, known=True, sessions=[[round(arrive), round(depart)]]),
+                       DEMO[1][1]: dict(first_seen=round(arrive), last_seen=round(depart), ip="10.0.0.23", mac=DEMO[1][1],
+                                        host=DEMO[1][2], vendor=DEMO[1][3], present=False, self=True, sessions=[[round(arrive), round(depart)]])}
+            for _ in range(count - 1):
+                a = rng.uniform(arrive, depart - 600)
+                b = rng.uniform(a + 300, depart)
+                mac = "%02x:%02x:%02x:%02x:%02x:%02x" % (rng.choice((0x3a, 0x00, 0x8e, 0xa4)), *(rng.randrange(256) for _ in range(5)))
+                host, maker = rng.choice(DEMO_GUESTS)
+                devices[mac] = dict(first_seen=round(a), last_seen=round(b), ip=f"10.0.0.{rng.randint(30, 250)}", mac=mac,
+                                    host=host, vendor=maker, present=False, sessions=[[round(a), round(b)]],
+                                    known=rng.random() < .6)     # the rest are visitors: the first scan drops them, as it would
+            self.store.networks[router] = {
+                "name": name or f"Network {number + 3}", "named": bool(name), "cidr": "10.0.0.0/24", "router": router,
+                "host": "gateway.lan", "first_seen": round(arrive), "last_seen": round(depart),
+                "watched": [[round(arrive), round(depart)]], "alerts": alerts, "asked": True, "devices": devices, "events": []}
 
     def _demo_scan(self):
         """Made-up devices, for trying out the dashboard without touching the network."""
@@ -476,3 +509,31 @@ DEMO_CAFE = [    # the cafe: hardware address, name, maker, (arrived, left) as h
     ("ba:61:0e:93:5f:27", "", "", (19.3, 19.9), {}),
     ("12:c8:44:a7:3e:b0", "", "", (19.6, 20.2), {}),
 ]
+DEMO_TRIPS = [    # the demo's other networks: name ("" = never named), days ago, (from, to) hour of that day, devices, alerts
+    ("Office", 2, (9, 17.5), 38, True),
+    ("Co-working space", 3, (10, 15), 22, True),
+    ("Client: Harbor Clinic", 4, (13, 16), 17, False),
+    ("Airport lounge, gate B", 5, (6, 8), 31, False),
+    ("Parents' house", 6, (12, 20), 9, True),
+    ("Hotel Marina, room 412", 9, (15, 23.5), 14, False),
+    ("Train Wi-Fi", 10, (7, 9.5), 26, False),
+    ("Conference hall A", 12, (9, 18), 64, False),
+    ("Client: Riverside Logistics, 3rd floor meeting room", 14, (10, 12), 19, False),
+    ("Library", 16, (14, 18), 12, False),
+    ("Sister's flat", 18, (11, 21), 7, False),
+    ("Hotel Coral Bay", 21, (16, 23), 11, False),
+    ("Gym", 23, (6.5, 8), 6, False),
+    ("Bookshop cafe", 27, (15, 17), 10, False),
+    ("Client: Summit Engineering, lab", 33, (9, 16), 28, False),
+    ("Hospital waiting room", 38, (8, 11), 15, False),
+    ("Holiday villa", 45, (12, 22), 5, False),
+    ("Client: Greenfield School", 52, (8, 14), 44, False),
+    ("Bus station", 58, (17, 18), 9, False),
+    ("Old office", 64, (9, 17), 33, False),
+    ("Hotel Sunrise, lobby", 71, (19, 21), 13, False),
+    ("Workshop, test bench", 79, (10, 13), 8, False),
+    ("", 85, (12, 13), 4, False),
+    ("", 88, (18, 19), 6, False),
+]
+DEMO_GUESTS = [("", ""), ("", ""), ("iPhone.local", ""), ("Galaxy-S24.lan", ""), ("", "Intel Corporate"), ("LAPTOP-8F2KQ.lan", "Dell Inc."),
+               ("", "Espressif"), ("printer.lan", "HP Inc."), ("Pixel-7.lan", ""), ("", "Apple"), ("ap-ceiling-2.lan", "Ubiquiti Inc"), ("", "")]

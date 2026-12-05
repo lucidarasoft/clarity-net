@@ -118,23 +118,26 @@ function toggleMenu(button, fill) {
   if (fill) fill();
   menu.hidden = false;
   button.setAttribute("aria-expanded", "true");
-  const first = menu.querySelector("[role=menuitemradio][aria-checked=true]") || menu.querySelector("[role^=menuitem]:not([hidden]), select");
+  const first = (finePointer && menu.querySelector("[data-autofocus]"))       // a search box: type at once (not on phones: no keyboard pop-up)
+    || menu.querySelector("[role=menuitemradio][aria-checked=true]") || menu.querySelector("[role^=menuitem]:not([hidden]), select");
   if (first) first.focus();
 }
 $("export").innerHTML = I.down;
 $("export").addEventListener("click", () => toggleMenu($("export")));
 $("net").addEventListener("click", () => toggleMenu($("net"), networkMenu));
 $("net-menu").addEventListener("click", event => {
-  const pick = event.target.closest("[data-net]"), rename = event.target.closest("[data-rename]"), forget = event.target.closest("[data-forget]");
-  if (event.target.closest(".nm-input")) return;
-  if (rename) renameInPlace(rename.dataset.rename);
-  else if (forget) {
-    if (!forget.dataset.sure) return sure(forget, "Forget?");
-    const id = forget.dataset.forget;
-    if (id === S.viewing) viewNet = "";
-    closeMenu();
-    change("/api/network", {id, forget: true}, "Network forgotten");
-  } else if (pick) { closeMenu(); if (pick.dataset.net !== S.viewing) showNetwork(pick.dataset.net); }
+  const t = event.target, pick = t.closest("[data-net]"), rename = t.closest("[data-rename]"), forget = t.closest("[data-forget]"), bell = t.closest("[data-bell]");
+  if (t.closest(".nm-input, .nm-search")) return;
+  if (bell) ringBell(bell.dataset.bell);
+  else if (rename) renameInPlace(rename.dataset.rename, $("net-menu").querySelector(".nm-list"), networkMenu);
+  else if (forget) forgetNetwork(forget);
+  else if (t.closest("[data-manage]")) { const q = $("nm-q") ? $("nm-q").value : ""; closeMenu(); openSettings(true, q); }
+  else if (pick) { closeMenu(); if (pick.dataset.net !== S.viewing) showNetwork(pick.dataset.net); }
+});
+$("net-menu").addEventListener("input", event => { if (event.target.id === "nm-q") networkMenu(); });
+$("net-menu").addEventListener("keydown", event => {           // Enter in the search box opens the first match
+  const first = event.key === "Enter" && event.target.id === "nm-q" && $("net-menu").querySelector(".nm-list [data-net]");
+  if (first) { event.preventDefault(); first.click(); }
 });
 $("net-on").addEventListener("click", () => change("/api/network", {id: S.viewing, alerts: true}, "Alerts on for this network"));
 $("net-off").addEventListener("click", () => change("/api/network", {id: S.viewing, alerts: false}));
@@ -178,6 +181,11 @@ document.addEventListener("keydown", event => {
   const typing = event.target.matches("input, textarea, select");
   if (event.key === "Escape") {
     hideTip();
+    if (settingsOpen && netPage && !event.target.closest(".menu")) {     // Settings > Networks: clear the search, then go back
+      if (event.target.id === "nets-q" && event.target.value) { event.target.value = netQuery = ""; renderNets(); }
+      else showNetsPage(false);
+      return;
+    }
     closeMenu();
     closeSettings();
     closeWho();

@@ -118,18 +118,44 @@ class Scans(unittest.TestCase):
         store = Store(None)
         store.seen([found(A)], T, "net-a", NET)
         store.seen([found(B)], T + 60, "net-b", NET)
-        store.set_network("net-a", {"name": "  Home  ", "alerts": False})
+        store.set_networks(["net-a"], {"name": "  Home  ", "alerts": False})
         self.assertEqual((store.networks["net-a"]["name"], store.networks["net-a"]["alerts"]), ("Home", False))
-        store.set_network("net-b", {"alerts": True})
+        store.set_networks(["net-b"], {"alerts": True})
         self.assertTrue(store.alerts_on() and store.networks["net-b"]["asked"])
-        for bad in (("net-b", {"forget": True}), ("nowhere", {"name": "x"})):   # never the connected one
+        for bad in ((["net-b"], {"forget": True}), (["nowhere"], {"name": "x"}), ([], {"alerts": True})):   # never the connected one
             with self.assertRaises(ValueError):
-                store.set_network(*bad)
-        store.set_network("net-b", {"alerts": False})
+                store.set_networks(*bad)
+        store.set_networks(["net-b"], {"alerts": False})
         self.assertFalse(store.alerts_on())                                  # two networks: each one's own choice
-        store.set_network("net-a", {"forget": True})
+        store.set_networks(["net-a"], {"forget": True})
         self.assertEqual(list(store.networks), ["net-b"])
         self.assertTrue(store.alerts_on())                                   # one network: the global switch decides
+
+    def test_many_networks_change_at_once_or_not_at_all(self):
+        store = Store(None)
+        for n, net in enumerate(("a", "b", "c", "here")):
+            store.seen([found(A)], T + n * 60, net, NET)
+        store.set_networks(["a", "b", "c"], {"alerts": True})
+        self.assertEqual([store.networks[net]["alerts"] for net in "abc"], [True, True, True])
+        for bad in ((["a", "nowhere"], {"alerts": False}), (["b", "here"], {"forget": True}), (["a", "b"], {"name": "Same"})):
+            with self.assertRaises(ValueError):
+                store.set_networks(*bad)
+        self.assertEqual([store.networks[net]["alerts"] for net in "abc"], [True, True, True])   # a bad list changed nothing
+        self.assertEqual(store.networks["a"]["name"], "Network 1")
+        store.set_networks(["a", "b", "a"], {"forget": True})               # an id sent twice counts once
+        self.assertEqual(set(store.networks), {"c", "here"})
+
+    def test_new_networks_ask_alert_or_stay_quiet(self):
+        store = Store(None)
+        store.configure({"new_net": "loud"})                                 # not a choice: ignored
+        self.assertEqual(store.settings["new_net"], "ask")
+        store.seen([found(A)], T, "first", NET)
+        expected = {"ask": (False, False), "on": (True, True), "off": (False, True)}
+        for n, choice in enumerate(("ask", "on", "off")):
+            store.configure({"new_net": choice})
+            store.seen([found(A)], T + 60 * (n + 1), choice, NET)
+            self.assertEqual((store.networks[choice]["alerts"], store.networks[choice]["asked"]), expected[choice], choice)
+        self.assertEqual((store.networks["first"]["alerts"], store.networks["first"]["asked"]), (True, True))   # the first one always alerts
 
     def test_away_lists_this_network_within_keep_time(self):
         store = Store(None)
@@ -217,11 +243,11 @@ class Changes(unittest.TestCase):
 
     def test_configure_accepts_only_the_offered_choices(self):
         store = Store(None)
-        for bad in ({"every": 7}, {"every": "60"}, {"every": True}, {"keep": 99}, {"keep": 7.0}):
+        for bad in ({"every": 7}, {"every": "60"}, {"every": True}, {"keep": 99}, {"keep": 7.0}, {"new_net": True}, {"new_net": ["on"]}):
             store.configure(bad)
-        self.assertEqual(store.settings, {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": ""})
+        self.assertEqual(store.settings, {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask"})
         store.configure({"every": 300, "notify": 1, "keep": 7})
-        self.assertEqual(store.settings, {"every": 300, "notify": True, "keep": 7, "asked": True,   # a choice answers the offer
+        self.assertEqual(store.settings, {"every": 300, "notify": True, "keep": 7, "asked": True, "new_net": "ask",   # a choice answers the offer
                                           "internet": ""})
 
     def test_internet_target(self):
@@ -319,10 +345,10 @@ class File(unittest.TestCase):
     def test_save_and_load(self):
         store = Store(self.path)
         store.update("k", {"label": "NAS"})
-        store.configure({"every": 300, "keep": 99, "theme": "dark"})
+        store.configure({"every": 300, "keep": 99, "theme": "dark", "new_net": "off"})
         again = Store(self.path).load()
         self.assertEqual(again.devices["k"]["label"], "NAS")
-        self.assertEqual(again.settings, {"every": 300, "notify": False, "keep": 30, "asked": True, "internet": ""})
+        self.assertEqual(again.settings, {"every": 300, "notify": False, "keep": 30, "asked": True, "internet": "", "new_net": "off"})
         self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["version"], 2)
         again.seen([found(A)], T, NET)                                       # the first scan takes them in
         self.assertEqual(again.devices["k"]["label"], "NAS")

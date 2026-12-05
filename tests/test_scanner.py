@@ -228,13 +228,19 @@ class Runs(unittest.TestCase):
         self.assertTrue(11 <= sweep.snapshot()["internet"]["ms"] <= 19)
         self.assertEqual(len([d for d in second["devices"] if not d["away"]]), 16)          # a guest came
         self.assertIn("Guest-iPad", [d["name"] for d in second["devices"] if d["joined"]])
-        self.assertEqual([(n["name"], n["connected"]) for n in first["networks"]], [("Home", True), ("Cafe", False)])
+        self.assertEqual([(n["name"], n["connected"]) for n in first["networks"][:3]], [("Home", True), ("Cafe", False), ("Office", False)])
+        nets = first["networks"]                                           # the trips: enough to search, filter and clean up
+        self.assertGreaterEqual(len(nets), 20)
+        self.assertEqual(len({n["id"] for n in nets}), len(nets))
+        self.assertTrue(any(n["alerts"] for n in nets[1:]) and all(n["asked"] for n in nets))
+        self.assertTrue(any(time.time() - n["last_seen"] > 30 * 86400 for n in nets))
+        self.assertTrue(all(n["devices"] >= 1 for n in nets))
         cafe = sweep.snapshot(first["networks"][1]["id"])                  # a past network: its own devices, all away
         self.assertEqual(cafe["viewing"], first["networks"][1]["id"])
         self.assertEqual(len(cafe["devices"]), 9)
         self.assertTrue(all(d["away"] for d in cafe["devices"]) and cafe["events"] == [])
         self.assertEqual([d["kind"] for d in cafe["devices"] if d["name"] == "HG7"], ["router"])
-        self.assertEqual(len(first["watched"]), 2)                        # home was not watched during the cafe visit
+        self.assertEqual(len(first["watched"]), 7)                        # home was not watched during the cafe visit and the trips
         self.assertEqual(sweep.snapshot("nowhere")["viewing"], first["networks"][0]["id"])
 
 

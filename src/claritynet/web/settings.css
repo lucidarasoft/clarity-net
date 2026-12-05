@@ -8,9 +8,17 @@
 .drawer{position:fixed;top:0;right:0;bottom:0;z-index:61;display:flex;flex-direction:column;width:min(440px,100vw);border-left:1px solid var(--line);background:var(--panel);
   box-shadow:-30px 0 70px -35px rgba(0,0,0,.55);transform:translateX(104%);visibility:hidden;transition:transform .5s var(--ease),visibility 0s .5s}
 .drawer.open{transform:none;visibility:visible;transition:transform .5s var(--ease)}
-.dr-head{display:flex;align-items:center;justify-content:space-between;padding:18px 20px 14px;border-bottom:1px solid var(--line)}
-.dr-head h2{margin:0;font:600 19px/1.2 var(--sans);letter-spacing:-.02em}
-.dr-body{flex:1;overflow-y:auto;padding:4px 20px 28px;overscroll-behavior:contain}
+.dr-head{display:flex;align-items:center;gap:6px;padding:18px 20px 14px;border-bottom:1px solid var(--line)}
+.dr-head h2{flex:1;min-width:0;margin:0;font:600 19px/1.2 var(--sans);letter-spacing:-.02em}
+.dr-back{margin-left:-8px;animation:pop-in .3s var(--ease)}
+.dr-body{overflow-y:auto;padding:4px 20px 28px;overscroll-behavior:contain}
+/* two pages side by side: Settings, and Networks sliding in from the right (transform only, so it stays smooth) */
+.dr-pages{display:grid;flex:1;grid-template:minmax(0,1fr)/minmax(0,1fr);min-height:0;overflow:hidden}
+.dr-pages>.dr-body{grid-area:1/1;transition:transform .45s var(--ease),opacity .3s,visibility 0s .45s}
+#nets-body{transform:translateX(100%);visibility:hidden}
+.drawer.on-nets #set-body{transform:translateX(-22%);opacity:0;visibility:hidden}
+.drawer.on-nets #nets-body,.drawer:not(.on-nets) #set-body{transform:none;visibility:visible;transition:transform .45s var(--ease),opacity .3s}
+.drawer.still .dr-body{transition:none!important}
 .set-sec{padding:14px 0 0;border-bottom:1px solid var(--line);isolation:isolate}      /* a last row keeps equal space above and below its text */
 .set-sec:last-child{border-bottom:0}
 .drawer.anim .set-sec{animation:rise .55s var(--ease) backwards;animation-delay:calc(var(--i)*70ms + .12s)}
@@ -20,9 +28,7 @@
 /* the row a click elsewhere led to (the internet chip): a soft glow that comes and goes once */
 .set-row.flash::after{content:"";position:absolute;inset:0 -10px;z-index:-1;border-radius:12px;opacity:0;pointer-events:none;background:color-mix(in srgb,var(--star-a) 13%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--star-a) 40%,transparent);animation:flash 2s var(--ease) .45s}
 .set-row b{display:flex;align-items:center;font-weight:500;font-size:14px}
-.set-sub{margin:0 0 8px 14px;padding-left:14px;border-left:2px solid var(--line)}
-.set-sub-head{display:flex;align-items:center;gap:6px;margin:4px 0 0;color:var(--muted);font-size:12.5px}
-.set-sub .set-row{min-height:42px}
+.set-row .btn svg{margin-right:-6px;color:var(--muted)}
 .set-row small{display:block;margin-top:2px;color:var(--muted);font-size:12.5px}
 .set-row .seg{flex:none}
 .set-row .seg button{height:30px;padding:0 10px}
@@ -41,3 +47,28 @@
 .ab-by .brandlink{color:inherit;font-weight:500}
 .ab-by .brandlink:hover{color:var(--ink)}
 .ab-by .star{width:12px;height:12px;margin-right:4px}
+/* Settings > Networks */
+.nets{padding-top:0}
+.nets-top{position:sticky;top:0;z-index:2;display:grid;gap:10px;margin:0 -20px;padding:14px 20px 10px;background:var(--panel)}
+.nets-top:has(> :not([hidden])){border-bottom:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
+.nets-find{max-width:none}
+.seg.nets-seg button{flex:1;justify-content:center;height:32px;padding:0 8px}
+.nets-hint{display:flex;align-items:center;gap:10px;margin:12px 0 2px;padding:10px 10px 10px 12px;border-radius:12px;background:color-mix(in srgb,var(--star-a) 10%,var(--bg));font-size:13px;animation:rise .4s var(--ease)}
+.nets-hint p{flex:1;margin:0}
+.nh-ico{display:grid;color:var(--muted)}
+.nets-list{display:grid;gap:2px;margin:8px -8px 0;padding:0;list-style:none}
+.nets-list .nm-row{min-height:58px}
+.nets-list .nm-pick{border:0;border-radius:8px;text-align:left;cursor:pointer}
+.nets-list .nm-pick:focus-visible{outline:2px solid var(--navy);outline-offset:-2px}
+.nets-list .bell{margin-right:4px}
+.nets-empty{padding:36px 12px 20px;text-align:center;color:var(--muted);font-size:14px}
+.nets-empty p{margin:0 0 4px;color:var(--ink)}
+.nets-empty b{overflow-wrap:anywhere}
+.nets-empty small{font-size:13px}
+.nets-empty .btn{margin-top:10px}
+.nets-more{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 0 0;padding:8px 0 0;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.nets-bulk{margin-top:18px;border-top:1px solid var(--line);border-bottom:0}
+.nets-bulk .set-row b{font-weight:500}
+/* desktop alerts off: the bells keep their choice but look at rest, so nothing seems to promise an alert */
+.nets.alerts-off .bell.on{background:var(--card);color:var(--muted)}
+.nets.alerts-off .bell.on svg path{fill:none}

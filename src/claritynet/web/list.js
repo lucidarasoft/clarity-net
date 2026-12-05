@@ -105,7 +105,7 @@ function render(force) {
 
   const fresh = devs.filter(d => d.new), nameless = toReview().filter(d => !d.away && !d.new);
   const later = keep.get("later", "").split(","), askNames = nameless.some(d => !later.includes(d.key));
-  const ask = !past && !!shown && !shown.asked && !SNAPSHOT;     // a new network: may it send alerts?
+  const ask = !past && !!shown && !shown.asked && !SNAPSHOT && cfg().notify;    // a new network: may it send alerts? (only asked while alerts are on)
   const mode = past ? "past" : ask ? "ask" : fresh.length ? "new" : askNames ? "names" : "";
   $("notice").hidden = !mode || (!!SNAPSHOT && !past);
   $("notice").className = "notice " + mode;
