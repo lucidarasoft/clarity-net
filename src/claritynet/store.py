@@ -22,6 +22,7 @@ EVENTS = 300                                      # activity log entries kept (j
 SESSION_GAP = 20 * 60                             # scans closer than this count as one unbroken stay
 SESSION_DAYS = 8                                  # presence history kept per device, at least (or the keep time)
 INTERVALS = (0, 60, 300, 900)                     # background scan choices in seconds (0 = off)
+NEW_NET = ("ask", "on", "off")                    # alerts for a network joined later: ask, send them, or stay quiet
 INTERNET_NAMES = {"cloudflare": "1.1.1.1", "google": "8.8.8.8"}   # short names for the internet check
 KIND_NAMES = ("router", "computer", "phone", "tv", "speaker", "printer", "console", "plug", "unknown")
 
@@ -80,7 +81,7 @@ class Store:
         self.path, self.lock = path, threading.RLock()
         self.networks, self.current = {}, ""        # id -> network (see _enter); current: the last scan's network
         self._loose = {"devices": {}, "events": []}   # devices before the first scan (and a 1.0 file's set-up ones)
-        self.settings, self._fresh = {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": ""}, []   # asked: "Keep watching" was answered
+        self.settings, self._fresh = {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask"}, []   # asked: "Keep watching" was answered
         self._saved, self._dirty = float("-inf"), False   # _saved: time.monotonic() of the last write (never yet)
         self._introduced = {}                       # mac -> (name, system) heard from devices not seen yet
 
@@ -192,7 +193,8 @@ class Store:
 
     def enter(self, net, cidr, now):
         """Make `net` the current network, creating it when it is new. Returns True for a network never seen.
-        The first network ever is watched with alerts (the global setting decides); a later new one asks first.
+        The first network ever is watched with alerts (the global setting decides); a later new one follows
+        the "new_net" setting: ask first, alerts on, or quiet.
         A network first known only by its range takes its router's id once a scan learns it."""
         with self.lock:
             return self._enter(net, cidr, now)
@@ -202,10 +204,11 @@ class Store:
         if fresh and cidr != net and self.networks.get(cidr, {}).get("router") == "":
             self.networks[net], fresh = self.networks.pop(cidr), False
         if fresh:
-            first = not self.networks
+            first, choice = not self.networks, self.settings["new_net"]
             self.networks[net] = dict(self._loose if first else {"devices": {}, "events": []},
                                       name=f"Network {len(self.networks) + 1}", named=False, cidr=cidr, router="",
-                                      host="", first_seen=round(now), watched=[], alerts=first, asked=first)
+                                      host="", first_seen=round(now), watched=[],
+                                      alerts=first or choice == "on", asked=first or choice != "ask")
             if first:
                 self._loose = {"devices": {}, "events": []}
         self.current = net
@@ -303,8 +306,8 @@ class Store:
 
     def configure(self, changes):
         """Settings from the dashboard: background scan interval, desktop alerts, how long to keep devices,
-        whether the "Keep watching" offer was answered (choosing a background scan answers it too), and who the
-        internet check pings. A bad internet target raises ValueError before anything changes."""
+        whether the "Keep watching" offer was answered (choosing a background scan answers it too), who the
+        internet check pings, and the alerts of networks joined later (NEW_NET). A bad internet target raises ValueError before anything changes."""
         target = internet_target(changes["internet"]) if "internet" in changes else None
         with self.lock:
             if changes.get("every") in INTERVALS and isinstance(changes.get("every"), int):
@@ -317,6 +320,8 @@ class Store:
                 self.settings["keep"] = changes["keep"]
             if target is not None:
                 self.settings["internet"] = target
+            if changes.get("new_net") in NEW_NET:
+                self.settings["new_net"] = changes["new_net"]
         self.save()
 
     def recent(self, limit=EVENTS):
@@ -359,20 +364,23 @@ class Store:
         with self.lock:
             return len(self.networks) <= 1 or bool(self.networks.get(self.current, {}).get("alerts"))
 
-    def set_network(self, net, changes):
-        """A person renamed a network, chose its alerts, or forgot it (never the current one).
-        An unknown network or forgetting the current one raises ValueError."""
+    def set_networks(self, ids, changes):
+        """A person renamed a network, chose the alerts of some, or forgot some (never the current one).
+        Every id is checked first, so a bad list changes nothing: an unknown network, forgetting the current
+        one, or one name for several networks raises ValueError."""
         with self.lock:
-            if net not in self.networks or (changes.get("forget") and net == self.current):
-                raise ValueError(net)
-            network = self.networks[net]
-            if changes.get("forget"):
-                del self.networks[net]
-            if "name" in changes:
-                name = CLEAN["label"](changes["name"])
-                network.update(name=name or short_name(network.get("host", "")) or network["name"], named=bool(name))
-            if "alerts" in changes:
-                network.update(alerts=bool(changes["alerts"]), asked=True)
+            if (not ids or any(net not in self.networks for net in ids) or ("name" in changes and len(ids) > 1)
+                    or (changes.get("forget") and self.current in ids)):
+                raise ValueError(ids)
+            for net in dict.fromkeys(ids):       # an id sent twice counts once
+                network = self.networks[net]
+                if changes.get("forget"):
+                    del self.networks[net]
+                if "name" in changes:
+                    name = CLEAN["label"](changes["name"])
+                    network.update(name=name or short_name(network.get("host", "")) or network["name"], named=bool(name))
+                if "alerts" in changes:
+                    network.update(alerts=bool(changes["alerts"]), asked=True)
         self.save()
 
     def update(self, key, changes):

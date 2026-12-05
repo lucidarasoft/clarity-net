@@ -106,6 +106,13 @@ class Api(unittest.TestCase):
         self.assertEqual(self.client.post("/api/network", {"id": cafe, "name": "Corner cafe"})[1]["networks"][1]["name"], "Corner cafe")
         self.assertEqual(self.client.post("/api/network", {"id": state["networks"][0]["id"], "forget": True})[0], 400)
         self.assertEqual(self.client.post("/api/network", {"id": 5})[0], 400)
+        past = [n["id"] for n in state["networks"] if not n["connected"]][:3]
+        status, after = self.client.post("/api/network", {"ids": past, "alerts": True})
+        self.assertEqual((status, [n["alerts"] for n in after["networks"] if n["id"] in past]), (200, [True] * 3))
+        for body in ({"ids": "x", "alerts": True}, {"ids": [past[0], 5], "alerts": True}, {"ids": [], "alerts": True}):
+            self.assertEqual(self.client.post("/api/network", body)[0], 400, body)
+        status, after = self.client.post("/api/network", {"ids": past[1:], "forget": True})
+        self.assertEqual((status, len(after["networks"])), (200, len(state["networks"]) - 2))
 
     def test_bad_requests(self):
         self.assertEqual(self.client.call("POST", "/api/nope", {})[0], 404)

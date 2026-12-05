@@ -198,8 +198,21 @@ try { const t = localStorage.getItem("claritynet:theme"); if (t === "dark" || t 
   <datalist id="groups"></datalist>
   <div class="scrim" id="scrim"></div>
   <aside class="drawer" id="settings" role="dialog" aria-modal="true" aria-labelledby="set-title" aria-hidden="true">
-    <div class="dr-head"><h2 id="set-title">Settings</h2><button class="ghost" id="set-close" type="button" aria-label="Close settings"></button></div>
-    <div class="dr-body" id="set-body"></div>
+    <div class="dr-head"><button class="ghost dr-back" id="set-back" type="button" aria-label="Back to Settings" title="Back" hidden></button><h2 id="set-title">Settings</h2><button class="ghost" id="set-close" type="button" aria-label="Close settings"></button></div>
+    <div class="dr-pages">
+      <div class="dr-body" id="set-body"></div>
+      <div class="dr-body nets" id="nets-body" inert>
+        <div class="nets-top">
+          <label class="search nets-find" id="nets-find" hidden><span class="sr">Find a network</span><input id="nets-q" type="search" placeholder="Find a network" autocomplete="off" spellcheck="false"></label>
+          <div class="seg nets-seg" id="nets-seg" role="group" aria-label="Show" hidden></div>
+        </div>
+        <div class="nets-hint" id="nets-hint" hidden></div>
+        <ol class="nets-list" id="nets-list" aria-label="Networks"></ol>
+        <div class="nets-empty" id="nets-empty" hidden></div>
+        <div class="nets-more" id="nets-more" hidden></div>
+        <section class="set-sec nets-bulk" id="nets-bulk" hidden></section>
+      </div>
+    </div>
   </aside>
   <section class="who-dialog" id="who" role="dialog" aria-modal="true" aria-labelledby="who-head" aria-hidden="true" inert>
     <header class="who-top"><h2 id="who-head">Who's this?</h2><span class="who-count" id="who-count"></span>

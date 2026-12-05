@@ -2,11 +2,13 @@
 /* ---------- settings panel (the gear) ---------- */
 let settingsOpen = false, beforeSettings = null;
 
-function openSettings() {
+/* `nets`: open straight on Settings > Networks (from the network menu), searching for `query`. */
+function openSettings(nets, query) {
   settingsOpen = true;
   beforeSettings = document.activeElement;
-  renderSettings();
-  if (!calm) {                             // sections rise in once, on opening; refreshes don't replay it
+  if (nets) { netQuery = query || ""; netFilter = "all"; }
+  showNetsPage(!!nets, true);
+  if (!calm && !nets) {                    // sections rise in once, on opening; refreshes don't replay it
     $("settings").classList.add("anim");
     setTimeout(() => $("settings").classList.remove("anim"), 1200);
   }
@@ -14,7 +16,7 @@ function openSettings() {
   $("settings").setAttribute("aria-hidden", "false");
   $("settings").classList.add("open");
   $("scrim").classList.add("open");
-  setTimeout(() => $("set-close").focus(), 60);
+  setTimeout(() => (nets ? netsFocus() : $("set-close")).focus({preventScroll: true}), 60);
 }
 
 function closeSettings() {
@@ -50,16 +52,17 @@ function aboutCard() {
 
 function renderSettings() {
   if (!S) return;
+  if (netPage) return renderNets();        // the main page is drawn again on the way back
   const c = cfg(), data = S.data || {}, away = (S.devices || []).filter(d => d.away).length;
   const size = data.bytes ? (data.bytes < 1048576 ? Math.max(1, Math.round(data.bytes / 1024)) + " KB" : (data.bytes / 1048576).toFixed(1) + " MB") : "";
   const clear = (what, label, danger) => `<button class="btn sm${danger ? " warn" : ""}" type="button" data-clear="${what}">${label}</button>`;
   const sections = [
     !SNAPSHOT && ["Scanning",
       setRow("Background scan", "background", choice("every", [[0, "Off"], [60, "1 min"], [300, "5 min"], [900, "15 min"]], c.every))
-      + setRow("Desktop alerts", "alerts", setSwitch("notify", c.notify))
-      + (c.notify && (S.networks || []).length > 1 ? `<div class="set-sub"><p class="set-sub-head">Alerts from${info("netalerts")}</p>${S.networks.map(n =>
-        setRow(esc(n.name), "", `<button class="switch" type="button" role="switch" data-set="netalert" data-net="${esc(n.id)}" aria-checked="${n.alerts}" aria-label="Desktop alerts from ${esc(n.name)}"><span class="track"><span class="thumb"></span></span></button>`,
-          n.connected ? "Connected now" : "Last seen " + esc(ago(n.last_seen)))).join("")}</div>` : "")],
+      + setRow("Desktop alerts", "alerts", setSwitch("notify", c.notify))],
+    !SNAPSHOT && ["Networks",
+      setRow("Alerts on new networks", "newnets", choice("new_net", [["ask", "Ask"], ["on", "On"], ["off", "Off"]], c.new_net || "ask"))
+      + setRow("Your networks", "netmanage", `<button class="btn sm" type="button" data-set="nets">Manage${I.next}</button>`, networksNote())],
     ["Appearance", setRow("Theme", "", choice("theme", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], theme))],
     !SNAPSHOT && ["Internet", setRow("Internet check", "internet", choice("internet", internetChoices(c.internet || ""), c.internet || ""), internetNote())],
     !SNAPSHOT && ["System",
@@ -110,6 +113,7 @@ $("watch-offer").addEventListener("click", async event => {
   change("/api/settings", {every: 300}, done);
 });
 
+const NEW_NET_DONE = {ask: "New networks will ask about alerts", on: "New networks will send alerts", off: "New networks will stay quiet"};
 const CLEARED = {history: "Answer times cleared", sessions: "Online history and activity cleared",
                  away: "Away devices forgotten", all: "Everything reset"};
 $("settings").addEventListener("click", event => {
@@ -124,10 +128,8 @@ $("settings").addEventListener("click", event => {
       const label = (internetChoices(value).find(([v]) => v === value) || [])[1];
       return change("/api/settings", {internet: value}, value ? `Internet check on: ${label}` : "Internet check off");
     }
-    if (name === "netalert") {
-      const n = (S.networks || []).find(x => x.id === set.dataset.net), on = !(n && n.alerts);
-      return change("/api/network", {id: set.dataset.net, alerts: on}, `Alerts ${on ? "on" : "off"} for ${n ? n.name : "this network"}`);
-    }
+    if (name === "new_net") return change("/api/settings", {new_net: value}, NEW_NET_DONE[value]);
+    if (name === "nets") return showNetsPage(true);
     if (name === "notify") return change("/api/settings", {notify: !cfg().notify}, cfg().notify ? "Desktop alerts off" : "Desktop alerts on");
     if (name === "theme") { setTheme(value, set); return renderSettings(); }
     if (name === "startup") return change("/api/startup", {on: !S.startup}, S.startup ? "ClarityNet won't start at sign-in" : "ClarityNet will start at sign-in");
@@ -157,4 +159,106 @@ $("inet").addEventListener("click", () => {                  // the chip on the 
   setTimeout(() => on.focus({preventScroll: true}), 80);
 });
 $("set-close").addEventListener("click", closeSettings);
+$("set-back").addEventListener("click", () => showNetsPage(false));
 $("scrim").addEventListener("click", closeSettings);
+
+/* ---------- Settings > Networks: every network this computer joined, for hundreds of them ----------
+   Search (past 8), All / Alerts on / Past, 50 rows at a time, and two clean-ups. Rows are keyed and patched
+   in place; one listener on the page handles every row. Opening a network closes Settings and shows it. */
+const NET_PAGE = 50, OLD_DAYS = 30;
+let netPage = false, netQuery = "", netFilter = "all", netShow = NET_PAGE;
+const quietable = () => (S.networks || []).filter(n => !n.connected && n.alerts);
+const oldNetworks = () => (S.networks || []).filter(n => !n.connected && Date.now() / 1000 - (n.last_seen || 0) > OLD_DAYS * DAY);
+const netsFocus = () => !$("nets-find").hidden && finePointer ? $("nets-q") : $("set-back");
+
+function networksNote() {
+  const nets = S.networks || [], on = nets.filter(n => n.alerts).length;
+  return `${nets.length} ${plural(nets.length, "network", "networks")}` + (!cfg().notify ? ", desktop alerts off" : nets.length > 1 ? `, alerts from ${on}` : "");
+}
+
+/* Slide to the Networks page or back. `instant`: no slide (opening Settings straight on a page). */
+function showNetsPage(on, instant) {
+  const drawer = $("settings");
+  if (instant) {
+    drawer.classList.add("still");
+    requestAnimationFrame(() => requestAnimationFrame(() => drawer.classList.remove("still")));
+  }
+  netPage = on;
+  drawer.classList.toggle("on-nets", on);
+  $("set-body").inert = on;
+  $("nets-body").inert = !on;
+  $("set-back").hidden = !on;
+  setText($("set-title"), on ? "Networks" : "Settings");
+  if (on) {
+    netShow = NET_PAGE;
+    $("nets-q").value = netQuery;
+    renderNets();
+    $("nets-body").scrollTop = 0;
+  } else renderSettings();
+  if (instant) return;
+  setTimeout(() => {
+    const to = on ? netsFocus() : $("set-body").querySelector('[data-set="nets"]');
+    if (to) to.focus({preventScroll: true});
+  }, 60);
+}
+
+function renderNets() {
+  const nets = S.networks || [], many = nets.length > NET_MENU_ROWS, q = netQuery.trim().toLowerCase();
+  $("nets-find").hidden = !many;
+  $("nets-seg").hidden = nets.length < 2;
+  const counts = {all: nets.length, on: nets.filter(n => n.alerts).length, past: nets.filter(n => !n.connected).length};
+  setHTML($("nets-seg"), [["all", "All"], ["on", "Alerts on"], ["past", "Past"]].map(([value, label]) =>
+    `<button type="button" data-filter="${value}" aria-pressed="${netFilter === value}">${label}<i>${counts[value]}</i></button>`).join(""));
+  const off = !cfg().notify && nets.length > 1;
+  $("nets-hint").hidden = !off;
+  $("nets-body").classList.toggle("alerts-off", off);
+  if (off) setHTML($("nets-hint"), `<span class="nh-ico">${I.belloff}</span><p>Desktop alerts are off, so no network sends them.</p>
+    <button class="btn sm" type="button" data-notify>Turn on</button>`);
+
+  const list = nets.filter(n => (netFilter === "all" || (netFilter === "on" ? n.alerts : !n.connected)) && netMatch(n, q));
+  const shown = list.slice(0, netShow);
+  if (!typingName()) patchList($("nets-list"), shown.map(n => ({key: n.id, html: networkRow(n, false)})));
+  $("nets-empty").hidden = list.length > 0;
+  if (!list.length) setHTML($("nets-empty"), q ? `<p>No networks match <b>${esc(netQuery.trim())}</b>.</p><button class="btn sm" type="button" data-clear-q>Clear search</button>`
+    : netFilter === "on" ? `<p>No network sends alerts.</p><small>Click a bell to turn alerts on.</small>`
+    : "<p>No past networks yet.</p><small>Networks this computer joined before show here.</small>");
+  const more = list.length - shown.length;
+  $("nets-more").hidden = !more;
+  if (more) setHTML($("nets-more"), `<span>${shown.length} of ${list.length}</span><button class="btn sm" type="button" data-more>Show ${Math.min(NET_PAGE, more)} more</button>`);
+
+  const quiet = quietable().length, old = oldNetworks().length;
+  $("nets-bulk").hidden = !quiet && !old;
+  setHTML($("nets-bulk"), `<h3>Clean up</h3>`
+    + (quiet ? setRow("Quiet all past networks", "netquiet", '<button class="btn sm" type="button" data-bulk="quiet">Quiet</button>', `${quiet} past ${plural(quiet, "network has", "networks have")} alerts on`) : "")
+    + (old ? setRow(`Forget networks not seen in ${OLD_DAYS} days`, "netold", '<button class="btn sm warn" type="button" data-bulk="old">Forget</button>', `${old} ${plural(old, "network", "networks")}`) : ""));
+}
+
+$("nets-find").insertAdjacentHTML("beforeend", I.search);
+$("set-back").innerHTML = I.back;
+$("nets-body").addEventListener("input", event => {
+  if (event.target.id !== "nets-q") return;
+  netQuery = event.target.value;
+  netShow = NET_PAGE;
+  renderNets();
+});
+$("nets-body").addEventListener("click", event => {
+  const t = event.target;
+  if (t.closest(".nm-input")) return;
+  const bell = t.closest("[data-bell]"), rename = t.closest("[data-rename]"), forget = t.closest("[data-forget]"),
+        pick = t.closest("[data-net]"), filter = t.closest("[data-filter]"), bulk = t.closest("[data-bulk]");
+  if (bell) ringBell(bell.dataset.bell);
+  else if (rename) renameInPlace(rename.dataset.rename, $("nets-list"), renderNets);
+  else if (forget) forgetNetwork(forget);
+  else if (pick) { closeSettings(); if (pick.dataset.net !== S.viewing) showNetwork(pick.dataset.net); }
+  else if (filter) { netFilter = filter.dataset.filter; netShow = NET_PAGE; renderNets(); }
+  else if (t.closest("[data-more]")) { netShow += NET_PAGE; renderNets(); }
+  else if (t.closest("[data-clear-q]")) { $("nets-q").value = netQuery = ""; renderNets(); $("nets-q").focus(); }
+  else if (t.closest("[data-notify]")) change("/api/settings", {notify: true}, "Desktop alerts on");
+  else if (bulk) {
+    if (!bulk.dataset.sure) return sure(bulk, "Click again");
+    const ids = (bulk.dataset.bulk === "quiet" ? quietable() : oldNetworks()).map(n => n.id), count = `${ids.length} ${plural(ids.length, "network", "networks")}`;
+    if (bulk.dataset.bulk === "quiet") return change("/api/network", {ids, alerts: false}, `Quieted ${count}`);
+    if (ids.includes(viewNet)) viewNet = "";
+    change("/api/network", {ids, forget: true}, `Forgot ${count}`);
+  }
+});

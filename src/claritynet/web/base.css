@@ -46,7 +46,7 @@ svg.i{display:block;flex:none}
 .netchip svg{width:15px;height:15px;color:var(--muted);transition:transform .25s var(--ease)}
 .netchip[aria-expanded=true] svg{transform:rotate(180deg)}
 .netchip.past{border-style:dashed}
-.net-menu{left:0;right:auto;width:320px;transform-origin:top left;letter-spacing:0;text-transform:none;font-weight:400;color:var(--ink)}
+.net-menu{left:0;right:auto;width:340px;max-height:min(640px,calc(100dvh - 80px));overflow-y:auto;overscroll-behavior:contain;transform-origin:top left;letter-spacing:0;text-transform:none;font-weight:400;color:var(--ink)}
 .nm-head{display:flex;align-items:center;gap:6px;margin:4px 8px 6px;font:600 11.5px/1.2 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .nm-row{position:relative;display:flex;align-items:center;gap:2px;border-radius:8px}
 .nm-row.on,.nm-row:hover{background:var(--card)}
@@ -66,7 +66,21 @@ svg.i{display:block;flex:none}
 .nm-row.on .nm-ico{background:color-mix(in srgb,var(--navy) 14%,var(--card));color:var(--navy)}
 .nm-txt{display:grid;gap:3px;min-width:0;flex:1}
 .nm-txt b{overflow:hidden;font-weight:600;font-size:14px;text-overflow:ellipsis;white-space:nowrap}
-.menu .nm-txt small{display:block;overflow:hidden;margin:0;font-size:12px;text-overflow:ellipsis;white-space:nowrap}
+.nm-txt small,.menu .nm-txt small{display:block;overflow:hidden;margin:0;color:var(--muted);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
+/* the bell: alerts on (filled, warm) or off (muted, struck); always shown, it is the row's state */
+.bell{display:grid;flex:none;place-items:center;width:32px;height:32px;margin-right:6px;padding:0;border:0;border-radius:9px;background:none;color:var(--muted);cursor:pointer;transition:background-color .2s,color .2s}
+.bell:hover,.bell:focus-visible{background:var(--panel);color:var(--ink)}
+.bell.on{background:color-mix(in srgb,var(--accent) 13%,transparent);color:var(--accent)}
+.bell.on svg path{fill:color-mix(in srgb,var(--accent) 30%,transparent)}
+.bell.on:hover{background:color-mix(in srgb,var(--accent) 22%,transparent)}
+.bell svg{transform-origin:50% 15%}
+.nm-search{display:block;max-width:none;margin:0 4px 6px}
+.nm-search input{height:36px}
+.nm-search>svg{top:9px}
+.nm-list{display:grid;gap:1px}
+.nm-none{margin:0;padding:18px 10px;color:var(--muted);font-size:13px;text-align:center}
+.menu .nm-manage{margin-top:6px;border-top:1px solid var(--line);border-radius:0 0 8px 8px;color:var(--navy);font-weight:500}
+.menu .nm-manage svg{color:var(--muted)}
 .nm-txt small .dot{display:inline-block;margin-right:5px;vertical-align:1px}
 
 .actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-left:auto}
@@ -91,6 +105,7 @@ svg.i{display:block;flex:none}
 .switch[aria-checked=true] .thumb{transform:translateX(15px);background:var(--on)}
 .drop{position:relative}
 .menu{position:absolute;right:0;top:calc(100% + 6px);z-index:15;min-width:190px;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:var(--shadow);transform-origin:top right;animation:menu .16s var(--ease)}
+.menu.net-menu{z-index:25}     /* above the sticky tabs: a long network list may reach them */
 .menu [role^=menuitem]{display:flex;align-items:center;gap:10px;width:100%;height:38px;padding:0 10px;border:0;border-radius:8px;background:none;font-size:14px;text-align:left;cursor:pointer}
 .menu [role^=menuitem]:hover,.menu [role^=menuitem]:focus-visible{background:var(--card)}
 .menu small{margin-left:auto;color:var(--muted);font-size:12px}

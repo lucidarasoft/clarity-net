@@ -28,11 +28,15 @@ function bar() {
 }
 
 /* ---------- the network chip ---------- */
-/* Which network the page shows, once there are two or more. Its menu lists every network this computer was on:
-   open one, rename it in place (the pencil), or forget a past one. Alerts per network are in Settings. */
+/* Which network the page shows, once there are two or more. Its menu lists the networks seen most recently:
+   open one, turn its alerts on or off (the bell), rename it in place (the pencil), or forget a past one.
+   Past 8 networks the menu gets a search box; all of them are in Settings > Networks ("Manage networks"). */
+const NET_MENU_ROWS = 8;
 const shownNetwork = () => ((S && S.networks) || []).find(n => n.id === S.viewing) || null;
 const connectedNetwork = () => ((S && S.networks) || []).find(n => n.connected) || null;
+const networkOf = id => ((S && S.networks) || []).find(n => n.id === id) || null;
 function viewingPast() { const n = shownNetwork(); return !!n && !n.connected; }
+const netMatch = (n, q) => !q || [n.name, n.cidr, n.router].some(v => String(v || "").toLowerCase().includes(q));
 
 function networkChip() {
   const shown = shownNetwork();
@@ -43,25 +47,64 @@ function networkChip() {
   $("net").classList.toggle("past", !shown.connected);
   const title = shown.connected ? `${shown.name} · ${shown.cidr}` : `Viewing ${shown.name}`;
   if ($("net").title !== title) $("net").title = title;
-  const editing = $("net-menu").contains(document.activeElement) && document.activeElement.matches("input");
-  if (!$("net-menu").hidden && !editing) networkMenu();
+  if (!$("net-menu").hidden && !typingName()) networkMenu();   // not while a name is being typed
+}
+
+/* One network as a row, in the menu and in Settings > Networks: open it, its bell, rename, forget (past ones only).
+   The bell shows only with two or more networks: with one, the Desktop alerts switch alone decides. */
+function networkRow(n, inMenu) {
+  const id = esc(n.id), name = esc(n.name), many = S.networks.length > 1;
+  const status = (n.connected ? '<i class="dot on"></i>Connected' : "Last seen " + esc(ago(n.last_seen))) + ` · ${n.devices} ${plural(n.devices, "device", "devices")}`;
+  return `<${inMenu ? "div" : "li"} class="nm-row${n.id === S.viewing ? " on" : ""}" data-row="${id}" data-key="${id}">
+    <button class="nm-pick" type="button"${inMenu ? ` role="menuitemradio" aria-checked="${n.id === S.viewing}"` : ""} data-net="${id}" title="${name}${n.cidr ? " · " + esc(n.cidr) : ""}">
+      <span class="nm-ico">${kindIcon("router")}</span><span class="nm-txt"><b>${name}</b><small>${status}</small></span></button>
+    <button class="nm-act" type="button" data-rename="${id}" aria-label="Rename ${name}" title="Rename">${I.edit}</button>
+    ${n.connected ? "" : `<button class="nm-act nm-forget" type="button" data-forget="${id}" aria-label="Forget ${name}" title="Forget this network">${I.trash}</button>`}
+    ${many ? `<button class="bell${n.alerts ? " on" : ""}" type="button" data-bell="${id}" aria-pressed="${n.alerts}" aria-label="Desktop alerts from ${name}"
+      title="${n.alerts ? "Alerts on. Click to turn off" : "Alerts off. Click to turn on"}">${n.alerts ? I.bellSm : I.bellOffSm}</button>` : ""}</${inMenu ? "div" : "li"}>`;
 }
 
 function networkMenu() {
-  const rows = (S.networks || []).map(n => `<div class="nm-row${n.id === S.viewing ? " on" : ""}" data-row="${esc(n.id)}">
-    <button class="nm-pick" type="button" role="menuitemradio" aria-checked="${n.id === S.viewing}" data-net="${esc(n.id)}">
-      <span class="nm-ico">${kindIcon("router")}</span><span class="nm-txt"><b>${esc(n.name)}</b>
-      <small>${n.connected ? '<i class="dot on"></i>Connected' : "Last seen " + esc(ago(n.last_seen))} · ${n.devices} ${plural(n.devices, "device", "devices")}</small></span></button>
-    <button class="nm-act" type="button" data-rename="${esc(n.id)}" aria-label="Rename ${esc(n.name)}" title="Rename">${I.edit}</button>
-    ${n.connected ? "" : `<button class="nm-act nm-forget" type="button" data-forget="${esc(n.id)}" aria-label="Forget ${esc(n.name)}" title="Forget this network">${I.trash}</button>`}</div>`).join("");
-  setHTML($("net-menu"), `<p class="nm-head">Networks${info("networks")}</p>${rows}`);
+  const menu = $("net-menu"), many = S.networks.length > NET_MENU_ROWS;
+  if (!menu.querySelector(".nm-list") || !!$("nm-q") !== many) {      // the frame once; typing in the search box keeps it
+    menu.innerHTML = `<p class="nm-head">Networks${info("networks")}</p>`
+      + (many ? `<label class="search nm-search"><span class="sr">Find a network</span><input id="nm-q" type="search" placeholder="Find a network" autocomplete="off" spellcheck="false" data-autofocus>${I.search}</label>` : "")
+      + `<div class="nm-list"></div><button class="nm-manage" type="button" role="menuitem" data-manage></button>`;
+  }
+  const q = many ? $("nm-q").value.trim().toLowerCase() : "", found = S.networks.filter(n => netMatch(n, q));
+  let rows = found.slice(0, NET_MENU_ROWS);                 // the connected one first, then the most recent
+  const viewing = found.find(n => n.id === S.viewing);
+  if (viewing && !rows.includes(viewing)) rows = [...rows.slice(0, -1), viewing];
+  setHTML(menu.querySelector(".nm-list"), rows.length ? rows.map(n => networkRow(n, true)).join("") : '<p class="nm-none">No networks match</p>');
+  setHTML(menu.querySelector(".nm-manage"), `${I.sliders}<span>Manage networks</span><small>${q && found.length > rows.length ? `${found.length - rows.length} more` : S.networks.length}</small>`);
 }
 
-/* Rename in place: the name becomes a field. Enter or leaving it saves; Esc puts the name back. */
-function renameInPlace(id) {
-  const row = $("net-menu").querySelector(`[data-row="${CSS.escape(id)}"]`), n = (S.networks || []).find(x => x.id === id);
+/* The bell: alerts on or off for one network. Turning them on rings it once. */
+async function ringBell(id) {
+  const n = networkOf(id);
+  if (!n) return;
+  const on = !n.alerts;
+  await change("/api/network", {id, alerts: on}, `Alerts ${on ? "on" : "off"} for ${n.name}`);
+  if (on && !calm) document.querySelectorAll(`[data-bell="${CSS.escape(id)}"] svg`).forEach(svg => svg.animate(
+    [{transform: "rotate(0)"}, {transform: "rotate(16deg)"}, {transform: "rotate(-12deg)"}, {transform: "rotate(6deg)"}, {transform: "rotate(0)"}],
+    {duration: 650, easing: "ease-out"}));
+}
+
+/* Forget a past network: the first click asks, the second forgets. */
+function forgetNetwork(button) {
+  if (!button.dataset.sure) return sure(button, "Forget?");
+  const n = networkOf(button.dataset.forget);
+  if (button.dataset.forget === viewNet) viewNet = "";
+  change("/api/network", {id: button.dataset.forget, forget: true}, `Forgot ${n ? n.name : "the network"}`);
+}
+
+const typingName = () => !!document.activeElement && document.activeElement.matches(".nm-input");
+
+/* Rename in place: the name becomes a field. Enter or leaving it saves; Esc puts the name back.
+   `box` holds the rows (the menu's list or Settings > Networks); `redraw` draws them again. */
+function renameInPlace(id, box, redraw) {
+  const row = box.querySelector(`[data-row="${CSS.escape(id)}"]`), n = networkOf(id);
   if (!row || !n) return;
-  $("net-menu")._html = null;          // edited by hand: the next networkMenu() must redraw it
   row.querySelector(".nm-pick").outerHTML = `<div class="nm-pick"><span class="nm-ico">${kindIcon("router")}</span><span class="nm-txt">
     <input class="nm-input" type="text" maxlength="60" value="${esc(n.name)}" aria-label="New name for ${esc(n.name)}" spellcheck="false" autocomplete="off">
     <small>Enter to save, Esc to cancel</small></span></div>`;
@@ -73,10 +116,12 @@ function renameInPlace(id) {
   const finish = save => {
     if (done) return;
     done = true;
+    field.blur();                      // so the redraw below is not held back for typing
+    row._html = box._html = null;      // edited by hand: the next redraw must draw it again
     const value = field.value.trim();
     if (save && value && value !== n.name) change("/api/network", {id, name: value}, "Network renamed");
-    else networkMenu();
-    const again = $("net-menu").querySelector(`[data-rename="${CSS.escape(id)}"]`);
+    else redraw();
+    const again = box.querySelector(`[data-rename="${CSS.escape(id)}"]`);
     if (again) again.focus();
   };
   field.addEventListener("keydown", event => {
