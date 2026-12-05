@@ -27,6 +27,7 @@ rows.addEventListener("click", event => {
     else if (what === "known") change("/api/device", {key, known: !d.known}, d.known ? "Marked as unknown" : "Marked as known");
     else if (what === "wake") change("/api/wake", {key}, "Wake signal sent");
     else if (what === "ping") pingNow(key);
+    else if (what === "services") change("/api/services", {key}, `Checking ${d.name}, slowly`);
     else if (what === "clear-device") {
       if (act.dataset.sure) change("/api/clear", {what: "device", key}, "History cleared for " + d.name);
       else sure(act, "Click again to clear its history");
@@ -129,6 +130,7 @@ $("net-menu").addEventListener("click", event => {
   const t = event.target, pick = t.closest("[data-net]"), rename = t.closest("[data-rename]"), forget = t.closest("[data-forget]"), bell = t.closest("[data-bell]");
   if (t.closest(".nm-input, .nm-search")) return;
   if (bell) ringBell(bell.dataset.bell);
+  else if (t.closest("[data-notify]")) alertsOn();
   else if (rename) renameInPlace(rename.dataset.rename, $("net-menu").querySelector(".nm-list"), networkMenu);
   else if (forget) forgetNetwork(forget);
   else if (t.closest("[data-manage]")) { const q = $("nm-q") ? $("nm-q").value : ""; closeMenu(); openSettings(true, q); }

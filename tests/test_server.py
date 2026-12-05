@@ -220,6 +220,13 @@ class RealScannerRoutes(unittest.TestCase):
         with mock.patch.object(server, "probe", return_value=[{"ms": 1.0, "how": "ping"}]):
             self.assertEqual(self.client.post("/api/ping", {"key": NAS})[1]["results"], [{"ms": 1.0, "how": "ping"}])
 
+    def test_services_checks_one_present_device(self):
+        with mock.patch.object(self.scanner, "check_services") as check:
+            self.assertEqual(self.client.post("/api/services", {"key": NAS})[0], 200)
+        check.assert_called_once_with([NAS])
+        self.assertEqual(self.client.post("/api/services", {"key": 5})[0], 400)
+        self.assertEqual(self.client.post("/api/services", {"key": "nowhere"})[0], 400)   # not here: a ValueError
+
     def test_changes_tell_the_tray(self):
         self.dashboard.after_change = mock.Mock()
         self.addCleanup(setattr, self.dashboard, "after_change", None)

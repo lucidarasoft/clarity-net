@@ -50,17 +50,21 @@ function networkChip() {
   if (!$("net-menu").hidden && !typingName()) networkMenu();   // not while a name is being typed
 }
 
-/* One network as a row, in the menu and in Settings > Networks: open it, its bell, rename, forget (past ones only).
-   The bell shows only with two or more networks: with one, the Desktop alerts switch alone decides. */
+/* One network as a row, in the menu and in Settings > Networks: open it, its bell, rename, forget (past ones only),
+   and on the page its port checks (the door). Bells show only while Desktop alerts is on, and with two or more
+   networks (with one, the Desktop alerts switch alone decides). */
+const hasBells = () => !!cfg().notify && S.networks.length > 1;
 function networkRow(n, inMenu) {
-  const id = esc(n.id), name = esc(n.name), many = S.networks.length > 1;
+  const id = esc(n.id), name = esc(n.name);
   const status = (n.connected ? '<i class="dot on"></i>Connected' : "Last seen " + esc(ago(n.last_seen))) + ` · ${n.devices} ${plural(n.devices, "device", "devices")}`;
   return `<${inMenu ? "div" : "li"} class="nm-row${n.id === S.viewing ? " on" : ""}" data-row="${id}" data-key="${id}">
     <button class="nm-pick" type="button"${inMenu ? ` role="menuitemradio" aria-checked="${n.id === S.viewing}"` : ""} data-net="${id}" title="${name}${n.cidr ? " · " + esc(n.cidr) : ""}">
       <span class="nm-ico">${kindIcon("router")}</span><span class="nm-txt"><b>${name}</b><small>${status}</small></span></button>
     <button class="nm-act" type="button" data-rename="${id}" aria-label="Rename ${name}" title="Rename">${I.edit}</button>
     ${n.connected ? "" : `<button class="nm-act nm-forget" type="button" data-forget="${id}" aria-label="Forget ${name}" title="Forget this network">${I.trash}</button>`}
-    ${many ? `<button class="bell${n.alerts ? " on" : ""}" type="button" data-bell="${id}" aria-pressed="${n.alerts}" aria-label="Desktop alerts from ${name}"
+    ${inMenu ? "" : `<button class="bell door${n.ports ? " on" : ""}" type="button" data-ports="${id}" aria-pressed="${n.ports}" aria-label="Port checks on ${name}"
+      title="${n.ports ? "Port checks on. Click to turn off" : "Port checks off. Click to turn on"}">${n.ports ? I.door : I.dooroff}</button>`}
+    ${hasBells() ? `<button class="bell${n.alerts ? " on" : ""}" type="button" data-bell="${id}" aria-pressed="${n.alerts}" aria-label="Desktop alerts from ${name}"
       title="${n.alerts ? "Alerts on. Click to turn off" : "Alerts off. Click to turn on"}">${n.alerts ? I.bellSm : I.bellOffSm}</button>` : ""}</${inMenu ? "div" : "li"}>`;
 }
 
@@ -69,15 +73,26 @@ function networkMenu() {
   if (!menu.querySelector(".nm-list") || !!$("nm-q") !== many) {      // the frame once; typing in the search box keeps it
     menu.innerHTML = `<p class="nm-head">Networks${info("networks")}</p>`
       + (many ? `<label class="search nm-search"><span class="sr">Find a network</span><input id="nm-q" type="search" placeholder="Find a network" autocomplete="off" spellcheck="false" data-autofocus>${I.search}</label>` : "")
-      + `<div class="nm-list"></div><button class="nm-manage" type="button" role="menuitem" data-manage></button>`;
+      + `<div class="alerts-note" hidden></div><div class="nm-list"></div><button class="nm-manage" type="button" role="menuitem" data-manage></button>`;
   }
+  alertsNote(menu.querySelector(".alerts-note"));
   const q = many ? $("nm-q").value.trim().toLowerCase() : "", found = S.networks.filter(n => netMatch(n, q));
   let rows = found.slice(0, NET_MENU_ROWS);                 // the connected one first, then the most recent
   const viewing = found.find(n => n.id === S.viewing);
   if (viewing && !rows.includes(viewing)) rows = [...rows.slice(0, -1), viewing];
-  setHTML(menu.querySelector(".nm-list"), rows.length ? rows.map(n => networkRow(n, true)).join("") : '<p class="nm-none">No networks match</p>');
+  morphHTML(menu.querySelector(".nm-list"), rows.length ? rows.map(n => networkRow(n, true)).join("") : '<p class="nm-none">No networks match</p>');
   setHTML(menu.querySelector(".nm-manage"), `${I.sliders}<span>Manage networks</span><small>${q && found.length > rows.length ? `${found.length - rows.length} more` : S.networks.length}</small>`);
 }
+
+/* While Desktop alerts are off there are no bells: a note over the network rows (menu and Settings > Networks)
+   says why, with "Turn on". Only with two or more networks, where there would be bells. */
+function alertsNote(note) {
+  const off = !cfg().notify && S.networks.length > 1;
+  note.hidden = !off;
+  if (off) setHTML(note, `<span class="an-ico">${I.bellOffSm}</span><p><b>Desktop alerts are off</b><small>Turn them on to choose which networks alert.</small></p>
+    <button class="btn sm" type="button" data-notify>Turn on</button>`);
+}
+const alertsOn = () => change("/api/settings", {notify: true}, "Desktop alerts on");
 
 /* The bell: alerts on or off for one network. Turning them on rings it once. */
 async function ringBell(id) {
@@ -88,6 +103,13 @@ async function ringBell(id) {
   if (on && !calm) document.querySelectorAll(`[data-bell="${CSS.escape(id)}"] svg`).forEach(svg => svg.animate(
     [{transform: "rotate(0)"}, {transform: "rotate(16deg)"}, {transform: "rotate(-12deg)"}, {transform: "rotate(6deg)"}, {transform: "rotate(0)"}],
     {duration: 650, easing: "ease-out"}));
+}
+
+/* The door: port checks on or off for one network. Turned on for the network this computer is on, its devices
+   not checked in the last day are checked now (the program does it, slowly). */
+function togglePorts(id) {
+  const n = networkOf(id);
+  if (n) change("/api/network", {id, ports: !n.ports}, `Port checks ${n.ports ? "off" : "on"} for ${n.name}`);
 }
 
 /* Forget a past network: the first click asks, the second forgets. */

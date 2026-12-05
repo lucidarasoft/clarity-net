@@ -79,7 +79,7 @@ def describe(device, rec=None):
                 sessions=rec.get("sessions", []),
                 first_seen=rec.get("first_seen"), last_seen=rec.get("last_seen"), history=rec.get("history", []),
                 system=rec.get("os") or system_guess(device.get("ttl", 0)), system_said=bool(rec.get("os")),
-                services=[{"label": label, "port": port} for label, port in services.items()],
+                services=[{"label": label, "port": port} for label, port in services.items()], checked=rec.get("ports_at"),
                 web=next((url.format(device["ip"]) for port, url in WEB_PAGES if port in ports), ""))
 
 

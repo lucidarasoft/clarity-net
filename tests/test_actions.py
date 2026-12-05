@@ -27,9 +27,14 @@ class Probe(unittest.TestCase):
     def test_ping_then_port_then_silence(self):
         with mock.patch.object(actions, "ping", return_value=(2.0, 64)):
             self.assertEqual(actions.probe("192.168.1.9"), [{"ms": 2.0, "how": "ping"}] * 3)
-        with mock.patch.object(actions, "ping", return_value=None), \
-                mock.patch.object(actions, "knock", side_effect=lambda ip, port, timeout: ("open", 5.0) if port == 80 else (None, None)):
-            self.assertEqual(actions.probe("192.168.1.9", rounds=1), [{"ms": 5.0, "how": "port"}])
+        knocked = []
+
+        def knock(ip, port, timeout):
+            knocked.append(port)
+            return ("open", 5.0) if port == 80 else (None, None)
+        with mock.patch.object(actions, "ping", return_value=None), mock.patch.object(actions, "knock", knock):
+            self.assertEqual(actions.probe("192.168.1.9"), [{"ms": None, "how": ""}, {"ms": 5.0, "how": "port"}, {"ms": None, "how": ""}])
+        self.assertEqual(knocked, [62078, 80, 443])                         # one port per try, never a burst
         with mock.patch.object(actions, "ping", return_value=None), mock.patch.object(actions, "knock", return_value=(None, None)):
             self.assertEqual(actions.probe("192.168.1.9", rounds=2), [{"ms": None, "how": ""}] * 2)
 

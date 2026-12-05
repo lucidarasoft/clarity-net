@@ -130,7 +130,18 @@ select.mini{height:30px;padding:0 24px 0 8px;background-position:right 7px cente
 .kv dd{display:flex;align-items:center;justify-content:flex-end;gap:2px;min-width:0;margin:0;font-weight:500;text-align:right;font-variant-numeric:tabular-nums}
 .kv dd>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .kv dd>.tags{display:flex;flex:1;flex-wrap:wrap;justify-content:flex-end;gap:4px;white-space:normal}   /* Services: small tags that wrap */
-.kv dt:has(+dd>.tags){align-items:flex-start}
+.kv dt:has(+dd>.tags),.kv dt:has(+dd>.svc){align-items:flex-start}
+/* Services: what a port check found and when, its progress, or a button to check now */
+.svc{display:flex;flex:1;flex-direction:column;align-items:flex-end;gap:5px;min-width:0}
+.svc.svc-ask{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px 10px}
+.svc .tags{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px}
+.svc-none{color:var(--muted);font-weight:400;white-space:nowrap}
+.svc-meta{color:var(--muted);font-weight:400;font-size:12px}
+.svc-meta .link{font-size:12px}
+.svc-busy{display:inline-flex;align-items:center;gap:7px;color:var(--muted);font-weight:500}
+.svc-busy .spin{width:12px;height:12px}
+.svc-bar{display:block;width:120px;height:3px;border-radius:99px;background:var(--card);overflow:hidden}
+.svc-bar b{display:block;height:100%;background:var(--navy);transform-origin:left;transition:transform .9s linear}
 .kv .copy{width:22px;height:22px;margin:-3px -4px -3px 0;opacity:.6}
 .settings{display:grid;gap:12px;align-content:start}
 .settings h4{margin-bottom:0}

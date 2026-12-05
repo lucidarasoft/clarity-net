@@ -29,6 +29,9 @@
 .set-row.flash::after{content:"";position:absolute;inset:0 -10px;z-index:-1;border-radius:12px;opacity:0;pointer-events:none;background:color-mix(in srgb,var(--star-a) 13%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--star-a) 40%,transparent);animation:flash 2s var(--ease) .45s}
 .set-row b{display:flex;align-items:center;font-weight:500;font-size:14px}
 .set-row .btn svg{margin-right:-6px;color:var(--muted)}
+/* a choice that only applies while the switch above is on: a row like the others, right under it; it rises in
+   when the switch turns on (no rule or frame around it: it belongs to the switch, it is not a box of its own) */
+.set-row.set-dep{animation:rise .35s var(--ease)}
 .set-row small{display:block;margin-top:2px;color:var(--muted);font-size:12.5px}
 .set-row .seg{flex:none}
 .set-row .seg button{height:30px;padding:0 10px}
@@ -52,12 +55,12 @@
 .nets-top{position:sticky;top:0;z-index:2;display:grid;gap:10px;margin:0 -20px;padding:14px 20px 10px;background:var(--panel)}
 .nets-top:has(> :not([hidden])){border-bottom:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
 .nets-find{max-width:none}
+.nets-legend{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;margin:-2px 0 0;color:var(--muted);font-size:12px}
+.nets-legend span{display:inline-flex;align-items:center;gap:5px}
+.nets-legend .info{margin-left:0}
 .seg.nets-seg button{flex:1;justify-content:center;height:32px;padding:0 8px}
-.nets-hint{display:flex;align-items:center;gap:10px;margin:12px 0 2px;padding:10px 10px 10px 12px;border-radius:12px;background:color-mix(in srgb,var(--star-a) 10%,var(--bg));font-size:13px;animation:rise .4s var(--ease)}
-.nets-hint p{flex:1;margin:0}
-.nh-ico{display:grid;color:var(--muted)}
-.nets-list{display:grid;gap:2px;margin:8px -8px 0;padding:0;list-style:none}
-.nets-list .nm-row{min-height:58px}
+.nets .alerts-note{margin:12px 0 2px}
+.nets-list{display:grid;gap:0;margin:6px -8px 0;padding:0;list-style:none}
 .nets-list .nm-pick{border:0;border-radius:8px;text-align:left;cursor:pointer}
 .nets-list .nm-pick:focus-visible{outline:2px solid var(--navy);outline-offset:-2px}
 .nets-list .bell{margin-right:4px}
@@ -69,6 +72,3 @@
 .nets-more{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 0 0;padding:8px 0 0;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
 .nets-bulk{margin-top:18px;border-top:1px solid var(--line);border-bottom:0}
 .nets-bulk .set-row b{font-weight:500}
-/* desktop alerts off: the bells keep their choice but look at rest, so nothing seems to promise an alert */
-.nets.alerts-off .bell.on{background:var(--card);color:var(--muted)}
-.nets.alerts-off .bell.on svg path{fill:none}
