@@ -129,6 +129,7 @@ $("net-menu").addEventListener("click", event => {
   const t = event.target, pick = t.closest("[data-net]"), rename = t.closest("[data-rename]"), forget = t.closest("[data-forget]"), bell = t.closest("[data-bell]");
   if (t.closest(".nm-input, .nm-search")) return;
   if (bell) ringBell(bell.dataset.bell);
+  else if (t.closest("[data-notify]")) alertsOn();
   else if (rename) renameInPlace(rename.dataset.rename, $("net-menu").querySelector(".nm-list"), networkMenu);
   else if (forget) forgetNetwork(forget);
   else if (t.closest("[data-manage]")) { const q = $("nm-q") ? $("nm-q").value : ""; closeMenu(); openSettings(true, q); }

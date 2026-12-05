@@ -209,11 +209,7 @@ function renderNets() {
   const counts = {all: nets.length, on: nets.filter(n => n.alerts).length, past: nets.filter(n => !n.connected).length};
   morphHTML($("nets-seg"), [["all", "All"], ["on", "Alerts on"], ["past", "Past"]].map(([value, label]) =>
     `<button type="button" data-filter="${value}" aria-pressed="${netFilter === value}">${label}<i>${counts[value]}</i></button>`).join(""));
-  const off = !cfg().notify && nets.length > 1;
-  $("nets-hint").hidden = !off;
-  $("nets-body").classList.toggle("alerts-off", off);
-  if (off) setHTML($("nets-hint"), `<span class="nh-ico">${I.belloff}</span><p>Desktop alerts are off, so no network sends them.</p>
-    <button class="btn sm" type="button" data-notify>Turn on</button>`);
+  alertsNote($("nets-hint"), $("nets-body"));
 
   const list = nets.filter(n => (netFilter === "all" || (netFilter === "on" ? n.alerts : !n.connected)) && netMatch(n, q));
   const shown = list.slice(0, netShow);
@@ -253,7 +249,7 @@ $("nets-body").addEventListener("click", event => {
   else if (filter) { netFilter = filter.dataset.filter; netShow = NET_PAGE; renderNets(); }
   else if (t.closest("[data-more]")) { netShow += NET_PAGE; renderNets(); }
   else if (t.closest("[data-clear-q]")) { $("nets-q").value = netQuery = ""; renderNets(); $("nets-q").focus(); }
-  else if (t.closest("[data-notify]")) change("/api/settings", {notify: true}, "Desktop alerts on");
+  else if (t.closest("[data-notify]")) alertsOn();
   else if (bulk) {
     if (!bulk.dataset.sure) return sure(bulk, "Click again");
     const ids = (bulk.dataset.bulk === "quiet" ? quietable() : oldNetworks()).map(n => n.id), count = `${ids.length} ${plural(ids.length, "network", "networks")}`;

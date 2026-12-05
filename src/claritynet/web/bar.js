@@ -69,8 +69,9 @@ function networkMenu() {
   if (!menu.querySelector(".nm-list") || !!$("nm-q") !== many) {      // the frame once; typing in the search box keeps it
     menu.innerHTML = `<p class="nm-head">Networks${info("networks")}</p>`
       + (many ? `<label class="search nm-search"><span class="sr">Find a network</span><input id="nm-q" type="search" placeholder="Find a network" autocomplete="off" spellcheck="false" data-autofocus>${I.search}</label>` : "")
-      + `<div class="nm-list"></div><button class="nm-manage" type="button" role="menuitem" data-manage></button>`;
+      + `<div class="alerts-note" hidden></div><div class="nm-list"></div><button class="nm-manage" type="button" role="menuitem" data-manage></button>`;
   }
+  alertsNote(menu.querySelector(".alerts-note"), menu);
   const q = many ? $("nm-q").value.trim().toLowerCase() : "", found = S.networks.filter(n => netMatch(n, q));
   let rows = found.slice(0, NET_MENU_ROWS);                 // the connected one first, then the most recent
   const viewing = found.find(n => n.id === S.viewing);
@@ -79,12 +80,25 @@ function networkMenu() {
   setHTML(menu.querySelector(".nm-manage"), `${I.sliders}<span>Manage networks</span><small>${q && found.length > rows.length ? `${found.length - rows.length} more` : S.networks.length}</small>`);
 }
 
-/* The bell: alerts on or off for one network. Turning them on rings it once. */
+/* While Desktop alerts are off: a note that says so, with "Turn on", over the network rows (menu and Settings >
+   Networks), and the bells at rest. Only with two or more networks, when there are bells. */
+function alertsNote(note, box) {
+  const off = !cfg().notify && S.networks.length > 1;
+  note.hidden = !off;
+  box.classList.toggle("alerts-off", off);
+  if (off) setHTML(note, `<span class="an-ico">${I.bellOffSm}</span><p><b>Desktop alerts are off</b><small>Turning on a bell turns them on too.</small></p>
+    <button class="btn sm" type="button" data-notify>Turn on</button>`);
+}
+const alertsOn = () => change("/api/settings", {notify: true}, "Desktop alerts on");
+
+/* The bell: alerts on or off for one network. Turning one on while Desktop alerts are off turns those on too:
+   that is what the person asked for. Turning one on rings it once. */
 async function ringBell(id) {
   const n = networkOf(id);
   if (!n) return;
-  const on = !n.alerts;
-  await change("/api/network", {id, alerts: on}, `Alerts ${on ? "on" : "off"} for ${n.name}`);
+  const on = !n.alerts, wake = on && !cfg().notify;
+  await change("/api/network", {id, alerts: on}, wake ? "" : `Alerts ${on ? "on" : "off"} for ${n.name}`);
+  if (wake) await change("/api/settings", {notify: true}, `Alerts on for ${n.name}. Desktop alerts are on too`);
   if (on && !calm) document.querySelectorAll(`[data-bell="${CSS.escape(id)}"] svg`).forEach(svg => svg.animate(
     [{transform: "rotate(0)"}, {transform: "rotate(16deg)"}, {transform: "rotate(-12deg)"}, {transform: "rotate(6deg)"}, {transform: "rotate(0)"}],
     {duration: 650, easing: "ease-out"}));
