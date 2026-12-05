@@ -252,9 +252,32 @@ function keepFocus(box, redraw) {
   if (next) next.focus({preventScroll: true});
 }
 
-/* Update a keyed list in place: unchanged items stay, changed ones are swapped, new ones added, gone ones removed. */
-function patchList(box, items) { keepFocus(box, () => patchItems(box, items)); }
-function patchItems(box, items) {
+/* Bring `el` in line with `to` by changing only what differs: a switch then slides, a pressed button fades
+   and focus stays, where a swapped copy would jump to its new state. A node of another kind is swapped. */
+function morph(el, to) {
+  if (el.nodeType !== to.nodeType || el.nodeName !== to.nodeName) return el.replaceWith(to);
+  if (el.nodeType !== 1) { if (el.nodeValue !== to.nodeValue) el.nodeValue = to.nodeValue; return; }
+  for (const a of [...el.attributes]) if (!to.hasAttribute(a.name)) el.removeAttribute(a.name);
+  for (const a of [...to.attributes]) if (el.getAttribute(a.name) !== a.value) el.setAttribute(a.name, a.value);
+  const want = [...to.childNodes];
+  [...el.childNodes].slice(want.length).forEach(node => node.remove());
+  want.forEach((node, i) => el.childNodes[i] ? morph(el.childNodes[i], node) : el.appendChild(node));
+}
+
+/* setHTML that changes only what differs (morph). For panels of controls the person clicks: Settings, network rows.
+   Not for boxes holding other setHTML boxes: their saved markup would go stale. */
+function morphHTML(el, html) {
+  if (el._html === html) return;
+  const to = el.cloneNode(false);
+  to.innerHTML = html;
+  el._html = html;
+  morph(el, to);
+}
+
+/* Update a keyed list in place: unchanged items stay, changed ones are swapped (with `gentle`, morphed), new ones
+   added, gone ones removed. */
+function patchList(box, items, gentle) { keepFocus(box, () => patchItems(box, items, gentle)); }
+function patchItems(box, items, gentle) {
   const old = new Map();
   for (const el of [...box.children]) { if (el.dataset && el.dataset.key) old.set(el.dataset.key, el); else el.remove(); }
   let prev = null;
@@ -265,8 +288,8 @@ function patchItems(box, items) {
       tpl.innerHTML = html.trim();
       const fresh = tpl.content.firstElementChild;
       fresh._html = html;
-      if (el) el.replaceWith(fresh);
-      el = fresh;
+      if (el && gentle) { morph(el, fresh); el._html = html; }
+      else { if (el) el.replaceWith(fresh); el = fresh; }
     }
     old.delete(key);
     const want = prev ? prev.nextElementSibling : box.firstElementChild;

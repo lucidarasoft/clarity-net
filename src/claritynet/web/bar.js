@@ -75,7 +75,7 @@ function networkMenu() {
   let rows = found.slice(0, NET_MENU_ROWS);                 // the connected one first, then the most recent
   const viewing = found.find(n => n.id === S.viewing);
   if (viewing && !rows.includes(viewing)) rows = [...rows.slice(0, -1), viewing];
-  setHTML(menu.querySelector(".nm-list"), rows.length ? rows.map(n => networkRow(n, true)).join("") : '<p class="nm-none">No networks match</p>');
+  morphHTML(menu.querySelector(".nm-list"), rows.length ? rows.map(n => networkRow(n, true)).join("") : '<p class="nm-none">No networks match</p>');
   setHTML(menu.querySelector(".nm-manage"), `${I.sliders}<span>Manage networks</span><small>${q && found.length > rows.length ? `${found.length - rows.length} more` : S.networks.length}</small>`);
 }
 

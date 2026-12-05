@@ -81,8 +81,8 @@ function renderSettings() {
           <button class="copy" type="button" data-copy="${esc(data.path)}" aria-label="Copy file location" title="Copy">${I.copy}</button></div>` : "")],
     ["About", aboutCard()],
   ].filter(Boolean);
-  patchList($("set-body"), sections.map(([title, body], i) => ({key: title,       // each section updates on its own
-    html: `<section class="set-sec" data-key="${title}" style="--i:${i}"><h3>${title}</h3>${body}</section>`})));
+  patchList($("set-body"), sections.map(([title, body], i) => ({key: title,       // each section updates on its own, controls in place
+    html: `<section class="set-sec" data-key="${title}" style="--i:${i}"><h3>${title}</h3>${body}</section>`})), true);
 }
 
 /* First run only: one button to keep watching (a scan every 5 minutes, and start at sign-in), so alerts and
@@ -207,7 +207,7 @@ function renderNets() {
   $("nets-find").hidden = !many;
   $("nets-seg").hidden = nets.length < 2;
   const counts = {all: nets.length, on: nets.filter(n => n.alerts).length, past: nets.filter(n => !n.connected).length};
-  setHTML($("nets-seg"), [["all", "All"], ["on", "Alerts on"], ["past", "Past"]].map(([value, label]) =>
+  morphHTML($("nets-seg"), [["all", "All"], ["on", "Alerts on"], ["past", "Past"]].map(([value, label]) =>
     `<button type="button" data-filter="${value}" aria-pressed="${netFilter === value}">${label}<i>${counts[value]}</i></button>`).join(""));
   const off = !cfg().notify && nets.length > 1;
   $("nets-hint").hidden = !off;
@@ -217,7 +217,7 @@ function renderNets() {
 
   const list = nets.filter(n => (netFilter === "all" || (netFilter === "on" ? n.alerts : !n.connected)) && netMatch(n, q));
   const shown = list.slice(0, netShow);
-  if (!typingName()) patchList($("nets-list"), shown.map(n => ({key: n.id, html: networkRow(n, false)})));
+  if (!typingName()) patchList($("nets-list"), shown.map(n => ({key: n.id, html: networkRow(n, false)})), true);
   $("nets-empty").hidden = list.length > 0;
   if (!list.length) setHTML($("nets-empty"), q ? `<p>No networks match <b>${esc(netQuery.trim())}</b>.</p><button class="btn sm" type="button" data-clear-q>Clear search</button>`
     : netFilter === "on" ? `<p>No network sends alerts.</p><small>Click a bell to turn alerts on.</small>`
