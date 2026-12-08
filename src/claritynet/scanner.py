@@ -76,8 +76,8 @@ def find_network(chosen=None):
 class Scanner:
     """Runs scans in the background and keeps the latest result for the dashboard."""
 
-    def __init__(self, subnet=None, demo=False, on_done=None, store=None):
-        self.subnet, self.demo, self.on_done = subnet, demo, on_done
+    def __init__(self, subnet=None, demo=False, on_done=None, store=None, updater=None):
+        self.subnet, self.demo, self.on_done, self.updater = subnet, demo, on_done, updater
         self.store = store or Store(None)
         self.lock = threading.Lock()
         self.workers = worker_count()
@@ -90,6 +90,9 @@ class Scanner:
         self.started = round(time.time())                         # when this program started, for "Running since"
         self.finding, self._find_stop = None, threading.Event()   # the "Find it" watch, see find()
         self.checking = {}                                        # key -> [ports knocked, of how many]: port checks running
+        self.paused = False                                       # an update is about to restart the program: no new scans
+        self.idle = threading.Event()                             # set while no scan runs
+        self.idle.set()
 
     def listen(self):
         """Hear the names devices give themselves as they join (not in the demo)."""
@@ -150,9 +153,10 @@ class Scanner:
     def start(self):
         """Begin a scan unless one is already running."""
         with self.lock:
-            if self.scanning:
+            if self.scanning or self.paused:
                 return False
             self.scanning, self.progress, self.phase = True, 0.0, "Getting ready"
+            self.idle.clear()
         threading.Thread(target=self.run, daemon=True).start()
         return True
 
@@ -179,6 +183,7 @@ class Scanner:
             self._done_at = time.monotonic()
             self.scans += 1
             self.scanning = False
+            self.idle.set()
         if found is not None:
             self.plan_checks()
         if self.on_done:
@@ -252,6 +257,10 @@ class Scanner:
         for _, key, what in [e for e in fresh if e[2] in ("back", "left") and self.store.get(e[1]).get("watch")][:3]:
             desktop_notify(f"{self.store.name(key)} {'came online' if what == 'back' else 'went away'}", "ClarityNet")
 
+    def busy(self):
+        """A scan or a "Find it" watch runs (an automatic update waits for it)."""
+        return self.scanning or (self.finding is not None and not self.finding["over"])
+
     def schedule(self):
         """Scan in the background every few minutes when that is turned on, so alerts arrive with no page open."""
         while True:
@@ -289,7 +298,9 @@ class Scanner:
                 "networks": store.networks_list(), "viewing": viewing, "watched": store.watched(viewing),
                 "settings": dict(store.settings), "platform": SYSTEM,
                 "startup": None if self.demo else startup_enabled(), "data": store.facts(),
-                "version": __version__, "build": __build__,           # saved reports record which build made them
+                "version": self.updater.shown_version if self.updater else __version__,
+                "build": __build__,                                   # saved reports record which build made them
+                **({"update": self.updater.state()} if self.updater else {}),
             }
 
     def _step(self, progress, phase=None):

@@ -205,10 +205,10 @@ document.addEventListener("keydown", event => {
 });
 
 /* Once a second: count down. Every few seconds: pick up scans the scanner started on its own. */
-if (!SNAPSHOT) setInterval(() => { if (!document.hidden) bar(); }, 1000);
-/* Once stopped, look for the scanner every 12 seconds, so a restart brings the page back to life. */
+if (!SNAPSHOT) setInterval(() => { if (!document.hidden) { bar(); tickUpdate(); } }, 1000);
+/* Once stopped, look for the scanner every 12 seconds (every 3 during an update), so a restart brings the page back to life. */
 let tick = 0;
-if (!SNAPSHOT) setInterval(() => { if (!polling && !document.hidden && (!stopped || ++tick % 4 === 0)) poll(); }, 3000);
+if (!SNAPSHOT) setInterval(() => { if (!polling && !document.hidden && (!stopped || updating || ++tick % 4 === 0)) poll(); }, 3000);
 /* Back on the tab: catch up at once instead of at the next tick. */
 if (!SNAPSHOT) document.addEventListener("visibilitychange", () => { if (!document.hidden) { bar(); if (!stopped) poll(); } });
 /* Keep the "away 5 min ago" times fresh without disturbing anyone. */
@@ -261,3 +261,8 @@ $("set-close").innerHTML = I.close;
 $("settings").inert = true;
 if (!calm) startRadar();
 if (SNAPSHOT) { S = SNAPSHOT; draw(SNAPSHOT); } else { bar(); poll(); }
+/* The page reloaded itself on a new version (updates.js): say so once. */
+try {
+  const updated = sessionStorage.getItem("claritynet:updated");
+  if (updated) { sessionStorage.removeItem("claritynet:updated"); toast(`Updated to ${updated}`, I.check); }
+} catch (err) { /* private mode */ }

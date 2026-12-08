@@ -24,6 +24,10 @@ SESSION_DAYS = 8                                  # presence history kept per de
 INTERVALS = (0, 60, 300, 900)                     # background scan choices in seconds (0 = off)
 PORT_RECHECK = 86400                              # on a network with port checks on, a device is checked again after this
 NEW_NET = ("ask", "on", "off")                    # alerts for a network joined later: ask, send them, or stay quiet
+UPDATE_FIELDS = {"update_checked": 0,             # what the updater remembers (update.py): when it last checked,
+                 "update_later": None,            # a "Later" choice {"version", "until", "skip"},
+                 "update_tries": None,            # automatic installs tried {"version", "count"},
+                 "updated_to": ""}                # and the version just installed, until the page has shown it
 INTERNET_NAMES = {"cloudflare": "1.1.1.1", "google": "8.8.8.8"}   # short names for the internet check
 KIND_NAMES = ("router", "computer", "phone", "tv", "speaker", "printer", "console", "plug", "unknown")
 
@@ -82,7 +86,8 @@ class Store:
         self.path, self.lock = path, threading.RLock()
         self.networks, self.current = {}, ""        # id -> network (see _enter); current: the last scan's network
         self._loose = {"devices": {}, "events": []}   # devices before the first scan (and a 1.0 file's set-up ones)
-        self.settings, self._fresh = {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask"}, []   # asked: "Keep watching" was answered
+        self.settings, self._fresh = {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask",   # asked: "Keep watching" was answered
+                                      "updates": True, **UPDATE_FIELDS}, []
         self._saved, self._dirty = float("-inf"), False   # _saved: time.monotonic() of the last write (never yet)
         self._introduced = {}                       # mac -> (name, system) heard from devices not seen yet
 
@@ -129,6 +134,10 @@ class Store:
             self.settings["internet"] = internet_target(self.settings["internet"])
         except ValueError:                        # a hand-edited file: the check stays off
             self.settings["internet"] = ""
+        for name, kind in (("update_later", dict), ("update_tries", dict), ("updated_to", str), ("update_checked", (int, float))):
+            if not isinstance(self.settings[name], kind):                 # a hand-edited file: forget it
+                self.settings[name] = UPDATE_FIELDS[name]
+        self.settings["updates"] = self.settings["updates"] is not False
         return self
 
     @staticmethod
@@ -321,7 +330,8 @@ class Store:
     def configure(self, changes):
         """Settings from the dashboard: background scan interval, desktop alerts, how long to keep devices,
         whether the "Keep watching" offer was answered (choosing a background scan answers it too), who the
-        internet check pings, and the alerts of networks joined later (NEW_NET). A bad internet target raises ValueError before anything changes."""
+        internet check pings, the alerts of networks joined later (NEW_NET), and automatic updates (on or off).
+        A bad internet target raises ValueError before anything changes."""
         target = internet_target(changes["internet"]) if "internet" in changes else None
         with self.lock:
             if changes.get("every") in INTERVALS and isinstance(changes.get("every"), int):
@@ -336,7 +346,15 @@ class Store:
                 self.settings["internet"] = target
             if changes.get("new_net") in NEW_NET:
                 self.settings["new_net"] = changes["new_net"]
+            if isinstance(changes.get("updates"), bool):
+                self.settings["updates"] = changes["updates"]
         self.save()
+
+    def set_update(self, **fields):
+        """What the updater remembers (UPDATE_FIELDS): the last check, a "Later" choice, automatic tries, "updated to"."""
+        with self.lock:
+            self.settings.update({k: v for k, v in fields.items() if k in UPDATE_FIELDS})
+            self.save()
 
     def recent(self, limit=EVENTS):
         """The newest activity first, with each device's current name."""
@@ -364,7 +382,8 @@ class Store:
             rows = [{"id": key, "name": n["name"], "cidr": n.get("cidr", ""), "router": n.get("router", ""),
                      "connected": key == self.current, "first_seen": n.get("first_seen"), "last_seen": n.get("last_seen"),
                      "devices": sum(1 for rec in n["devices"].values() if not rec.get("self")),
-                     "alerts": bool(n.get("alerts")), "asked": bool(n.get("asked")), "ports": bool(n.get("ports"))}
+                     "alerts": bool(n.get("alerts")), "asked": bool(n.get("asked")), "ports": bool(n.get("ports")),
+                     "limited": n.get("limited")}
                     for key, n in self.networks.items()]
             return sorted(rows, key=lambda row: (not row["connected"], -(row["last_seen"] or 0)))
 
@@ -380,12 +399,14 @@ class Store:
             return len(self.networks) <= 1 or bool(self.networks.get(self.current, {}).get("alerts"))
 
     def set_networks(self, ids, changes):
-        """A person renamed a network, chose the alerts or port checks of some, or forgot some (never the current one).
-        Every id is checked first, so a bad list changes nothing: an unknown network, forgetting the current
-        one, or one name for several networks raises ValueError."""
+        """A person renamed a network, chose the alerts, port checks or limited data of some, or forgot some (never
+        the current one). Every id is checked first, so a bad list changes nothing: an unknown network, forgetting
+        the current one, one name for several networks, or a limited data value other than true, false or null
+        raises ValueError."""
+        bad_limited = "limited" in changes and not (changes["limited"] is None or isinstance(changes["limited"], bool))
         with self.lock:
             if (not ids or any(net not in self.networks for net in ids) or ("name" in changes and len(ids) > 1)
-                    or (changes.get("forget") and self.current in ids)):
+                    or (changes.get("forget") and self.current in ids) or bad_limited):
                 raise ValueError(ids)
             for net in dict.fromkeys(ids):       # an id sent twice counts once
                 network = self.networks[net]
@@ -398,7 +419,14 @@ class Store:
                     network.update(alerts=bool(changes["alerts"]), asked=True)
                 if "ports" in changes:
                     network["ports"] = bool(changes["ports"])
+                if "limited" in changes:                     # None: follow what the system says
+                    network["limited"] = changes["limited"]
         self.save()
+
+    def limited_choice(self):
+        """Limited data as the person set it for the current network: True, False, or None (follow the system)."""
+        with self.lock:
+            return self.networks.get(self.current, {}).get("limited")
 
     def port_checks(self, net):
         """Port checks run on their own on network `net` (a person's choice per network)."""

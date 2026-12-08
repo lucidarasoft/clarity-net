@@ -54,14 +54,23 @@ function networkChip() {
    and on the page its port checks (the door). Bells show only while Desktop alerts is on, and with two or more
    networks (with one, the Desktop alerts switch alone decides). */
 const hasBells = () => !!cfg().notify && S.networks.length > 1;
+/* Limited data on a network: the person's choice, or (the network this computer is on) what the system says. */
+function netLimited(n) {
+  const sys = (S.update && S.update.system_limited) || [null, ""];
+  return n.limited != null ? {on: n.limited, from: ""} : {on: n.connected && sys[0] === true, from: n.connected && sys[0] === true ? sys[1] : ""};
+}
+
 function networkRow(n, inMenu) {
-  const id = esc(n.id), name = esc(n.name);
-  const status = (n.connected ? '<i class="dot on"></i>Connected' : "Last seen " + esc(ago(n.last_seen))) + ` · ${n.devices} ${plural(n.devices, "device", "devices")}`;
+  const id = esc(n.id), name = esc(n.name), lim = S.update && !inMenu ? netLimited(n) : null;
+  const status = (n.connected ? '<i class="dot on"></i>Connected' : "Last seen " + esc(ago(n.last_seen))) + ` · ${n.devices} ${plural(n.devices, "device", "devices")}`
+    + (lim && lim.on ? " · Limited data" + (lim.from ? ` (from ${esc(lim.from)})` : "") : "");
   return `<${inMenu ? "div" : "li"} class="nm-row${n.id === S.viewing ? " on" : ""}" data-row="${id}" data-key="${id}">
     <button class="nm-pick" type="button"${inMenu ? ` role="menuitemradio" aria-checked="${n.id === S.viewing}"` : ""} data-net="${id}" title="${name}${n.cidr ? " · " + esc(n.cidr) : ""}">
       <span class="nm-ico">${kindIcon("router")}</span><span class="nm-txt"><b>${name}</b><small>${status}</small></span></button>
     <button class="nm-act" type="button" data-rename="${id}" aria-label="Rename ${name}" title="Rename">${I.edit}</button>
     ${n.connected ? "" : `<button class="nm-act nm-forget" type="button" data-forget="${id}" aria-label="Forget ${name}" title="Forget this network">${I.trash}</button>`}
+    ${lim ? `<button class="bell gauge${lim.on ? " on" : ""}" type="button" data-limited="${id}" aria-pressed="${lim.on}" aria-label="Limited data on ${name}"
+      title="${lim.on ? "Limited data on. Click to turn off" : "Limited data off. Click to turn on"}">${I.gauge}</button>` : ""}
     ${inMenu ? "" : `<button class="bell door${n.ports ? " on" : ""}" type="button" data-ports="${id}" aria-pressed="${n.ports}" aria-label="Port checks on ${name}"
       title="${n.ports ? "Port checks on. Click to turn off" : "Port checks off. Click to turn on"}">${n.ports ? I.door : I.dooroff}</button>`}
     ${hasBells() ? `<button class="bell${n.alerts ? " on" : ""}" type="button" data-bell="${id}" aria-pressed="${n.alerts}" aria-label="Desktop alerts from ${name}"

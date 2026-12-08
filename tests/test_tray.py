@@ -44,5 +44,21 @@ class Tray(unittest.TestCase):
         icon.stop()                                         # nothing showing: nothing to do
 
 
+
+class Update(unittest.TestCase):
+    def test_menu_offers_the_update_while_one_waits(self):
+        done = []
+        icon = tray.Tray({name: (lambda name=name: done.append(name)) for name in ("open", "scan", "update", "quit")}, 0)
+        icon.show(5, 4, 0, "1.2.0")
+        self.assertEqual([entry[0] for entry in icon.entries() if entry], ["Open ClarityNet", "Scan now", "Update to 1.2.0", "Quit"])
+        icon.choose(3)
+        icon.show(5, 4, 0)                                   # installed or gone: the menu is as before
+        icon.choose(3)
+        self.assertEqual(done, ["update", "quit"])
+
+    def test_tooltip_says_an_update_is_there(self):
+        self.assertTrue(tray.tip_text(0, (3, 2, 0), "1.2.0").endswith("\nUpdate available: 1.2.0"))
+        self.assertNotIn("Update", tray.tip_text(0, (3, 2, 0)))
+
 if __name__ == "__main__":
     unittest.main()

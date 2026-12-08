@@ -228,9 +228,11 @@ class RealScannerRoutes(unittest.TestCase):
         self.assertEqual(self.client.post("/api/services", {"key": "nowhere"})[0], 400)   # not here: a ValueError
 
     def test_changes_tell_the_tray(self):
-        self.dashboard.after_change = mock.Mock()
+        told = threading.Event()                  # it runs right after the reply is sent: wait for it
+        self.dashboard.after_change = mock.Mock(side_effect=told.set)
         self.addCleanup(setattr, self.dashboard, "after_change", None)
         self.assertEqual(self.client.post("/api/device", {"key": NAS, "label": "NAS"})[0], 200)
+        self.assertTrue(told.wait(5))
         self.dashboard.after_change.assert_called_once_with()
 
     def test_find_starts_and_stops(self):
@@ -273,6 +275,66 @@ class Page(unittest.TestCase):
         for cls in widths:
             self.assertTrue("." + cls + "{grid-column:" in css, cls)
 
+
+
+class Updates(unittest.TestCase):
+    """The update route and state, with the demo's made-up update (nothing is downloaded)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from claritynet.update import Updater
+        store = Store(None)
+        cls.updater = Updater(store, demo=True)
+        cls.scanner = Scanner(demo=True, store=store, updater=cls.updater)
+        with mock.patch.object(scanner_mod.time, "sleep"):
+            cls.scanner.run()
+        cls.dashboard, port, _ = serve(cls.scanner)
+        cls.client = Client(port)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.dashboard.shutdown()
+        cls.dashboard.server_close()
+
+    def test_state_carries_the_update_but_saved_reports_do_not(self):
+        status, state = self.client.post("/api/update", {"action": "seen"})
+        self.assertEqual(status, 200)
+        self.assertEqual(state["update"]["latest"]["version"], "1.2.0")
+        status, _, report = self.client.call("GET", "/api/export")
+        self.assertEqual(status, 200)
+        self.assertNotIn(b'"update"', report)
+
+    def test_a_page_asking_for_the_state_counts_as_someone_looking(self):
+        self.updater.last_view = 0
+        self.client.call("GET", "/api/state")
+        self.assertGreater(self.updater.last_view, 0)
+
+    def test_check_later_and_bad_actions(self):
+        with mock.patch.object(self.updater, "check") as check:
+            self.assertEqual(self.client.post("/api/update", {"action": "check"})[0], 200)
+        check.assert_called_once_with(manual=True)
+        status, state = self.client.post("/api/update", {"action": "later", "for": "1h"})
+        self.assertEqual((status, state["update"]["later"]["version"]), (200, "1.2.0"))
+        self.assertEqual(state["update"]["notice"], None)
+        self.assertEqual(self.client.post("/api/update", {"action": "nothing"}), (400, {"error": server.Handler.UNREADABLE}))
+        self.assertEqual(self.client.post("/api/update", {"action": "later", "for": "never"})[1],
+                         {"error": "That choice isn't available for this update."})
+
+    def test_automatic_updates_switch(self):
+        status, state = self.client.post("/api/settings", {"updates": False})
+        self.assertEqual((status, state["update"]["auto"]), (200, False))
+        self.client.post("/api/settings", {"updates": True})
+
+    def test_limited_data_on_a_network(self):
+        net = self.scanner.store.current
+        status, state = self.client.post("/api/network", {"id": net, "limited": True})
+        self.assertEqual((status, state["update"]["limited"]), (200, True))
+        self.assertEqual(self.client.post("/api/network", {"id": net, "limited": "yes"})[0], 400)
+        self.client.post("/api/network", {"id": net, "limited": None})
+
+    def test_no_updater_no_route(self):
+        plain = Scanner(demo=True, store=Store(None))
+        self.assertNotIn("update", plain.snapshot())
 
 if __name__ == "__main__":
     unittest.main()

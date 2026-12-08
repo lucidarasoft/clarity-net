@@ -2,7 +2,7 @@
 # Author: Oshan Pitigala
 # SPDX-License-Identifier: Apache-2.0
 """The ClarityNet icon in the Windows notification area of the taskbar: click it to
-open the dashboard; right-click for Open, Scan now and Quit. Hovering it shows how many devices are here; a small
+open the dashboard; right-click for Open, Scan now (and Update to X.Y.Z when there is one) and Quit. Hovering it shows how many devices are here; a small
 orange dot on it means there are new devices nobody looked at yet. Windows only, through ctypes (standard library).
 
 One thread runs the icon's message loop. It waits inside Windows until something happens to the icon, so it
@@ -26,11 +26,12 @@ MF_SEPARATOR, TPM_RIGHTBUTTON, TPM_RETURNCMD = 0x800, 0x2, 0x100
 IMAGE_ICON, LR_LOADFROMFILE, SM_CXSMICON = 1, 0x10, 49
 
 
-def tip_text(started, status=None):
-    """What hovering the icon says: 'ClarityNet · 12 devices, 9 online · 2 new', then 'Running since 1 Dec, 09:42'.
-    `status` is (devices here, online, new), or None before the first scan."""
+def tip_text(started, status=None, update=""):
+    """What hovering the icon says: 'ClarityNet · 12 devices, 9 online · 2 new', then 'Running since 1 Dec, 09:42',
+    and 'Update available: 1.2.0' when there is one. `status` is (devices here, online, new), or None before the
+    first scan. Windows shows at most 127 characters."""
     then = time.localtime(started)
-    since = f"Running since {then.tm_mday} {time.strftime('%b, %H:%M', then)}"
+    since = f"Running since {then.tm_mday} {time.strftime('%b, %H:%M', then)}" + (f"\nUpdate available: {update}" if update else "")
     if status is None:
         return f"ClarityNet\n{since}"
     here, online, new = status
@@ -52,10 +53,10 @@ def icon_file(name="claritynet.ico"):
 
 
 class Tray:
-    """`actions` maps "open", "scan" and "quit" to what they do; they run on the icon's thread."""
+    """`actions` maps "open", "scan", "update" and "quit" to what they do; they run on the icon's thread."""
 
     def __init__(self, actions, started):
-        self.actions, self.started, self.status = actions, started, None
+        self.actions, self.started, self.status, self.update = actions, started, None, ""
         self.hwnd, self.thread, self.ready = None, None, threading.Event()
 
     def start(self):
@@ -73,19 +74,26 @@ class Tray:
             ctypes.windll.user32.PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
             self.thread.join(3)
 
-    def show(self, here, online, new):
-        """New counts, after a scan or a change. Called from any thread; the icon's own thread draws them, and
-        only when they changed, so this costs nothing between scans."""
+    def show(self, here, online, new, update=""):
+        """New counts (and the version an update would bring, or ""), after a scan or a change. Called from any
+        thread; the icon's own thread draws them, and only when they changed, so this costs nothing between scans."""
         status = (here, online, new)
-        if status == self.status:
+        if status == self.status and update == self.update:
             return
-        self.status = status
+        self.status, self.update = status, update
         if self.hwnd:
             ctypes.windll.user32.PostMessageW(self.hwnd, TRAY_UPDATE, 0, 0)
 
+    def entries(self):
+        """The menu now: MENU, with "Update to X.Y.Z" after "Scan now" while an update waits."""
+        menu = list(MENU)
+        if self.update:
+            menu.insert(2, (f"Update to {self.update}", "update"))
+        return menu
+
     def choose(self, number):
         """A menu choice by its number (1 = the first entry); unknown numbers do nothing."""
-        entries = [entry for entry in MENU if entry]
+        entries = [entry for entry in self.entries() if entry]
         if 1 <= number <= len(entries):
             self.actions[entries[number - 1][1]]()
 
@@ -124,13 +132,13 @@ class Tray:
 
         def describe():
             data.hIcon = icons[bool(self.status and self.status[2])]
-            data.szTip = tip_text(self.started, self.status)
+            data.szTip = tip_text(self.started, self.status, self.update)[:127]
         describe()
 
         def menu(hwnd):
             popup = user32.CreatePopupMenu()
             number = 0
-            for entry in MENU:
+            for entry in self.entries():
                 if entry:
                     number += 1
                     user32.AppendMenuW(popup, 0, number, entry[0])

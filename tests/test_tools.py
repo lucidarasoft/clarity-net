@@ -5,17 +5,20 @@
 and the Windows installer's helpers."""
 
 import contextlib
+import hashlib
 import io
 import shutil
 import subprocess
 import sys
 import unittest
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
 import support
 import claritynet
+from claritynet import ed25519, update
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -23,6 +26,7 @@ sys.path.insert(0, str(ROOT / "tools" / "installer"))
 
 import build_pyz  # noqa: E402  (needs the paths above)
 import make_installer  # noqa: E402
+import sign_update  # noqa: E402
 import version  # noqa: E402
 
 INIT_TEXT = '"""ClarityNet."""\n\n__version__ = "{}"  # note\n__build__ = ""  # note\n__author__ = "Oshan Pitigala"\n'
@@ -162,12 +166,84 @@ class OneFileBuild(unittest.TestCase):
             shutil.copy2(ROOT / name, project / name)
         init = project / "src" / "claritynet" / "__init__.py"
         version.stamp("1.0.42", "261116-0231-run57.1", init)
+        (project / "src" / "claritynet" / "_update_test.py").write_text("SOURCE = 'x'", encoding="utf-8")   # a test build's: never shipped
         with mock.patch.object(build_pyz, "ROOT", project), mock.patch.object(version, "INIT", init):
             built = build_pyz.build(project / "dist")
         self.assertEqual(built.name, "claritynet-1.0.42.pyz")
+        self.assertEqual((project / "dist" / "claritynet.pyz").read_bytes(), built.read_bytes())     # the stable name
+        with zipfile.ZipFile(built) as archive:
+            self.assertNotIn("claritynet/_update_test.py", archive.namelist())
         shown = subprocess.run([sys.executable, str(built), "--version"], capture_output=True, text=True, timeout=30)
         self.assertEqual(shown.stdout.strip(), "ClarityNet 1.0.42 (build 261116-0231-run57.1)")
+        tested = subprocess.run([sys.executable, str(built), "--self-test"], capture_output=True, text=True, timeout=60)
+        self.assertEqual((tested.returncode, tested.stdout.strip()), (0, "ok"))
 
+
+
+class SignUpdate(unittest.TestCase):
+    """tools/sign_update.py: the manifest every copy reads, from the release files and the pull request body."""
+
+    def dist(self, version="1.2.0"):
+        folder = support.SANDBOX / f"dist-{self.id()}"
+        folder.mkdir(exist_ok=True)
+        for pattern, body in zip(sign_update.FILES.values(), (b"setup", b"pyz", b"wheel")):
+            (folder / pattern.format(version)).write_bytes(body)
+        return folder
+
+    def test_levels_from_the_pull_request(self):
+        self.assertEqual(sign_update.level_of("- A fix (#3)\n\nCloses #3"), ("normal", ""))
+        self.assertEqual(sign_update.level_of("Update: important - Fixes wrong times.\n- x"), ("important", "Fixes wrong times."))
+        self.assertEqual(sign_update.level_of("update: CRITICAL: Security fix"), ("critical", "Security fix"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(sign_update.level_of("Update: loud - x"), ("normal", ""))
+
+    def test_notes_are_the_list_lines_without_closes_or_update(self):
+        body = "## ClarityNet {version}\n- Updates install by themselves (#16)\n* Later menu (#19)\n\nUpdate: important - x\nCloses #16\nFixes #19"
+        self.assertEqual(sign_update.notes_of(body, "1.2.0"), ["Updates install by themselves (#16)", "Later menu (#19)"])
+        self.assertEqual(sign_update.notes_of("A plain line\nCloses #2", "1.2.0"), ["A plain line"])
+        template = (ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")     # the form contributors fill in
+        self.assertEqual(sign_update.notes_of(template, "1.2.0"), ["<what changed for people, in simple words> (#PR)"])
+        self.assertEqual(sign_update.level_of(template), ("normal", ""))
+
+    def test_manifest_verifies_and_carries_levels_forward(self):
+        folder = self.dist()
+        previous = {"needed": [{"below": "1.1.4", "level": "critical", "reason": "Old fix"}, {"below": "9.0.0", "level": "critical"}]}
+        built = sign_update.build(folder, "1.2.0", "261208-1012-run61.1", "Update: important - Times\n- One", previous, now=1000)
+        self.assertEqual(built["needed"], [{"below": "1.1.4", "level": "critical", "reason": "Old fix"},
+                                           {"below": "1.2.0", "level": "important", "reason": "Times"}])
+        self.assertEqual(built["files"]["pyz"], {"name": "claritynet-1.2.0.pyz", "size": 3, "sha256": hashlib.sha256(b"pyz").hexdigest()})
+        seed = bytes(range(32))
+        data, sig = sign_update.signed(built, seed)
+        public = ed25519.public_key(seed)
+        with mock.patch.object(update, "KEYS", {hashlib.sha256(public).hexdigest()[:16]: public.hex()}):
+            read = update.read_manifest(data, sig)
+        self.assertEqual((read["version"], read["level"], read["notes"]), ("1.2.0", "important", ["One"]))
+
+    def test_a_missing_file_stops_the_release(self):
+        folder = self.dist()
+        (folder / "ClarityNet-Setup-1.2.0.exe").unlink()
+        with self.assertRaises(SystemExit):
+            sign_update.build(folder, "1.2.0", "b", "")
+
+    def test_main_needs_the_key(self):
+        folder = self.dist()
+        body = folder / "body.md"
+        body.write_text("- One", encoding="utf-8")
+        argv = ["--dist", str(folder), "--version", "1.2.0", "--build", "b", "--body-file", str(body)]
+        with mock.patch.dict(sign_update.os.environ, {"UPDATE_SIGNING_KEY": ""}), self.assertRaises(SystemExit):
+            sign_update.main(argv)
+        with mock.patch.dict(sign_update.os.environ, {"UPDATE_SIGNING_KEY": bytes(range(32)).hex()}), contextlib.redirect_stdout(io.StringIO()):
+            sign_update.main(argv)
+        self.assertTrue((folder / "claritynet-update.json.sig").is_file())
+
+
+class TestBuilds(unittest.TestCase):
+    def test_test_update_source_is_never_shipped(self):
+        text = make_installer.test_update_text("http://127.0.0.1:8800/releases", bytes(range(32)).hex())
+        self.assertIn("SOURCE = 'http://127.0.0.1:8800/releases'", text)
+        ignored = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()     # (no git in the CI containers)
+        self.assertIn("src/claritynet/_update_test.py", ignored)
+        self.assertFalse((ROOT / "src" / "claritynet" / "_update_test.py").exists())
 
 if __name__ == "__main__":
     unittest.main()

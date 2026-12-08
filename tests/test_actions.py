@@ -161,5 +161,14 @@ class Wake(unittest.TestCase):
         self.assertEqual({target for _, target in self.sends("")}, {("255.255.255.255", 9), ("255.255.255.255", 7)})
 
 
+
+class StartCommand(unittest.TestCase):
+    def test_start_command_keeps_the_arguments(self):
+        self.assertEqual(actions.start_command(["--port", "9000"])[-2:], ["--port", "9000"])
+        self.assertEqual(actions.program()[0], "checkout")
+        app = str(support.SANDBOX / "ClarityNet" / "ClarityNet.exe")
+        with mock.patch.object(actions.sys, "frozen", True, create=True), mock.patch.object(actions.sys, "executable", app):
+            self.assertEqual(actions.start_command(["--no-browser"]), [app, "--no-browser"])
+
 if __name__ == "__main__":
     unittest.main()

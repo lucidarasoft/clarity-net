@@ -41,7 +41,11 @@ clarity-net/
 
 Branch from `main`, open a pull request, and the tests must pass. Give it a short title that says what
 changed for the user. While a bundle of features is built on a `release/X.Y` branch, feature pull requests
-go to that branch instead; fixes still go to `main`.
+go to that branch instead; fixes still go to `main`. The pull request form asks for the release note line and
+how much the change matters to people who already run ClarityNet (the `Update:` line, below).
+
+Contributors never need a key and never release anything: only the owner's merge into `main` makes a release,
+and the signing key works only there.
 
 ## Versions and releases
 
@@ -59,10 +63,10 @@ Versions are MAJOR.MINOR.PATCH. The code holds only MAJOR.MINOR, as `__version__
 | When | What GitHub Actions does |
 |---|---|
 | Pull request | Tests on Linux, macOS and Windows (`test.yml`) |
-| Merge to `main` | Tests, then releases the next version: GitHub Release with the one file and the package, tag `vX.Y.Z`, and PyPI (`release.yml`). A Windows job then adds the installer to the same release, with the same version and build ID |
+| Merge to `main` | Tests, then releases the next version (`release.yml`): a draft GitHub Release with the one file and the package; a Windows job adds the installer (same version and build ID); the `publish` job signs `claritynet-update.json` and makes the release public with tag `vX.Y.Z`; then PyPI |
 
 The release notes are the body of the pull request merged into `main`, so write it for users (`{version}`
-becomes the version number; `Closes #N` lines are left out). A pull request with no body gets GitHub's
+becomes the version number; `Closes #N` and `Update:` lines are left out). A pull request with no body gets GitHub's
 generated notes. A bundle branch `release/X.Y` collects several feature pull requests and reaches `main` as
 one release, so users get one download instead of one per feature.
 
@@ -73,3 +77,25 @@ it already has.
 
 PyPI uses trusted publishing (no token). Set it up once at pypi.org > Your account > Publishing:
 project `claritynet`, this repository's owner and name, workflow `release.yml`, environment `pypi`.
+
+### Signed updates
+
+Every copy of ClarityNet checks GitHub once a day for `releases/latest/download/claritynet-update.json` and its
+signature `claritynet-update.json.sig`, and installs only what is signed with a key it trusts
+(`KEYS` in `src/claritynet/update.py`). The `publish` job writes and signs the file with `tools/sign_update.py`.
+
+- **How much a release matters.** One line in the body of the pull request merged into `main`:
+  `Update: important - <one line why>` or `Update: critical - <one line why>` (no line: normal). Normal releases
+  install by themselves a day after release; important ones at the next quiet moment and can't be skipped;
+  critical ones (security fixes) within the hour, and people with automatic updates off are reminded every hour.
+  The level stays for older versions: someone on a version below a critical fix keeps seeing it as critical.
+- **Keys.** Two Ed25519 key pairs. The release key's private part is the secret `UPDATE_SIGNING_KEY` (its 32-byte
+  seed in hex) in the GitHub environment `release-signing`, which only `main` may use. The backup key is never
+  online. The owner keeps both private keys in two safe places. A unit test pins the trusted public keys, so a
+  change to them shows plainly in review.
+- **Release key lost or leaked.** Sign the next release with the backup key; that release trusts a new pair
+  (new release key, new backup key), and the secret is replaced. Every copy keeps updating by itself.
+- **Emergency stop.** If a release turns out bad, mark it pre-release (or delete its `claritynet-update.json`):
+  "latest" moves back and copies that haven't updated stop seeing it. Then release a fix.
+- **A test build.** `python tools/installer/make_installer.py --test-update http://127.0.0.1:8800/releases,<public key hex>`
+  builds an installer that updates from a local server with a throwaway key; it is never committed or released.

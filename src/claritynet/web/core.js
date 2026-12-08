@@ -58,6 +58,12 @@ const I = {
   chev:    glyph(`<path d="M6 9.5l6 6 6-6"/>`, 18, 1.8),
   eye:     glyph(`<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>`, 18, 1.8),
   globe:   glyph(`<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.8 2.6 14.2 0 17M12 3.5c-2.6 2.8-2.6 14.2 0 17"/>`, 15, 1.7),
+  arrowUp: glyph(`<path d="M12 19V6M6.5 11.5L12 6l5.5 5.5"/>`, 18, 1.9),
+  download: glyph(`<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>`, 18, 1.8),
+  shield:  glyph(`<path d="M12 3.5l7 2.8v5.2c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6.3z"/>`, 15, 1.8),
+  alert:   glyph(`<path d="M12 4l9 15.5H3z"/><path d="M12 10v4"/><circle cx="12" cy="16.8" r=".9" fill="currentColor" stroke="none"/>`, 18, 1.8),
+  code:    glyph(`<path d="M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5M13.5 5l-3 14"/>`, 18, 1.8),
+  gauge:   glyph(`<path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l3.5-5"/><circle cx="12" cy="17" r="1.2" fill="currentColor" stroke="none"/>`, 15, 1.8),
   find:    glyph(`<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12l6-6"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>`, 17, 1.8),
 };
 
@@ -124,6 +130,16 @@ const TIPS = {
   reset: "Deletes every remembered device, name, group, note and all history. Settings stay.",
   keys: () => "<kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>Devices, Insights, Activity\n<kbd>/</kbd>Search\n"
     + (SNAPSHOT ? "" : "<kbd>R</kbd>Scan now\n<kbd>N</kbd>Name devices\n<kbd>F</kbd>Find a device\n<kbd>,</kbd>Settings\n") + "<kbd>Esc</kbd>Close or clear",
+  autoupdate: "On: ClarityNet installs new versions by itself when you are not using it, and keeps all your names, groups and history. "
+    + "Off: it tells you and waits for you.\nEither way it asks GitHub, where its releases live, once a day if there is a newer version. "
+    + "It sends no device names and no ID. Start it with --no-update-check to stop this.",
+  updatecmd: () => `This copy was installed by ${(S && S.update && S.update.tool) || "a tool"}, which keeps its own programs up to date. Run this command to update it.`,
+  updatesafe: "Every update is signed by LucidaraSoft. ClarityNet checks the signature, the size and the checksum before it installs anything, and deletes a file that doesn't pass.",
+  updateneeded: "LucidaraSoft marks a version important or a security fix when it fixes something you shouldn't wait for. These can be postponed, not skipped.",
+  updating: "ClarityNet saves your data, installs the new version and starts again. It takes a few seconds.",
+  limiteddata: "On a limited connection (mobile data, a phone hotspot, a capped plan) ClarityNet doesn't download updates by itself. "
+    + "It still checks for them, which uses about 2 KB. Turn this on for networks where data costs money. "
+    + "ClarityNet follows your system when it says the connection is limited.",
   about: () => SNAPSHOT ? "A saved report. Run ClarityNet to scan again." : "Results stay on this computer. ClarityNet keeps running after you close this page. To stop it, use Quit in Settings.",
 };
 const info = key => `<button class="info" type="button" data-tip="${key}" aria-label="More information" aria-expanded="false">i</button>`;
@@ -163,6 +179,7 @@ async function api(path, method, data) {
 }
 
 const watchingCheck = () => !document.hidden && (S.devices || []).some(d => d.checking && open.has(d.key));
+const updateBusy = () => !document.hidden && !!S.update && ["downloading", "verifying", "installing"].includes(S.update.status);
 async function poll() {
   if (polling) return;
   polling = true;
@@ -171,8 +188,9 @@ async function poll() {
       const next = await api("/api/state");
       if (next) draw(next);
       if (S.scanning) await sleep(400);
+      else if (updateBusy()) await sleep(500);           // an update downloads: show its progress
       else if (watchingCheck()) await sleep(1000);       // an open device's port check: show its progress
-    } while (S.scanning || watchingCheck());
+    } while (S.scanning || updateBusy() || watchingCheck());
   } catch (err) { halted(); }
   polling = false;
 }
@@ -185,6 +203,7 @@ async function scan() {
 }
 
 function halted() {
+  lostDuringUpdate();                  // an update restarts the program: the page waits for it, quietly
   if (S) S.scanning = false;
   stateTag = "";                       // the next answer is drawn in full, so the page comes back to life
   wasScanning = false;

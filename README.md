@@ -1,7 +1,7 @@
 # ClarityNet
 
 **See every device on your network, and know which one is which.**
-A private network scanner with a live dashboard. Free, open source, and nothing leaves your computer.
+A private network scanner with a live dashboard. Free, open source, and your device list never leaves your computer.
 By [LucidaraSoft](https://lucidarasoft.com). *Clarity, engineered.*
 
 <p>
@@ -20,8 +20,10 @@ By [LucidaraSoft](https://lucidarasoft.com). *Clarity, engineered.*
   (a web page, file sharing, printing) only on networks you trust, and slowly.
 - **Alerts.** A desktop notice when a new device joins, or a device you watch comes or goes.
 - **Easy to start.** A Windows installer, or plain Python 3.8 or newer with no other software. Windows, macOS and Linux.
-- **Works offline.** The page loads nothing from the internet. The only download is the optional
-  maker list (1.4 MB, once, when you ask for it).
+- **Keeps itself up to date.** New versions install when you're not using ClarityNet, with all your names and history
+  kept. Every update is signed by LucidaraSoft and checked before it installs. Turn it off any time.
+- **Works offline.** The page loads nothing from the internet. The only downloads are the optional
+  maker list (1.4 MB, once, when you ask for it) and updates (see [Updates](#updates)).
 
 ## Install
 
@@ -55,6 +57,9 @@ The dashboard opens in your browser and the program keeps scanning while it runs
 | `claritynet --save report.html` | Scan once and save a report file |
 | `claritynet --port 9000` | Use another port for the dashboard (the default is 8765) |
 | `claritynet --subnet 192.168.1.0/24` | Scan this range (useful when a VPN is on) |
+| `claritynet --update` | Check for a new version now and install it |
+| `claritynet --updates off` | Don't install new versions by themselves; only tell me (`on` is the default) |
+| `claritynet --no-update-check` | Never ask GitHub for a new version |
 | `claritynet --help` | Show all options |
 
 Run the same command again to open the page: only one copy runs at a time.
@@ -62,6 +67,27 @@ To stop it, click **Quit** in Settings (the gear).
 
 On Windows, ClarityNet also has an icon in the taskbar's notification area. Hover it for the device count,
 click it to open the page, right-click it to scan now or quit. A small orange dot on it means new devices joined.
+
+## Updates
+
+ClarityNet asks GitHub, where its releases live, once a day whether there is a new version. It sends no device
+names and no ID. With **Automatic updates** on (Settings > Updates, the default), it installs a new version when
+you're not using it, starts again in a few seconds, and says "ClarityNet updated". Off: it tells you, and you
+choose **Update** or **Later** (in an hour, tomorrow, or skip that version). Every update is signed by
+LucidaraSoft; ClarityNet checks the signature, size and checksum before it installs anything, and keeps a copy of
+your data from before.
+
+| Installed with | How it updates |
+|---|---|
+| The Windows installer | By itself. An install for everyone on the computer asks Windows for administrator approval |
+| The one file (`.pyz`) | By itself, in the same place |
+| `pip` in your own environment | By itself |
+| `pipx`, `uv tool`, or your system's Python | Settings shows the command to run (`pipx upgrade claritynet`, ...) |
+| A source checkout | `git pull` |
+
+On mobile data or a phone hotspot (your system says the connection is limited, or you turned on **Limited data**
+for that network in Settings > Networks), updates wait until you choose **Download anyway**. To send nothing at
+all, start ClarityNet with `--no-update-check`.
 
 ## Good to know
 
@@ -84,8 +110,10 @@ Every release is on the [Releases page](https://github.com/lucidarasoft/clarity-
 |---|---|
 | `ClarityNet-Setup-<version>.exe` | Windows: the app with its own Python, Start menu entry and uninstaller |
 | `claritynet-<version>.pyz` | One file, no install: `python claritynet-<version>.pyz` |
+| `claritynet.pyz` | The same file under a name that never changes: [always the newest](https://github.com/lucidarasoft/clarity-net/releases/latest/download/claritynet.pyz) |
 | `claritynet-<version>-py3-none-any.whl` | Installing with pip, offline |
 | `claritynet-<version>.tar.gz` | The source code |
+| `claritynet-update.json` and `.sig` | What ClarityNet reads to update itself: the files, their checksums, and LucidaraSoft's signature |
 
 Each release shows its build ID too. ClarityNet shows the same ID in Settings > About.
 

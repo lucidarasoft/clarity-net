@@ -314,3 +314,46 @@ def worker_count():
         return 96 if soft >= 1024 else 40
     except (ImportError, ValueError, OSError):
         return 40
+
+
+# ---- limited data: mobile data, a phone hotspot or a capped plan (updates don't download by themselves then) ----
+COST_SCRIPT = ("$p = [Windows.Networking.Connectivity.NetworkInformation, Windows.Networking.Connectivity, ContentType = WindowsRuntime]"
+               "::GetInternetConnectionProfile(); if ($p) { $c = $p.GetConnectionCost();"
+               "\"$($c.NetworkCostType) $($c.Roaming) $($c.OverDataLimit) $($c.BackgroundDataUsageRestricted)\" }")
+METERED_RE = re.compile(r"GENERAL\.METERED:\s*(\w+)")
+HOTSPOT = ipaddress.ip_network("172.20.10.0/28")  # the addresses an iPhone hotspot gives out
+LIMITED_FOR = 600                                 # the system's answer is kept this many seconds
+_limited = {"at": None, "answer": (None, "")}
+
+
+def parse_cost(text):
+    """Windows' connection cost ("Unrestricted False False False") -> True when the data is limited, None when unknown."""
+    words = text.split()
+    if len(words) < 4:
+        return None
+    return words[0].lower() in ("fixed", "variable") or any(word.lower() == "true" for word in words[1:4])
+
+
+def parse_metered(text):
+    """NetworkManager's GENERAL.METERED ("yes", "yes (guessed)", "no", "unknown") -> True, False or None."""
+    found = METERED_RE.search(text)
+    return None if not found or found.group(1) == "unknown" else found.group(1) == "yes"
+
+
+def limited():
+    """(True/False/None, where the answer came from): whether this computer's internet connection has limited
+    data, as the system knows it. None: the system doesn't say. Asked at most every 10 minutes."""
+    now = time.monotonic()
+    if _limited["at"] is not None and now - _limited["at"] < LIMITED_FOR:
+        return _limited["answer"]
+    if SYSTEM == "Windows":
+        answer = parse_cost(run(["powershell", "-NoProfile", "-NonInteractive", "-Command", COST_SCRIPT], timeout=10)[1]), "Windows"
+    elif SYSTEM == "Linux":
+        device = next((name for name, dest, _, mask in linux_routes() if not int(dest) and not int(mask)), "")
+        text = run(["nmcli", "-t", "-f", "GENERAL.METERED", "device", "show", device])[1] if device else ""
+        answer = parse_metered(text), "NetworkManager"
+    else:                                         # macOS keeps Low Data Mode in its Network framework only
+        ip = local_ip()
+        answer = (True if ip and ipaddress.ip_address(ip) in HOTSPOT else None), "macOS"
+    _limited.update(at=now, answer=answer)
+    return answer

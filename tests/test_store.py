@@ -17,6 +17,8 @@ from claritynet.store import EVENTS, HISTORY, SESSION_GAP, Store, internet_targe
 from claritynet.system import ScanError
 from support import DAY, NET, found
 
+UPDATES = {"updates": True, **store_mod.UPDATE_FIELDS}   # what the updater keeps in the settings, untouched here
+
 T = 1_000_000           # a fixed "now" for the tests
 A, B, PHONE = "00:11:22:33:44:01", "00:11:22:33:44:02", "f6:1b:2c:9d:40:7e"
 
@@ -261,10 +263,10 @@ class Changes(unittest.TestCase):
         store = Store(None)
         for bad in ({"every": 7}, {"every": "60"}, {"every": True}, {"keep": 99}, {"keep": 7.0}, {"new_net": True}, {"new_net": ["on"]}):
             store.configure(bad)
-        self.assertEqual(store.settings, {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask"})
+        self.assertEqual(store.settings, {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask", **UPDATES})
         store.configure({"every": 300, "notify": 1, "keep": 7})
         self.assertEqual(store.settings, {"every": 300, "notify": True, "keep": 7, "asked": True, "new_net": "ask",   # a choice answers the offer
-                                          "internet": ""})
+                                          "internet": "", **UPDATES})
 
     def test_internet_target(self):
         for value, target in (("", ""), ("off", ""), (" Cloudflare ", "1.1.1.1"), ("google", "8.8.8.8"), ("9.9.9.9", "9.9.9.9")):
@@ -364,7 +366,7 @@ class File(unittest.TestCase):
         store.configure({"every": 300, "keep": 99, "theme": "dark", "new_net": "off"})
         again = Store(self.path).load()
         self.assertEqual(again.devices["k"]["label"], "NAS")
-        self.assertEqual(again.settings, {"every": 300, "notify": False, "keep": 30, "asked": True, "internet": "", "new_net": "off"})
+        self.assertEqual(again.settings, {"every": 300, "notify": False, "keep": 30, "asked": True, "internet": "", "new_net": "off", **UPDATES})
         self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["version"], 2)
         again.seen([found(A)], T, NET)                                       # the first scan takes them in
         self.assertEqual(again.devices["k"]["label"], "NAS")
@@ -456,6 +458,47 @@ class File(unittest.TestCase):
         self.assertLess(self.path.stat().st_size, 400_000)
         self.assertLessEqual(len(store.events), store_mod.EVENTS)
 
+
+
+class Updates(unittest.TestCase):
+    def setUp(self):
+        self.path = support.SANDBOX / f"devices-{self.id()}.json"
+
+    def test_automatic_updates_setting(self):
+        store = Store(self.path)
+        self.assertTrue(store.settings["updates"])                       # on for everyone
+        for bad in ({"updates": 1}, {"updates": "off"}, {"updates": None}):
+            store.configure(bad)
+            self.assertTrue(store.settings["updates"])
+        store.configure({"updates": False})
+        self.assertFalse(Store(self.path).load().settings["updates"])
+
+    def test_what_the_updater_remembers(self):
+        store = Store(self.path)
+        store.set_update(update_checked=123, updated_to="1.2.0", update_later={"version": "1.2.0", "until": 9, "skip": False}, every=60)
+        again = Store(self.path).load()
+        self.assertEqual((again.settings["update_checked"], again.settings["updated_to"]), (123, "1.2.0"))
+        self.assertEqual(again.settings["update_later"]["until"], 9)
+        self.assertEqual(again.settings["every"], 0)                     # only the updater's own fields
+
+    def test_hand_edited_update_values_are_forgotten(self):
+        self.path.write_text(json.dumps({"version": 2, "settings": {"updates": "yes", "update_later": "soon", "update_tries": 3,
+                                                                    "updated_to": 5, "update_checked": "x"}}), encoding="utf-8")
+        store = Store(self.path).load()
+        self.assertEqual({k: store.settings[k] for k in UPDATES}, {**UPDATES, "updates": True})
+
+    def test_limited_data_per_network(self):
+        store = Store(self.path)
+        store.seen([found("aa:bb:cc:00:00:01")], 1000.0, "home", NET)
+        self.assertIsNone(store.limited_choice())                        # follow the system
+        store.set_networks(["home"], {"limited": True})
+        self.assertTrue(store.limited_choice())
+        self.assertTrue(store.networks_list()[0]["limited"])
+        store.set_networks(["home"], {"limited": None})
+        self.assertIsNone(Store(self.path).load().limited_choice())
+        for bad in (1, "yes", []):
+            with self.assertRaises(ValueError):
+                store.set_networks(["home"], {"limited": bad})
 
 if __name__ == "__main__":
     unittest.main()

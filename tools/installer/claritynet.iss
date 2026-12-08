@@ -8,7 +8,9 @@
 ; everyone does it directly; an install for one user asks Windows for administrator approval just for that
 ; step, and if it is refused, the install still finishes and the last page says the firewall was not set up.
 ; Uninstalling stops ClarityNet and removes its shortcuts, firewall rule and sign-in start; the user's
-; devices.json stays.
+; devices.json stays. ClarityNet updates itself by running this installer silently (/VERYSILENT /CURRENTUSER or
+; /ALLUSERS, src/claritynet/update.py); a small helper starts ClarityNet again afterwards, so "Open ClarityNet"
+; stays skipped when silent.
 
 #ifndef AppVersion
   #define AppVersion "1.0.dev0"
@@ -85,16 +87,35 @@ Type: files; Name: "{userstartup}\ClarityNet.cmd"
 var
   FirewallLine: String;   { what the last page says about the firewall }
 
+{ True while a copy of ClarityNet runs. }
+function ClarityNetRuns(): Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{cmd}'), '/C tasklist /FI "IMAGENAME eq ClarityNet.exe" | find /I "ClarityNet.exe"', '', SW_HIDE,
+                 ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
 { ClarityNet has no window that Windows can ask to close, so stop it before its files are replaced or
-  removed. taskkill returns before Windows lets go of the files: wait until no copy runs (at most 5 s). }
-procedure StopClarityNet();
+  removed. First ask it to save and stop (ClarityNet.exe --quit, as the person who runs it; an older ClarityNet
+  without --quit just ends with an error), so no unsaved scan results are lost. Then taskkill whatever still runs;
+  taskkill returns before Windows lets go of the files: wait until no copy runs (at most 5 s). }
+procedure StopClarityNet(Uninstalling: Boolean);
 var
   Code, Tries: Integer;
 begin
+  if FileExists(ExpandConstant('{app}\ClarityNet.exe')) and ClarityNetRuns() then
+  begin
+    if Uninstalling then
+      Exec(ExpandConstant('{app}\ClarityNet.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code)
+    else
+      ExecAsOriginalUser(ExpandConstant('{app}\ClarityNet.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  end;
+  if not ClarityNetRuns() then
+    exit;
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM ClarityNet.exe /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Tries := 0;
-  while (Tries < 25) and Exec(ExpandConstant('{cmd}'), '/C tasklist /FI "IMAGENAME eq ClarityNet.exe" | find /I "ClarityNet.exe"',
-                              '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) do
+  while (Tries < 25) and ClarityNetRuns() do
   begin
     Sleep(200);
     Tries := Tries + 1;
@@ -142,7 +163,7 @@ end;
 { After the person chose to install (an update of a running copy, too). }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  StopClarityNet();
+  StopClarityNet(False);
   Result := '';
 end;
 
@@ -150,7 +171,8 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep <> ssPostInstall then
     exit;
-  if WizardIsTaskSelected('firewallask') then
+  { A silent update (ClarityNet updating itself) never asks for approval again when the rule is already there. }
+  if WizardIsTaskSelected('firewallask') and not (WizardSilent() and FirewallRuleExists()) then
     AllowThroughFirewall();
   if (WizardIsTaskSelected('firewall') or WizardIsTaskSelected('firewallask')) and FirewallRuleExists() then
     FirewallLine := 'Windows Firewall: ClarityNet is allowed, so it hears device names.'
@@ -180,7 +202,7 @@ var
   Code: Integer;
 begin
   if CurUninstallStep = usUninstall then
-    StopClarityNet();
+    StopClarityNet(True);
   if (CurUninstallStep = usPostUninstall) and not IsAdminInstallMode() and FirewallRuleExists() then
     ShellExec('runas', ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall delete rule name=ClarityNet', '', SW_HIDE,
               ewWaitUntilTerminated, Code);
