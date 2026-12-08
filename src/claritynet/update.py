@@ -207,12 +207,17 @@ def level_for(manifest, version):
     return max(found, key=lambda pair: LEVELS.index(pair[0]))
 
 
-def policy(*, auto, can, level, age, downloaded, limited_now, admin, busy, view_age, ready_age, later_until, now, tries):
+def policy(*, auto, can, level, age, downloaded, limited_now, admin, busy, view_age, ready_age, later_until, now, tries, slot=0):
     """What automatic updates do now: "idle", "download", "wait" (for a calm moment), "install" or "countdown".
-    age: seconds since the release; view_age: since a page last asked for the state; ready_age: since the download."""
+    age: seconds since the newest release; view_age: since a page last asked for the state; ready_age: since the
+    download; slot: this copy's own extra wait (0 to a day, see Updater.slot).
+    A normal release waits a day, then this copy's slot: installs spread over the second day (a staged rollout, like
+    browsers and app stores do), so a bad release can be pulled before most copies get it. A fix released meanwhile
+    is the newest release, so the wait starts again for it and the bad one is skipped; never an older version.
+    Important and critical releases don't wait."""
     if not auto or not can or tries >= 2 or (later_until and now < later_until):
         return "idle"
-    if level == "normal" and age < DAY:          # a day, so a bad release can be pulled before it reaches anyone
+    if level == "normal" and age < DAY + slot:
         return "idle"
     if not downloaded:
         return "idle" if limited_now else "download"
@@ -447,6 +452,15 @@ class Updater:
         entry = self.entry()
         return {"version": m["version"], "published": m["published"], "notes": m["notes"], "url": m["url"],
                 "size": entry["size"] if entry else 0, "level": level, "reason": reason}
+
+    def slot(self):
+        """This copy's place in the staged rollout: 0 to a day, picked at random once and kept, so the copies of all
+        users spread out over the day after a release has waited its first day."""
+        slot = self.store.settings.get("update_slot")
+        if not isinstance(slot, int):
+            slot = random.randint(0, DAY)
+            self.store.set_update(update_slot=slot)
+        return slot
 
     def limited_now(self):
         """Limited data on this network: the person's choice for it (Settings > Networks), else what the system says."""
@@ -793,7 +807,7 @@ class Updater:
                           downloaded=downloaded, limited_now=self.limited_now(), admin=self.way["how"] == "installer-all",
                           busy=bool(self.busy and self.busy()), view_age=mono - self.last_view,
                           ready_age=mono - (self.ready_at or mono), later_until=self.later_until(latest), now=now,
-                          tries=tries.get("count", 0) if tries.get("version") == latest["version"] else 0)
+                          tries=tries.get("count", 0) if tries.get("version") == latest["version"] else 0, slot=self.slot())
         if decision == "download":
             self.begin(install=False)
         elif decision == "install" or (decision == "countdown" and self.countdown_at
@@ -823,7 +837,7 @@ class Updater:
         """Once per version in the terminal; for a security fix with automatic updates off, once a day on the desktop."""
         if self._told != latest["version"]:
             self._told = latest["version"]
-            print(f"\n  Update: ClarityNet {latest['version']} is available (Settings, Updates).")
+            print(f"\n  Update: ClarityNet {latest['version']} is available (Settings, About and updates).")
         if latest["level"] == "critical" and not (self.auto() and self.can()) and now - self._alerted >= DAY:
             self._alerted = now
             print(f"\n  Update: ClarityNet {latest['version']} fixes a security problem. Please update.")
@@ -833,14 +847,15 @@ class Updater:
 
     def _demo_seed(self):
         level = os.environ.get("CLARITYNET_DEMO_UPDATE", "normal")
-        if level == "current":
+        if level in ("current", "source"):
+            self.way = _way("source") if level == "source" else self.way
             return
         self.way = _way("managed", "pipx upgrade claritynet", "pipx") if level == "command" else _way("demo")
         reasons = {"important": "Fixes wrong online times after a restart.", "critical": "Fixes a security problem in the dashboard."}
         self.manifest = {"version": "1.2.0", "build": "", "url": "https://github.com/lucidarasoft/clarity-net/releases",
                          "published": time.time() - 2 * DAY, "level": level if level in LEVELS else "normal",
                          "reason": reasons.get(level, ""), "needed": [],
-                         "notes": ["Updates install by themselves when you're not using ClarityNet",
+                         "notes": ["Updates install by themselves while the page is closed",
                                    "Choose Later: in an hour, tomorrow, or skip a version",
                                    "Limited data: no automatic downloads on a phone hotspot"],
                          "files": {"pyz": {"name": "claritynet-1.2.0.pyz", "size": 11534336, "sha256": "0" * 64}}}

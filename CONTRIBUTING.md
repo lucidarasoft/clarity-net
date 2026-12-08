@@ -86,7 +86,9 @@ signature `claritynet-update.json.sig`, and installs only what is signed with a 
 
 - **How much a release matters.** One line in the body of the pull request merged into `main`:
   `Update: important - <one line why>` or `Update: critical - <one line why>` (no line: normal). Normal releases
-  install by themselves a day after release; important ones at the next quiet moment and can't be skipped;
+  install by themselves one to two days after release (a day, then a random
+  delay of up to a day that each copy keeps: a staged rollout; a fix released in that time restarts the wait and the
+  bad release is skipped); important ones at the next quiet moment and can't be skipped;
   critical ones (security fixes) within the hour, and people with automatic updates off are reminded every hour.
   The level stays for older versions: someone on a version below a critical fix keeps seeing it as critical.
 - **Keys.** Two Ed25519 key pairs. The release key's private part is the secret `UPDATE_SIGNING_KEY` (its 32-byte

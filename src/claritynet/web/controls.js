@@ -183,6 +183,7 @@ document.addEventListener("keydown", event => {
   const typing = event.target.matches("input, textarea, select");
   if (event.key === "Escape") {
     hideTip();
+    if (document.querySelector("dialog[open]")) return;          // the dialog closes itself; what is under it stays
     if (settingsOpen && netPage && !event.target.closest(".menu")) {     // Settings > Networks: clear the search, then go back
       if (event.target.id === "nets-q" && event.target.value) { event.target.value = netQuery = ""; renderNets(); }
       else showNetsPage(false);
