@@ -70,6 +70,7 @@ function renderSettings() {
                `Running since ${day(S.started)}, ${clock(S.started)}`)
       + setRow("Maker names", "makers", S.vendors ? `<span class="ok">${I.check}Installed</span>` : '<button class="btn sm" type="button" data-set="makers">Download</button>',
                S.vendors ? "" : "About 1.4 MB, one time")],
+    !SNAPSHOT && S.update && ["Updates", updateSection()],
     !SNAPSHOT && ["Data",
       setRow("Answer times", "trend", clear("history", "Clear"), `${data.answers || 0} saved`)
       + setRow("Online history and activity", "presence", clear("sessions", "Clear"), `${data.stays || 0} ${plural(data.stays || 0, "time", "times")} online, last ${Math.max(8, keepDays())} days`)
@@ -86,9 +87,17 @@ function renderSettings() {
 
 /* First run only: one button to keep watching (a scan every 5 minutes, and start at sign-in), so alerts and
    history keep working with the page closed. Asked once: "Turn on", "Not now" or choosing a background scan in
-   Settings answers it for good, so it never comes back after someone turned scanning off on purpose. */
+   Settings answers it for good, so it never comes back after someone turned scanning off on purpose.
+   The same place shows an update notice first (updates.js): one notice at a time. */
 function offerWatch() {
-  const box = $("watch-offer"), show = !SNAPSHOT && !cfg().every && !cfg().asked && !viewingPast();
+  const box = $("watch-offer"), note = !SNAPSHOT && !viewingPast() && updateNotice();
+  if (note) {
+    box.hidden = false;
+    box.className = `watch-offer u-note ${note.cls}`;
+    return setHTML(box, note.html);
+  }
+  box.className = "watch-offer";
+  const show = !SNAPSHOT && !cfg().every && !cfg().asked && !viewingPast();
   box.hidden = !show;
   if (show) setHTML(box, `<span class="wo-icon">${I.eye}</span>
     <div><b>Keep watching${info("keepwatch")}</b><small>A scan every 5 min${S.startup == null ? "" : ", from sign-in"}</small></div>
@@ -214,7 +223,8 @@ function renderNets() {
   const counts = {all: nets.length, on: nets.filter(n => n.alerts).length, past: nets.filter(n => !n.connected).length};
   morphHTML($("nets-seg"), [["all", "All"], bells && ["on", "Alerts on"], ["past", "Past"]].filter(Boolean).map(([value, label]) =>
     `<button type="button" data-filter="${value}" aria-pressed="${netFilter === value}">${label}<i>${counts[value]}</i></button>`).join(""));
-  setHTML($("nets-legend"), `<span>${I.door}Port checks${info("portchecks")}</span>` + (bells ? `<span>${I.bellSm}Alerts${info("netbells")}</span>` : ""));
+  setHTML($("nets-legend"), (S.update ? `<span>${I.gauge}Limited data${info("limiteddata")}</span>` : "")
+    + `<span>${I.door}Port checks${info("portchecks")}</span>` + (bells ? `<span>${I.bellSm}Alerts${info("netbells")}</span>` : ""));
   alertsNote($("nets-hint"));
 
   const list = nets.filter(n => (netFilter === "all" || (netFilter === "on" ? n.alerts : !n.connected)) && netMatch(n, q));
@@ -246,6 +256,11 @@ $("nets-body").addEventListener("input", event => {
 $("nets-body").addEventListener("click", event => {
   const t = event.target;
   if (t.closest(".nm-input")) return;
+  const limit = t.closest("[data-limited]");
+  if (limit) {
+    const n = (S.networks || []).find(net => net.id === limit.dataset.limited), on = n && netLimited(n).on;
+    return n && change("/api/network", {id: n.id, limited: !on}, `Limited data ${on ? "off" : "on"} for ${n.name}`);
+  }
   const bell = t.closest("[data-bell]"), door = t.closest("[data-ports]"), rename = t.closest("[data-rename]"), forget = t.closest("[data-forget]"),
         pick = t.closest("[data-net]"), filter = t.closest("[data-filter]"), bulk = t.closest("[data-bulk]");
   if (bell) ringBell(bell.dataset.bell);

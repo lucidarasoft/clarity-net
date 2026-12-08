@@ -6,8 +6,12 @@
 # MAJOR.MINOR in the tags (0 after a MINOR or MAJOR change). The build ID (time, run, attempt) is new each
 # build. "Re-run all jobs" keeps the version (the tag on this commit) with a new build ID; PyPI keeps the
 # files it already has. Pushes that change only docs or tests don't run.
-# Release notes: the merged pull request's body ({version} becomes the version, "Closes #N" lines are left out),
-# then a Full Changelog link. A pull request with no body gets GitHub's generated notes.
+# Release notes: the merged pull request's body ({version} becomes the version, "Closes #N" and "Update:" lines
+# are left out), then a Full Changelog link. A pull request with no body gets GitHub's generated notes.
+# The release stays a draft until the Windows installer is added and the "publish" job has signed
+# claritynet-update.json (tools/sign_update.py, key in the release-signing environment); then it goes public in
+# one step, so "latest" never points at a release without its installer or update file. Emergency stop for a bad
+# release: mark it pre-release or delete its claritynet-update.json; copies that haven't updated stop seeing it.
 # PyPI uses trusted publishing (no token): CONTRIBUTING.md > Versions and releases.
 name: release
 
@@ -53,8 +57,9 @@ jobs:
           python -m pip install --upgrade build
           python -m build
           python tools/build_pyz.py
-          python dist/claritynet-*.pyz --version
-      - name: Create the GitHub Release (or refresh it on a re-run)
+          python dist/claritynet.pyz --version
+          python dist/claritynet.pyz --self-test       # every module imports and the page builds
+      - name: Create the GitHub Release as a draft (or refresh it on a re-run)
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ steps.version.outputs.version }}
@@ -66,14 +71,14 @@ jobs:
             gh release edit "$TAG" --notes "Build: $BUILD"$'\n'"${body#*$'\n'}"
           else
             body=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].body // ""' \
-              | sed -E '/^(closes|fixes|resolves) #[0-9]+/Id' | sed "s/{version}/${TAG#v}/g")
+              | sed -E '/^(closes|fixes|resolves) #[0-9]+/Id; /^update:/Id' | sed "s/{version}/${TAG#v}/g")
             if [ -n "${body//[[:space:]]/}" ]; then
               since=$(git describe --tags --abbrev=0 2>/dev/null || true)
               link=${since:+$'\n\n'"**Full Changelog**: https://github.com/$GITHUB_REPOSITORY/compare/$since...$TAG"}
-              gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "ClarityNet ${TAG#v}" \
+              gh release create "$TAG" dist/* --draft --target "$GITHUB_SHA" --title "ClarityNet ${TAG#v}" \
                 --notes "Build: $BUILD"$'\n\n'"$body$link"
             else
-              gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "ClarityNet ${TAG#v}" \
+              gh release create "$TAG" dist/* --draft --target "$GITHUB_SHA" --title "ClarityNet ${TAG#v}" \
                 --notes "Build: $BUILD" --generate-notes
             fi
           fi
@@ -104,13 +109,50 @@ jobs:
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
       - name: Build the installer
         run: python tools/installer/make_installer.py
+      - name: Start-up test of the built app
+        run: |
+          $run = Start-Process -FilePath "dist\ClarityNet\ClarityNet.exe" -ArgumentList "--self-test" -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "ClarityNet.exe --self-test failed with exit code $($run.ExitCode)" }
       - name: Add it to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "v${{ needs.github-release.outputs.version }}" "dist/ClarityNet-Setup-${{ needs.github-release.outputs.version }}.exe" --clobber
 
+  publish:                                      # the signed update file, then the release goes public in one step
+    needs: [github-release, windows-installer]
+    runs-on: ubuntu-latest
+    environment: release-signing                # holds UPDATE_SIGNING_KEY; allowed from main only
+    permissions:
+      contents: write                           # to add the update file and publish the release
+      pull-requests: read                       # the level line ("Update: critical - ...") is in the merged pull request
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Sign the update file and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          VERSION: ${{ needs.github-release.outputs.version }}
+          BUILD: ${{ needs.github-release.outputs.build }}
+        run: |
+          TAG="v$VERSION"
+          gh release download "$TAG" -D dist -p "*.exe" -p "*.pyz" -p "*.whl"     # the files exactly as published
+          previous=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)   # the latest public release
+          if [ -n "$previous" ] && [ "$previous" != "$TAG" ]; then
+            gh release download "$previous" -D previous -p claritynet-update.json || true   # older releases have none
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].body // ""' > body.md
+          python tools/sign_update.py --dist dist --version "$VERSION" --build "$BUILD" --body-file body.md \
+            --previous previous/claritynet-update.json
+          gh release upload "$TAG" dist/claritynet-update.json dist/claritynet-update.json.sig --clobber
+          gh release download "$TAG" -D check -p claritynet-update.json                 # what users will read
+          cmp check/claritynet-update.json dist/claritynet-update.json
+          gh release edit "$TAG" --draft=false --latest
+
   pypi:
-    needs: github-release
+    needs: [github-release, publish]            # after the GitHub release is public, so both offer the same version
     runs-on: ubuntu-latest
     environment: pypi
     permissions:

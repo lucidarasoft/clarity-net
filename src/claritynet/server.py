@@ -23,8 +23,8 @@ from .system import ScanError
 from .vendors import download_vendors
 
 WEB = Path(__file__).with_name("web")
-CSS_FILES = ("base.css", "hero.css", "list.css", "views.css", "settings.css", "who.css", "extras.css", "mobile.css")
-JS_FILES = ("core.js", "bar.js", "list.js", "views.js", "detail.js", "radar.js", "settings.js", "who.js", "controls.js")    # one scope, in this order
+CSS_FILES = ("base.css", "hero.css", "list.css", "views.css", "settings.css", "updates.css", "who.css", "extras.css", "mobile.css")
+JS_FILES = ("core.js", "bar.js", "list.js", "views.js", "detail.js", "radar.js", "settings.js", "updates.js", "who.js", "controls.js")    # one scope, in this order
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 MAX_BODY = 16 * 1024                              # the biggest request the dashboard sends is far smaller
 MAX_READ = 1024 * 1024                            # bigger bodies are still read (and refused), up to this
@@ -49,11 +49,12 @@ def font_face():
 def page_for(snapshot=None):
     """The dashboard as one self-contained page: web/index.html with the styles and scripts put inside.
     With a snapshot baked in it works as a standalone file, no server needed. Read fresh each time,
-    so page edits show on reload."""
+    so page edits show on reload. A saved report leaves out the update offers."""
     page = (read_web("index.html")
             .replace("/*APP_CSS*/", "\n".join([font_face(), *map(read_web, CSS_FILES)]), 1)
             .replace("/*APP_JS*/", "\n".join(map(read_web, JS_FILES)), 1))
-    baked = "null" if snapshot is None else json.dumps(snapshot).replace("<", "\\u003c")
+    report = None if snapshot is None else {k: v for k, v in snapshot.items() if k != "update"}
+    baked = "null" if report is None else json.dumps(report).replace("<", "\\u003c")
     return page.replace("/*SNAPSHOT*/null", baked, 1)
 
 
@@ -90,6 +91,8 @@ class Handler(BaseHTTPRequestHandler):
         """The snapshot, with a tag of its content. When the page says it already has that state
         (X-ClarityNet-Have), answer 204 with no body: an idle dashboard then parses and redraws nothing.
         X-ClarityNet-Net names the network the page shows (another one than this computer is on)."""
+        if self.scanner.updater:                  # someone is looking: automatic updates wait for a calm moment
+            self.scanner.updater.viewed()
         data = json.dumps(self.scanner.snapshot(self.shown())).encode("utf-8")
         tag = hashlib.blake2b(data, digest_size=8).hexdigest()
         if self.headers.get("X-ClarityNet-Have") == tag:
@@ -183,6 +186,8 @@ class Handler(BaseHTTPRequestHandler):
             desktop_notify("Alerts are on", "You will get a notice here when a new or watched device comes or goes.")
         if store.settings["internet"] and store.settings["internet"] != was["internet"]:
             self.scanner.start()                  # the internet check was turned on: measure it now
+        if "updates" in data and self.scanner.updater:
+            self.scanner.updater.wake()           # automatic updates turned on or off: look again now
 
     def clear(self):
         data = self.body()
@@ -243,13 +248,15 @@ class Handler(BaseHTTPRequestHandler):
             wake(mac, str(ipaddress.ip_network(cidr).broadcast_address) if cidr else "")
 
     def network(self):
-        """Rename a network, choose its alerts or port checks, or forget it: {"id", "name" | "alerts" | "ports" | "forget"};
-        or the same for several: {"ids": [...], "alerts" | "ports" | "forget"}."""
+        """Rename a network, choose its alerts, port checks or limited data, or forget it:
+        {"id", "name" | "alerts" | "ports" | "limited" | "forget"}; or the same for several: {"ids": [...], ...}."""
         data = self.body()
         ids = data.get("ids") if "ids" in data else [data.get("id")]
         if not isinstance(ids, list) or not all(map(valid_key, ids)):
             raise ValueError
-        self.scanner.store.set_networks(ids, {k: data[k] for k in ("name", "alerts", "ports", "forget") if k in data})
+        self.scanner.store.set_networks(ids, {k: data[k] for k in ("name", "alerts", "ports", "limited", "forget") if k in data})
+        if "limited" in data and self.scanner.updater:
+            self.scanner.updater.wake()
         if data.get("ports"):
             self.scanner.plan_checks()            # turned on here: check this network's devices now, slowly
 
@@ -261,6 +268,12 @@ class Handler(BaseHTTPRequestHandler):
         self.scanner.check_services([key])
 
     UNREADABLE = "That request could not be read."
+    def update(self):
+        """Updates: {"action": "check" | "download" | "install" | "cancel" | "later" (with "for") | "seen"}."""
+        if not self.scanner.updater:
+            raise ValueError
+        self.scanner.updater.act(self.body())
+
     POST = {    # path -> (action, message for a bad request)
         "/api/scan": (scan_now, UNREADABLE),
         "/api/settings": (settings, "That setting could not be read."),
@@ -276,6 +289,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/wake": (change, UNREADABLE),
         "/api/network": (network, UNREADABLE),
         "/api/services": (services, "That device is not here right now."),
+        "/api/update": (update, UNREADABLE),
     }
 
 

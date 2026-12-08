@@ -1,0 +1,88 @@
+/* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
+/* ---------- updates: the Settings card, the page notice, Later, the installing card and What's new ---------- */
+/* the status card: an icon, what is happening, and the buttons under the text (the drawer is narrow everywhere) */
+.u-card{display:grid;grid-template-columns:36px minmax(0,1fr);align-items:center;gap:8px 12px;margin:10px 0 8px;padding:12px 12px 12px 12px;border-radius:12px;background:var(--bg)}
+.u-ico{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:color-mix(in srgb,var(--c-dev) 12%,transparent);color:var(--c-dev)}
+.u-ico svg{width:18px;height:18px}
+.is-ok .u-ico{background:color-mix(in srgb,var(--c-you) 14%,transparent);color:var(--c-you)}
+.is-warn .u-ico{background:color-mix(in srgb,var(--star-a) 18%,transparent);color:color-mix(in srgb,var(--star-a) 70%,var(--ink))}
+.is-off .u-ico{background:var(--card);color:var(--muted)}
+.u-txt{min-width:0}
+.u-txt b{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;font-weight:600;font-size:14px;line-height:1.3;overflow-wrap:anywhere}
+.u-txt small{display:block;margin-top:2px;color:var(--muted);font-size:12.5px;line-height:1.4;overflow-wrap:anywhere}
+.u-txt .info{margin-left:2px}
+.u-ver{font-variant-numeric:tabular-nums}
+.u-reason{color:var(--ink)}
+.u-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;grid-column:2;min-width:0}
+.u-acts .btn svg{margin:0 -4px 0 -2px;color:inherit}
+.u-acts .btn.solid svg{width:15px;height:15px}
+.u-later>.btn svg{width:15px;height:15px;margin-right:-6px}
+.u-later .menu{z-index:25;left:0;right:auto;width:232px;max-width:calc(100vw - 24px);transform-origin:top left}
+.u-menu [role=menuitem]{flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;height:auto;min-height:44px;padding:6px 10px}
+.u-menu [role=menuitem] span{font-weight:500}
+.u-menu [role=menuitem] small{margin-left:0;font-size:12px}
+/* "Important" and "Security fix": chips with words, never a bare dot */
+.u-chip{display:inline-flex;align-items:center;gap:2px;height:22px;padding:0 4px 0 9px;border-radius:99px;font-size:11.5px;font-weight:600;letter-spacing:.01em;white-space:nowrap}
+.u-chip .info{width:18px;height:18px;margin-left:0}
+.u-chip.imp{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c-dev) 45%,transparent);color:var(--c-dev)}
+.u-chip.crit{background:color-mix(in srgb,var(--star-a) 22%,transparent);color:color-mix(in srgb,var(--star-a) 55%,var(--ink))}
+/* the download's progress: one bar, moved by transform only */
+.u-bar{height:4px;margin-top:8px;border-radius:2px;background:color-mix(in srgb,var(--c-dev) 14%,var(--card));overflow:hidden}
+.u-bar i{display:block;height:100%;border-radius:2px;background:var(--c-dev);transform-origin:left;transition:transform .45s var(--ease)}
+.u-spin{width:12px;height:12px;border-radius:50%;border:2px solid color-mix(in srgb,currentColor 25%,transparent);border-top-color:currentColor;animation:spin .8s linear infinite}
+/* the command a tool updates with, ready to copy */
+.u-cmd{display:flex;align-items:center;gap:6px;margin-top:8px;padding:4px 4px 4px 10px;border-radius:8px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line)}
+.u-cmd code{flex:1;min-width:0;font:500 12.5px/1.5 ui-monospace,"Cascadia Mono",Consolas,monospace;overflow-wrap:anywhere}
+.u-cmd .copy{width:30px;height:30px;opacity:1}
+/* What's new, inline under the card */
+.u-notes{margin:0 0 12px;padding:2px 2px 0 14px;animation:rise .3s var(--ease)}
+.u-notes ul{margin:0;padding:0 0 0 16px;font-size:13.5px;line-height:1.5}
+.u-notes li+li{margin-top:4px}
+.u-notes:not(.all) li:nth-child(n+7){display:none}
+.u-notes .btn{margin:8px 8px 0 -2px}
+.u-link{display:inline-flex;align-items:center;gap:5px;margin-top:10px;color:var(--navy);font-size:13px;font-weight:500;text-decoration:none}
+.u-link:hover{text-decoration:underline;text-underline-offset:3px}
+.u-link svg{width:13px;height:13px}
+
+/* the notice on the main page (the "Keep watching" place): the buttons go under the words */
+.watch-offer.u-note{display:grid;grid-template-columns:36px minmax(0,1fr);row-gap:8px;padding:12px}
+.watch-offer.u-note .u-acts,.watch-offer.u-note .drop,.watch-offer.u-note .menu{flex:none}
+.watch-offer.u-note b{flex-wrap:wrap;gap:4px 8px;line-height:1.3}
+.watch-offer.u-note b b{display:inline;font-variant-numeric:tabular-nums}
+.watch-offer.u-note .wo-icon{align-self:start;background:color-mix(in srgb,var(--c-dev) 12%,transparent);color:var(--c-dev)}
+.watch-offer.u-note .wo-icon svg{width:18px;height:18px}
+.u-note.is-ok .wo-icon{background:color-mix(in srgb,var(--c-you) 14%,transparent);color:var(--c-you)}
+.u-note.is-warn .wo-icon,.u-note.is-crit .wo-icon{background:color-mix(in srgb,var(--star-a) 18%,transparent);color:color-mix(in srgb,var(--star-a) 70%,var(--ink))}
+.u-note.is-crit{border-color:color-mix(in srgb,var(--star-a) 50%,var(--line));background:color-mix(in srgb,var(--star-a) 7%,var(--panel))}
+.u-note .wo-x{margin-left:auto}
+
+/* the installing card: steps that tick in order; nothing moves once it is done */
+.u-run,.u-dlg{padding:0;border:0;border-radius:18px;background:var(--panel);color:var(--ink);box-shadow:0 30px 80px -30px rgba(0,0,0,.55),0 0 0 1px var(--line)}
+.u-run::backdrop,.u-dlg::backdrop{background:rgba(9,13,22,.42)}
+.u-run[open],.u-dlg[open]{animation:pop-in .3s var(--ease)}
+.u-run{width:min(360px,calc(100vw - 32px));padding:22px 22px 20px}
+.u-run h2{margin:0 0 16px;font:600 18px/1.25 var(--sans);letter-spacing:-.01em}
+.u-steps{display:grid;gap:12px;margin:0;padding:0;list-style:none}
+.u-steps li{display:flex;align-items:center;gap:11px;color:var(--muted);font-size:14px;transition:color .3s}
+.u-dot{position:relative;display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--line);transition:background-color .3s,box-shadow .3s}
+.u-dot svg{width:13px;height:13px;opacity:0;transform:scale(.4);transition:opacity .25s,transform .35s var(--ease)}
+.u-steps li.now{color:var(--ink);font-weight:500}
+.u-steps li.now .u-dot::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid transparent;border-top-color:var(--c-dev);animation:spin .9s linear infinite}
+.u-steps li.done{color:var(--ink)}
+.u-steps li.done .u-dot{background:var(--c-you);box-shadow:none;color:var(--on)}
+.u-steps li.done .u-dot svg{opacity:1;transform:none}
+.u-run-note{display:flex;align-items:center;margin:16px 0 0;color:var(--muted);font-size:13px;line-height:1.45}
+.u-run .u-acts{margin-top:16px}
+/* What's new: a small dialog (a bottom sheet on phones, mobile.css) */
+.u-dlg{width:min(480px,calc(100vw - 32px));max-height:min(80vh,640px)}
+.u-dlg[open]{display:flex;flex-direction:column}
+.u-dlg header{display:flex;align-items:center;gap:10px;padding:18px 16px 10px 22px}
+.u-dlg h2{flex:1;min-width:0;margin:0;font:600 18px/1.25 var(--sans);letter-spacing:-.01em;overflow-wrap:anywhere}
+.u-dlg ul{flex:1;min-height:0;overflow-y:auto;margin:0;padding:4px 22px 6px 40px;font-size:14px;line-height:1.55}
+.u-dlg li+li{margin-top:6px}
+.u-dlg footer{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:14px 16px 16px;border-top:1px solid var(--line)}
+.bell.gauge.on svg path{fill:none}
+@media (prefers-reduced-motion:reduce){
+  .u-run[open],.u-dlg[open],.u-notes{animation:none}
+  .u-bar i{transition:none}
+}

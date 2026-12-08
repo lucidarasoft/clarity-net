@@ -29,6 +29,7 @@
   .hero-acts .btn{height:34px;padding:0 12px;font-size:13px}
   .dial{justify-self:end;width:112px;max-width:none;view-transition-name:dial;cursor:zoom-in}
   .dial>.info,.dial .marks,.dial .ticks,.dial .inet,.dial .sector-ico{display:none}
+  .hero:not(.big) .tip{display:none}     /* a name label on the mini radar would stick out past the screen's edge */
   .hero.big{grid-template-columns:minmax(0,1fr)}
   .hero.big .dial{grid-column:1/-1;justify-self:center;width:min(100%,380px);cursor:zoom-out}
   .hero.big .dial .marks,.hero.big .dial .ticks{display:block}
@@ -48,6 +49,11 @@
   .act-tools{grid-template-columns:minmax(0,1fr) auto auto auto}
   .notice{padding:10px 12px;gap:8px}
   .notice .acts .btn{height:30px}
+  /* updates: What's new rises from the bottom; the notice keeps its buttons in one easy row */
+  .u-dlg{width:100%;max-width:none;max-height:85vh;margin:auto 0 0;border-radius:18px 18px 0 0}
+  .u-dlg[open]{animation:rise .3s var(--ease)}
+  .u-dlg footer{padding-bottom:max(16px,env(safe-area-inset-bottom))}
+  .watch-offer.u-note .u-acts .btn{height:34px}
 
   /* shorter charts */
   .bars{height:104px;margin-bottom:20px}

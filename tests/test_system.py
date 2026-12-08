@@ -190,5 +190,44 @@ class Knock(unittest.TestCase):
         self.assertIn(system.worker_count(), (40, 96))
 
 
+
+class LimitedData(unittest.TestCase):
+    def test_windows_connection_cost(self):
+        self.assertTrue(system.parse_cost("Fixed False False False"))
+        self.assertTrue(system.parse_cost("Variable False False False"))
+        self.assertTrue(system.parse_cost("Unrestricted True False False"))        # roaming
+        self.assertTrue(system.parse_cost("Unrestricted False False True"))        # background data restricted
+        self.assertFalse(system.parse_cost("Unrestricted False False False"))
+        self.assertIsNone(system.parse_cost(""))
+
+    def test_network_manager_metered(self):
+        for text, answer in (("GENERAL.METERED:yes", True), ("GENERAL.METERED:yes (guessed)", True), ("GENERAL.METERED:no (guessed)", False),
+                             ("GENERAL.METERED:unknown", None), ("", None)):
+            self.assertEqual(system.parse_metered(text), answer, text)
+
+    def test_the_answer_is_kept_ten_minutes(self):
+        with mock.patch.dict(system._limited, at=None), mock.patch.object(system, "SYSTEM", "Windows"), \
+                mock.patch.object(system, "run", return_value=(0, "Fixed False False False\n")) as ran, \
+                mock.patch.object(system.time, "monotonic", side_effect=[100.0, 200.0, 800.0]):
+            self.assertEqual(system.limited(), (True, "Windows"))
+            self.assertEqual(system.limited(), (True, "Windows"))
+            system.limited()
+        self.assertEqual(ran.call_count, 2)
+
+    def test_linux_asks_network_manager_about_the_default_route(self):
+        routes = [("eth0", ipaddress.ip_address("192.168.1.0"), ipaddress.ip_address("0.0.0.0"), ipaddress.ip_address("255.255.255.0")),
+                  ("wlan0", ipaddress.ip_address("0.0.0.0"), ipaddress.ip_address("192.168.1.1"), ipaddress.ip_address("0.0.0.0"))]
+        with mock.patch.dict(system._limited, at=None), mock.patch.object(system, "SYSTEM", "Linux"), \
+                mock.patch.object(system, "linux_routes", return_value=routes), \
+                mock.patch.object(system, "run", return_value=(0, "GENERAL.METERED:yes (guessed)\n")) as ran:
+            self.assertEqual(system.limited(), (True, "NetworkManager"))
+        self.assertEqual(ran.call_args[0][0][-1], "wlan0")
+
+    def test_macos_knows_an_iphone_hotspot(self):
+        for ip, answer in (("172.20.10.3", True), ("192.168.1.9", None)):
+            with mock.patch.dict(system._limited, at=None), mock.patch.object(system, "SYSTEM", "Darwin"), \
+                    mock.patch.object(system, "local_ip", return_value=ip):
+                self.assertEqual(system.limited()[0], answer)
+
 if __name__ == "__main__":
     unittest.main()

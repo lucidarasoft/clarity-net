@@ -199,6 +199,13 @@ class StartAndStop(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
+    def test_no_update_check_reaches_the_updater(self):
+        with mock.patch.dict(cli.os.environ, {"CLARITYNET_UPDATES": "off"}), mock.patch.object(cli, "Updater", wraps=cli.Updater) as made:
+            port, _, thread = self.run_main("--no-update-check", "--port", str(support.free_port()))
+            self.quit(port, thread)
+        self.assertEqual(made.call_args[1]["checks"], False)
+        self.assertEqual(made.call_args[1]["locked"], False)
+
     def test_serves_writes_down_its_port_and_cleans_up(self):
         port, _, thread = self.run_main("--port", str(support.free_port()))
         self.assertEqual(json.loads(self.running.read_text(encoding="utf-8")), {"port": port})
@@ -221,6 +228,54 @@ class StartAndStop(unittest.TestCase):
         self.assertFalse(self.running.exists())
         self.quit(port, thread)
 
+
+
+class UpdateCommands(unittest.TestCase):
+    def test_self_test_exits_with_its_result(self):
+        with args_for("--self-test"), mock.patch.object(cli, "self_test", return_value=0), self.assertRaises(SystemExit) as stop:
+            cli.main()
+        self.assertEqual(stop.exception.code, 0)
+
+    def test_updates_option_is_remembered(self):
+        args = argparse.Namespace(every=None, internet=None, updates="off")
+        self.assertEqual(cli.setting_changes(args), {"updates": False})
+
+    def test_quit_when_none_runs(self):
+        with args_for("--quit"), mock.patch.object(cli, "find_running", return_value=None), \
+                contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as stop:
+            cli.main()
+        self.assertEqual(stop.exception.code, 0)
+        self.assertIn("not running", out.getvalue())
+
+    def test_quit_asks_the_running_copy_and_waits_for_its_port(self):
+        with mock.patch.object(cli, "find_running", return_value=8765), mock.patch.object(cli, "call") as call, \
+                mock.patch.object(cli, "port_answers", side_effect=[True, False, False]), mock.patch.object(cli.time, "sleep"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.quit_running(8765), 0)
+        call.assert_called_once_with(8765, "/api/quit", {})
+
+    def test_update_asks_the_running_copy(self):
+        current = {"update": {"latest": None, "problem": None}}
+        with mock.patch.object(cli, "call", return_value=current), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.update_running(8765), 0)
+        self.assertIn("You're using the latest version", out.getvalue())
+        offer = {"update": {"latest": {"version": "1.2.0", "size": 2 << 20, "url": ""}, "can": True, "problem": None}}
+        answers = [offer, {"version": "1.2.0"}, {"version": "1.2.0"}]
+        with mock.patch.object(cli, "call", side_effect=lambda *a, **k: answers.pop(0) if len(a) < 3 or a[1] != "/api/update" or a[2]["action"] == "check" else {}), \
+                mock.patch.object(cli.time, "sleep"), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.update_running(8765), 0)
+        self.assertIn("Now 1.2.0.", out.getvalue())
+        managed = {"update": {"latest": {"version": "1.2.0", "size": 1, "url": ""}, "can": False, "command": "pipx upgrade claritynet", "problem": None}}
+        with mock.patch.object(cli, "call", return_value=managed), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.update_running(8765), 0)
+        self.assertIn("Update with: pipx upgrade claritynet", out.getvalue())
+
+    def test_update_from_a_source_checkout(self):
+        with args_for("--update"), mock.patch.object(cli, "find_running", return_value=None), \
+                contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as stop:
+            cli.main()
+        self.assertEqual(stop.exception.code, 0)
+        self.assertIn("Built from source", out.getvalue())
 
 if __name__ == "__main__":
     unittest.main()

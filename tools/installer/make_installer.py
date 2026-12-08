@@ -10,9 +10,13 @@ each release, with the release's version and build ID stamped in first (tools/ve
 Usage (on Windows):
     pip install "pyinstaller>=6,<7"        and Inno Setup 6 (ISCC.exe)
     python tools/installer/make_installer.py
+    python tools/installer/make_installer.py --test-update http://127.0.0.1:8800/releases,PUBLICKEYHEX
+        a local test build that takes its updates from a test server signed with a throwaway key (never in CI)
 
 The build tools are needed here only; the app itself stays standard library only."""
 
+import argparse
+import hashlib
 import os
 import re
 import shutil
@@ -59,9 +63,32 @@ def iscc():
     return found
 
 
+TEST_UPDATE = ROOT / "src" / "claritynet" / "_update_test.py"    # git-ignored; update.py reads it when present
+
+
+def test_update_text(source, public_hex):
+    """The _update_test.py of a local test build: where updates come from, and the one key they are signed with."""
+    key_id = hashlib.sha256(bytes.fromhex(public_hex)).hexdigest()[:16]
+    return (f'"""A local test build only (make_installer.py --test-update). Never committed or released."""\n'
+            f"SOURCE = {source!r}\nKEYS = {{{key_id!r}: {public_hex!r}}}\n")
+
+
 def main():
     if sys.platform != "win32":
         sys.exit("The Windows installer is built on Windows.")
+    parser = argparse.ArgumentParser(description="Build the Windows installer.")
+    parser.add_argument("--test-update", metavar="URL,KEY", help="a local test build: updates from URL, signed with this public key (hex)")
+    args = parser.parse_args()
+    if args.test_update:
+        source, public_hex = args.test_update.rsplit(",", 1)
+        TEST_UPDATE.write_text(test_update_text(source, public_hex), encoding="utf-8")
+    try:
+        build()
+    finally:
+        TEST_UPDATE.unlink(missing_ok=True)
+
+
+def build():
     sys.path.insert(0, str(ROOT / "src"))
     from claritynet import __version__, version_text
 

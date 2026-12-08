@@ -84,22 +84,34 @@ def startup_enabled():
     return startup_file().exists()
 
 
-def launch_command(port=DEFAULT_PORT):
-    """The command that starts ClarityNet quietly on `port`, with no browser and (on Windows) no console window."""
+def program():
+    """How this copy runs: ("frozen", ClarityNet.exe) for the Windows app, ("pyz", the file) for claritynet.pyz,
+    ("checkout", run.py) for a source checkout, or ("package", the claritynet folder) when installed with pip or pipx."""
+    here = Path(__file__).resolve().parents
+    if getattr(sys, "frozen", False):
+        return "frozen", Path(sys.executable)
+    if here[1].is_file():
+        return "pyz", here[1]
+    if (here[2] / "run.py").exists():
+        return "checkout", here[2] / "run.py"
+    return "package", here[0]
+
+
+def start_command(args):
+    """The command that starts this copy of ClarityNet with `args`; on Windows with no console window."""
+    kind, path = program()
+    if kind == "frozen":                                            # the Windows app: ClarityNet.exe is the program
+        return [str(path), *args]
     python = Path(sys.executable)
     if SYSTEM == "Windows" and python.with_name("pythonw.exe").exists():
         python = python.with_name("pythonw.exe")
-    here = Path(__file__).resolve().parents
-    if getattr(sys, "frozen", False):                               # the Windows app: ClarityNet.exe is the program
-        start = []
-    elif here[1].is_file():                                           # inside claritynet.pyz: run that file
-        start = [str(here[1])]
-    elif (here[2] / "run.py").exists():                             # a checkout: src/claritynet -> run.py
-        start = [str(here[2] / "run.py")]
-    else:                                                           # installed with pip or pipx
-        start = ["-m", "claritynet"]
-    port_args = [] if port == DEFAULT_PORT else ["--port", str(port)]
-    return [str(python), *start, "--no-browser", *port_args]
+    start = ["-m", "claritynet"] if kind == "package" else [str(path)]
+    return [str(python), *start, *args]
+
+
+def launch_command(port=DEFAULT_PORT):
+    """The command that starts ClarityNet quietly on `port`, with no browser and (on Windows) no console window."""
+    return start_command(["--no-browser", *([] if port == DEFAULT_PORT else ["--port", str(port)])])
 
 
 def desktop_exec(cmd):

@@ -5,3 +5,5 @@ build/
 dist/
 .venv/
 _scratch/
+# a local test build's update source (make_installer.py --test-update)
+src/claritynet/_update_test.py

@@ -7,8 +7,10 @@ import argparse
 import functools
 import ipaddress
 import json
+import os
 import sys
 import threading
+import time
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -16,13 +18,15 @@ from pathlib import Path
 from . import version_text
 from .actions import DEFAULT_PORT, set_startup
 from .scanner import Scanner
-from .server import DashboardServer, page_for, print_devices
+from .server import DashboardServer, page_for, port_answers, print_devices
 from .store import STORE_FILE, Store, internet_target
 from .system import MAX_ADDRESSES, SYSTEM, ScanError
 from .tray import Tray
+from .update import UpdateError, Updater, self_test
 from .vendors import cache_dir, load_vendors
 
 RUNNING_FILE = cache_dir() / "running.json"       # the port of the copy that runs now (it may not be --port)
+ON, OFF = ("on", "1", "yes", "true"), ("off", "0", "no", "false")   # words for CLARITYNET_UPDATES and CLARITYNET_UPDATE_CHECK
 
 
 def subnet_type(text):
@@ -57,16 +61,18 @@ def setting_changes(args):
         changes["every"] = args.every * 60
     if args.internet is not None:
         changes["internet"] = args.internet
+    if args.updates is not None:
+        changes["updates"] = args.updates == "on"
     return changes
 
 
-def call(port, path, data=None):
+def call(port, path, data=None, timeout=1.5):
     """Ask the ClarityNet on this port through its dashboard API. The JSON answer, or None."""
     body = None if data is None else json.dumps(data).encode("utf-8")
     request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body,
                                      headers={"X-ClarityNet": "1", "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=1.5) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read())
     except (OSError, ValueError):
         return None
@@ -105,6 +111,82 @@ def open_running(port, args):
         webbrowser.open(url)
 
 
+def quit_running(port):
+    """--quit: ask the copy that runs to save and stop (the installer does this before it replaces files), and wait
+    until it has: its port closes only after devices.json is written. Exit code 0 when none runs any more."""
+    running = find_running(port)
+    if not running:
+        print("\n  ClarityNet is not running.\n")
+        return 0
+    call(running, "/api/quit", {})
+    deadline = time.monotonic() + 10
+    while port_answers(running) and time.monotonic() < deadline:      # another process: nothing to join
+        time.sleep(0.2)
+    stopped = not port_answers(running)
+    print("\n  ClarityNet stopped.\n" if stopped else "\n  ClarityNet didn't stop in time.\n")
+    return 0 if stopped else 1
+
+
+def update_running(port):
+    """--update while ClarityNet runs: that copy checks and installs, and this one follows it. Exit code."""
+    state = (call(port, "/api/update", {"action": "check"}, timeout=40) or {}).get("update") or {}
+    latest, problem = state.get("latest"), state.get("problem")
+    if problem and problem.get("kind") in ("check", "unsafe"):
+        print(f"\n  Couldn't check for updates: {problem['text']}\n")
+        return 1
+    if not latest:
+        print(f"\n  You're using the latest version ({version_text()}).\n")
+        return 0
+    if not state.get("can"):
+        print(f"\n  ClarityNet {latest['version']} is available. " + (f"Update with: {state['command']}\n" if state.get("command")
+              else f"Download it from {latest['url'] or 'https://github.com/lucidarasoft/clarity-net/releases'}\n"))
+        return 0
+    print(f"\n  ClarityNet {latest['version']} is available, {max(1, latest['size'] // 1048576)} MB. Installing ...")
+    call(port, "/api/update", {"action": "install"}, timeout=10)
+    deadline = time.monotonic() + 600
+    while time.monotonic() < deadline:            # another process: follow it through its API
+        time.sleep(1)
+        shot = call(port, "/api/state", timeout=3)
+        if shot and shot.get("version") == latest["version"]:
+            print(f"  Now {latest['version']}.\n")
+            return 0
+        problem = ((shot or {}).get("update") or {}).get("problem")
+        if problem and problem.get("kind") != "check":
+            print(f"  {problem['text']}\n")
+            return 1
+    print("  ClarityNet didn't come back in time. Start it again.\n")
+    return 1
+
+
+def update_here():
+    """--update with no ClarityNet running: check, download and install in this process. Exit code."""
+    updater = Updater(Store(STORE_FILE).load())
+    if updater.way["how"] == "source":
+        print("\n  Built from source. Update with git pull.\n")
+        return 0
+    updater.check(manual=True)
+    latest = updater.latest()
+    if updater.problem and updater.problem["kind"] in ("check", "unsafe"):
+        print(f"\n  Couldn't check for updates: {updater.problem['text']}\n")
+        return 1
+    if not latest:
+        print(f"\n  You're using the latest version ({version_text()}).\n")
+        return 0
+    if not updater.can():
+        print(f"\n  ClarityNet {latest['version']} is available. " + (f"Update with: {updater.way['command']}\n" if updater.way["command"]
+              else f"Download it from {latest['url'] or 'https://github.com/lucidarasoft/clarity-net/releases'}\n"))
+        return 0
+    print(f"\n  ClarityNet {latest['version']} is available, {max(1, latest['size'] // 1048576)} MB. Downloading ...")
+    try:
+        updater.install(updater.download())
+    except UpdateError as problem:
+        print(f"  {problem.text}\n")
+        return 1
+    done = updater.finish(sys.argv[1:], restart=False)
+    print(f"  Now {latest['version']}.\n" if done else f"  The update didn't finish. See {updater.log}\n")
+    return 0 if done else 1
+
+
 def remember_port(port):
     """Write down where this copy runs, so the next start finds it whatever the port."""
     try:
@@ -132,8 +214,18 @@ def main():
                              "google (8.8.8.8), another public address, or off (the default); remembered")
     parser.add_argument("--startup", choices=("on", "off"),
                         help="start ClarityNet quietly when you sign in (on), or stop doing that (off)")
+    parser.add_argument("--updates", choices=("on", "off"),
+                        help="install new versions by themselves when you are not using ClarityNet (on, the default), "
+                             "or only tell you (off); remembered. CLARITYNET_UPDATES sets it for one run")
+    parser.add_argument("--no-update-check", action="store_true",
+                        help="never ask GitHub for a newer version (same as CLARITYNET_UPDATE_CHECK=off)")
+    parser.add_argument("--update", action="store_true", help="check for a newer version now and install it")
+    parser.add_argument("--quit", action="store_true", help="stop the ClarityNet that runs, after it saves its data")
+    parser.add_argument("--self-test", action="store_true", help=argparse.SUPPRESS)   # the start-up test before an update
     parser.add_argument("--version", action="version", version=f"ClarityNet {version_text()}")
     args = parser.parse_args()
+    if args.self_test:
+        sys.exit(self_test())
     if args.startup:
         try:
             print(f"\n  {set_startup(args.startup == 'on', args.port)}\n")
@@ -142,7 +234,11 @@ def main():
             sys.exit(1)
         return
 
+    if args.quit:
+        sys.exit(quit_running(args.port))
     running = None if args.save or args.demo else find_running(args.port)
+    if args.update:
+        sys.exit(update_running(running) if running else update_here())
     if running:                                   # one copy at a time: two would overwrite each other's devices.json
         open_running(running, args)
         return
@@ -159,13 +255,19 @@ def main():
 
     def show_counts():
         if tray:
-            here = [d for d in scanner.snapshot()["devices"] if not d["away"]]
-            tray.show(len(here), sum(d["responding"] for d in here), sum(d["new"] for d in here))
+            shot = scanner.snapshot()
+            here, latest = [d for d in shot["devices"] if not d["away"]], (shot.get("update") or {}).get("latest")
+            tray.show(len(here), sum(d["responding"] for d in here), sum(d["new"] for d in here),
+                      latest["version"] if latest and shot["update"]["can"] else "")
 
     def scan_done(sweep):
         print_devices(sweep)
         show_counts()
-    scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store)
+    env = os.environ.get("CLARITYNET_UPDATES", "").strip().lower()
+    checks = not args.no_update_check and os.environ.get("CLARITYNET_UPDATE_CHECK", "").strip().lower() not in OFF
+    updater = None if args.save else Updater(store, checks=checks, locked=True if env in ON else False if env in OFF else None,
+                                             demo=args.demo)
+    scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store, updater=updater)
 
     if args.save:
         print("\n  Scanning, this takes about ten seconds ...")
@@ -198,10 +300,23 @@ def main():
     scanner.listen()
     threading.Thread(target=scanner.schedule, daemon=True).start()
 
-    def quit_from_tray():
+    def stop_server():
         threading.Thread(target=server.shutdown, daemon=True).start()
-    tray = Tray({"open": functools.partial(webbrowser.open, url), "scan": scanner.start, "quit": quit_from_tray},
-                scanner.started)
+
+    def stop_for_update():                        # then main() goes on below serve_forever: save, close, switch
+        scanner.paused = True
+        scanner.idle.wait(30)
+        stop_server()
+
+    def update_from_tray():
+        try:
+            updater.act({"action": "install"})
+        except ScanError:                         # this copy can't update itself (the menu item is gone soon)
+            pass
+    updater.busy, updater.on_install = scanner.busy, stop_for_update
+    updater.start()
+    tray = Tray({"open": functools.partial(webbrowser.open, url), "scan": scanner.start, "quit": stop_server,
+                 "update": update_from_tray}, scanner.started)
     tray.start()                                  # Windows: the icon in the taskbar's notification area
     server.after_change = show_counts
     show_counts()
@@ -213,7 +328,10 @@ def main():
         print("\n  Stopped.\n")
     finally:
         tray.stop()
+        store.flush()                             # scan results not written yet (before the port closes: --quit waits for that)
         server.server_close()
-        store.flush()                             # scan results not written yet
         if not args.demo and recorded_port() == port:
             RUNNING_FILE.unlink(missing_ok=True)
+    if updater.switch_ready and not args.demo:    # Update: everything is saved, now switch to the new version
+        updater.finish(sys.argv[1:])
+        os._exit(0)                               # at once: slow background work (port checks) must not hold up the new version
