@@ -130,7 +130,9 @@ const TIPS = {
   reset: "Deletes every remembered device, name, group, note and all history. Settings stay.",
   keys: () => "<kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>Devices, Insights, Activity\n<kbd>/</kbd>Search\n"
     + (SNAPSHOT ? "" : "<kbd>R</kbd>Scan now\n<kbd>N</kbd>Name devices\n<kbd>F</kbd>Find a device\n<kbd>,</kbd>Settings\n") + "<kbd>Esc</kbd>Close or clear",
-  autoupdate: "On: ClarityNet installs new versions by itself when you are not using it, and keeps all your names, groups and history. "
+  autoupdate: "On: ClarityNet downloads a new version in the background and installs it while this page is closed (no page open "
+    + "for 10 minutes, no scan running). It starts again in a few seconds and keeps all your names, groups and history. "
+    + "A normal version waits one to two days after its release, so a rare bad one can be stopped first. If the page is never closed, it asks first with a 60-second countdown. "
     + "Off: it tells you and waits for you.\nEither way it asks GitHub, where its releases live, once a day if there is a newer version. "
     + "It sends no device names and no ID. Start it with --no-update-check to stop this.",
   updatecmd: () => `This copy was installed by ${(S && S.update && S.update.tool) || "a tool"}, which keeps its own programs up to date. Run this command to update it.`,

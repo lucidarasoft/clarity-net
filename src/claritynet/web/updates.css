@@ -1,9 +1,16 @@
 /* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
 /* ---------- updates: the Settings card, the page notice, Later, the installing card and What's new ---------- */
-/* the status card: an icon, what is happening, and the buttons under the text (the drawer is narrow everywhere) */
-.u-card{display:grid;grid-template-columns:36px minmax(0,1fr);align-items:center;gap:8px 12px;margin:10px 0 8px;padding:12px 12px 12px 12px;border-radius:12px;background:var(--bg)}
-.u-ico{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:color-mix(in srgb,var(--c-dev) 12%,transparent);color:var(--c-dev)}
-.u-ico svg{width:18px;height:18px}
+/* the update row, inside the About card under the version: an icon, what is happening, and the buttons under the text */
+.u-row{display:grid;grid-template-columns:32px minmax(0,1fr);align-items:center;gap:8px 12px;padding:11px 12px 12px 14px;border-top:1px solid color-mix(in srgb,var(--line) 80%,transparent)}
+.u-row.side{grid-template-columns:32px minmax(0,1fr) auto}           /* one small button at the end of the row */
+.u-row.side .u-acts{grid-column:3;grid-row:1}
+/* the automatic updates switch: the last row of the card */
+.ab-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:9px 12px 10px 14px;border-top:1px solid color-mix(in srgb,var(--line) 80%,transparent)}
+.ab-row b{display:flex;align-items:center;font-weight:500;font-size:14px}
+.ab-row small{display:block;margin-top:2px;color:var(--muted);font-size:12.5px}
+.ab-row .switch{flex:none;height:32px}
+.u-ico{display:grid;place-items:center;width:32px;height:32px;border-radius:10px;background:color-mix(in srgb,var(--c-dev) 12%,transparent);color:var(--c-dev)}
+.u-ico svg{width:17px;height:17px}
 .is-ok .u-ico{background:color-mix(in srgb,var(--c-you) 14%,transparent);color:var(--c-you)}
 .is-warn .u-ico{background:color-mix(in srgb,var(--star-a) 18%,transparent);color:color-mix(in srgb,var(--star-a) 70%,var(--ink))}
 .is-off .u-ico{background:var(--card);color:var(--muted)}
@@ -34,16 +41,6 @@
 .u-cmd{display:flex;align-items:center;gap:6px;margin-top:8px;padding:4px 4px 4px 10px;border-radius:8px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line)}
 .u-cmd code{flex:1;min-width:0;font:500 12.5px/1.5 ui-monospace,"Cascadia Mono",Consolas,monospace;overflow-wrap:anywhere}
 .u-cmd .copy{width:30px;height:30px;opacity:1}
-/* What's new, inline under the card */
-.u-notes{margin:0 0 12px;padding:2px 2px 0 14px;animation:rise .3s var(--ease)}
-.u-notes ul{margin:0;padding:0 0 0 16px;font-size:13.5px;line-height:1.5}
-.u-notes li+li{margin-top:4px}
-.u-notes:not(.all) li:nth-child(n+7){display:none}
-.u-notes .btn{margin:8px 8px 0 -2px}
-.u-link{display:inline-flex;align-items:center;gap:5px;margin-top:10px;color:var(--navy);font-size:13px;font-weight:500;text-decoration:none}
-.u-link:hover{text-decoration:underline;text-underline-offset:3px}
-.u-link svg{width:13px;height:13px}
-
 /* the notice on the main page (the "Keep watching" place): the buttons go under the words */
 .watch-offer.u-note{display:grid;grid-template-columns:36px minmax(0,1fr);row-gap:8px;padding:12px}
 .watch-offer.u-note .u-acts,.watch-offer.u-note .drop,.watch-offer.u-note .menu{flex:none}
@@ -83,6 +80,6 @@
 .u-dlg footer{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:14px 16px 16px;border-top:1px solid var(--line)}
 .bell.gauge.on svg path{fill:none}
 @media (prefers-reduced-motion:reduce){
-  .u-run[open],.u-dlg[open],.u-notes{animation:none}
+  .u-run[open],.u-dlg[open]{animation:none}
   .u-bar i{transition:none}
 }

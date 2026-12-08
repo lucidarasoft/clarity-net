@@ -215,7 +215,7 @@ def main():
     parser.add_argument("--startup", choices=("on", "off"),
                         help="start ClarityNet quietly when you sign in (on), or stop doing that (off)")
     parser.add_argument("--updates", choices=("on", "off"),
-                        help="install new versions by themselves when you are not using ClarityNet (on, the default), "
+                        help="install new versions by themselves while the dashboard page is closed (on, the default), "
                              "or only tell you (off); remembered. CLARITYNET_UPDATES sets it for one run")
     parser.add_argument("--no-update-check", action="store_true",
                         help="never ask GitHub for a newer version (same as CLARITYNET_UPDATE_CHECK=off)")

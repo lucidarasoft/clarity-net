@@ -40,8 +40,9 @@
 .set-path span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .set-path .copy{opacity:1}
 .brand:hover .star{transform:rotate(90deg) scale(1.2)}
-/* About: version and build in one small card, the maker in a quiet line under it */
-.set-about{display:flex;align-items:center;gap:12px;margin:10px 0 0;padding:10px 8px 10px 14px;border-radius:12px;background:var(--bg)}
+/* About and updates: version and build, and the update row under them, in one card; the maker in a quiet line */
+.set-about{margin:10px 0 0;border-radius:12px;background:var(--bg)}
+.ab-top{display:flex;align-items:center;gap:12px;padding:10px 8px 10px 14px}
 .ab-ver{flex:1;min-width:0;font-variant-numeric:tabular-nums}
 .ab-ver b{display:block;font-weight:600;font-size:14px}
 .ab-ver small{display:block;margin-top:1px;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}

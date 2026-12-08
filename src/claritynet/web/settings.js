@@ -41,11 +41,16 @@ function internetNote() {
   return !net.target ? "Off, nothing is sent" : net.ms != null ? `${took(net.ms)} to ${net.target}` : `Pings ${net.target} with each scan`;
 }
 
-/* Version and build in one block (what a bug report needs, one tap to copy); the maker in a quiet line under it. */
+/* One card: the version and build (what a bug report needs, one tap to copy), and under it the update status and the
+   automatic updates switch (updates.js), like "About" in a browser; the maker in a quiet line under the card. A source
+   build says so once, in the version line: it has no updates to show. Saved reports show the version only. */
 function aboutCard() {
   const version = S.version || "", full = `ClarityNet ${version}` + (S.build ? ` (build ${S.build})` : "");
-  return `<div class="set-about"><div class="ab-ver"><b>ClarityNet ${esc(version)}</b><small>${S.build ? "Build " + esc(S.build) : "Built from source"}</small></div>`
-    + `<button class="copy" type="button" data-copy="${esc(full)}" aria-label="Copy version" title="Copy version">${I.copy}</button></div>`
+  const u = upd(), rows = u ? updateBlock(u) : "";
+  const built = S.build ? "Build " + esc(S.build) : u && u.how === "home-assistant" ? "Updated by Home Assistant"
+    : "Built from source" + (u && u.how === "source" ? " · update with git pull" : "");
+  return `<div class="set-about"><div class="ab-top"><div class="ab-ver"><b>ClarityNet ${esc(version)}</b><small>${built}</small></div>`
+    + `<button class="copy" type="button" data-copy="${esc(full)}" aria-label="Copy version" title="Copy version">${I.copy}</button></div>${rows}</div>`
     + `<p class="ab-by">by <a class="brandlink" href="https://lucidarasoft.com" target="_blank" rel="noopener">${I.star}LucidaraSoft</a> · `
     + `<a class="lic" href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache 2.0</a></p>`;
 }
@@ -70,7 +75,6 @@ function renderSettings() {
                `Running since ${day(S.started)}, ${clock(S.started)}`)
       + setRow("Maker names", "makers", S.vendors ? `<span class="ok">${I.check}Installed</span>` : '<button class="btn sm" type="button" data-set="makers">Download</button>',
                S.vendors ? "" : "About 1.4 MB, one time")],
-    !SNAPSHOT && S.update && ["Updates", updateSection()],
     !SNAPSHOT && ["Data",
       setRow("Answer times", "trend", clear("history", "Clear"), `${data.answers || 0} saved`)
       + setRow("Online history and activity", "presence", clear("sessions", "Clear"), `${data.stays || 0} ${plural(data.stays || 0, "time", "times")} online, last ${Math.max(8, keepDays())} days`)
@@ -79,7 +83,7 @@ function renderSettings() {
       + setRow("Everything", "reset", clear("all", "Reset", true), "Names, groups, notes and history")
       + (data.path ? `<div class="set-path"><span title="${esc(data.path)}">${esc(data.path)}</span>${size ? `<small>${size}</small>` : ""}
           <button class="copy" type="button" data-copy="${esc(data.path)}" aria-label="Copy file location" title="Copy">${I.copy}</button></div>` : "")],
-    ["About", aboutCard()],
+    [SNAPSHOT || !S.update ? "About" : "About and updates", aboutCard()],
   ].filter(Boolean);
   patchList($("set-body"), sections.map(([title, body], i) => ({key: title,       // each section updates on its own, controls in place
     html: `<section class="set-sec" data-key="${title}" style="--i:${i}"><h3>${title}</h3>${body}</section>`})), true);

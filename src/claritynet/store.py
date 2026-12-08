@@ -27,6 +27,7 @@ NEW_NET = ("ask", "on", "off")                    # alerts for a network joined 
 UPDATE_FIELDS = {"update_checked": 0,             # what the updater remembers (update.py): when it last checked,
                  "update_later": None,            # a "Later" choice {"version", "until", "skip"},
                  "update_tries": None,            # automatic installs tried {"version", "count"},
+                 "update_slot": None,             # this copy's place in a staged rollout (seconds, see update.policy),
                  "updated_to": ""}                # and the version just installed, until the page has shown it
 INTERNET_NAMES = {"cloudflare": "1.1.1.1", "google": "8.8.8.8"}   # short names for the internet check
 KIND_NAMES = ("router", "computer", "phone", "tv", "speaker", "printer", "console", "plug", "unknown")
@@ -134,7 +135,7 @@ class Store:
             self.settings["internet"] = internet_target(self.settings["internet"])
         except ValueError:                        # a hand-edited file: the check stays off
             self.settings["internet"] = ""
-        for name, kind in (("update_later", dict), ("update_tries", dict), ("updated_to", str), ("update_checked", (int, float))):
+        for name, kind in (("update_later", dict), ("update_tries", dict), ("updated_to", str), ("update_checked", (int, float)), ("update_slot", int)):
             if not isinstance(self.settings[name], kind):                 # a hand-edited file: forget it
                 self.settings[name] = UPDATE_FIELDS[name]
         self.settings["updates"] = self.settings["updates"] is not False

@@ -154,6 +154,13 @@ class Policy(unittest.TestCase):
         self.assertEqual(self.decide(later_until=2000.0), "idle")
         self.assertEqual(self.decide(tries=2), "idle")                   # two failed tries: wait for a click
 
+    def test_installs_spread_over_the_second_day(self):
+        slot = 6 * update.HOUR                                            # this copy's own place in the rollout
+        self.assertEqual(self.decide(age=DAY + 5 * update.HOUR, slot=slot), "idle")
+        self.assertEqual(self.decide(age=DAY + 7 * update.HOUR, slot=slot), "install")
+        self.assertEqual(self.decide(age=60, slot=slot, level="critical"), "install")   # security fixes never wait
+        self.assertEqual(self.decide(age=DAY + 7 * update.HOUR, slot=slot, downloaded=False), "download")
+
 
 class How(unittest.TestCase):
     def how(self, kind, path, **env):
@@ -560,6 +567,27 @@ class Choices(Folder):
         admin.file.write_bytes(b"x")
         self.store.settings["updated_to"] = ""
         self.assertEqual(admin.notice(admin.latest()), "ready")
+
+    def test_each_copy_keeps_its_own_rollout_slot(self):
+        up = self.updater()
+        slot = up.slot()
+        self.assertTrue(0 <= slot <= DAY)
+        self.assertEqual(self.updater().slot(), slot)                    # picked once, kept in devices.json
+        self.store.settings["update_slot"] = "soon"                      # a hand-edited value is replaced
+        self.assertIsInstance(up.slot(), int)
+
+    def test_a_fix_inside_the_wait_replaces_the_bad_release(self):
+        """1.2.0 out, then 1.2.1 six hours later: copies that waited never get 1.2.0, and wait for 1.2.1 itself."""
+        up = self.updater(m=manifest("1.2.0", published=time.time() - 18 * update.HOUR))
+        self.store.settings["update_slot"] = 0
+        up.last_view = time.monotonic() - update.CALM - 5
+        with mock.patch.object(update, "limited", return_value=(None, "")), mock.patch.object(up, "begin") as begin:
+            up.step()
+            begin.assert_not_called()                                    # 1.2.0 is too new: nothing downloads
+            up.manifest = update.read_manifest(*signed(manifest("1.2.1", published=time.time() - 12 * update.HOUR)))
+            up.step(time.time() + 13 * update.HOUR)                      # 1.2.0 is a day old now, but 1.2.1 is the newest
+            begin.assert_called_once_with(install=False)
+        self.assertEqual(up.latest()["version"], "1.2.1")
 
     def test_limited_data_choice_wins_over_the_system(self):
         up = self.updater()

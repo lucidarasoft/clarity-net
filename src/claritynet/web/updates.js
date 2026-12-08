@@ -1,7 +1,7 @@
 /* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
 /* ---------- updates: the Settings card, the notice on the page, Later, the installing card, What's new ----------
    The program checks, downloads and installs (update.py); the page shows S.update and sends /api/update actions. */
-let updChecking = false, updNotes = false, updating = false, installAsked = false, runStep = 0, runTimer = 0, pageVersion = "";
+let updChecking = false, updating = false, installAsked = false, runStep = 0, runTimer = 0, pageVersion = "";
 const upd = () => (S && !SNAPSHOT && S.update) || null;
 const fileSize = bytes => bytes >= 1048576 ? (bytes / 1048576).toFixed(bytes >= 10485760 ? 0 : 1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB";
 const released = at => {
@@ -30,13 +30,13 @@ function laterMenu(latest) {
 /* The command line a tool updates this copy with, ready to copy. */
 const commandChip = u => `<div class="u-cmd"><code>${esc(u.command)}</code><button class="copy" type="button" data-copy="${esc(u.command)}" aria-label="Copy command" title="Copy">${I.copy}</button></div>`;
 
-/* What the card says now: [state class, icon, title, small line, buttons, more below the text]. */
+/* What the update row says now: [state class, icon, title, small line, buttons, more below the text], or null when
+   there is nothing to say (a source build or Home Assistant: the version line says it). */
 function updateView(u) {
   const L = u.latest, v = L ? esc(L.version) : "", ready = u.ready, p = u.progress;
   const sized = L && L.size ? fileSize(L.size) : "";
-  const whatsNew = L && L.notes.length ? uBtn("notes", "What's new" + I.chev) : "";
-  if (u.how === "source") return ["off", I.code, "Built from source", "Update with git pull", "", ""];
-  if (u.how === "home-assistant") return ["off", I.code, "Updated by Home Assistant", "Home Assistant keeps this add-on up to date", "", ""];
+  const whatsNew = L && L.notes.length ? uBtn("notes", "What's new") : "";
+  if (u.how === "source" || u.how === "home-assistant") return null;
   if (u.status === "downloading" && L) {
     const share = p && p[1] ? p[0] / p[1] : 0;
     return ["new", I.download, `Downloading ${v}`, p ? `${fileSize(p[0])} of ${fileSize(p[1])}` : "Starting",
@@ -56,7 +56,7 @@ function updateView(u) {
   }
   if (L) {
     const reason = L.reason ? `<span class="u-reason">${esc(L.reason)}</span>` : "";
-    if (u.auto && ready && !u.admin) return ["new", I.arrowUp, `${v} is ready` + levelChip(L.level), reason || "Installs by itself when you're not using ClarityNet",
+    if (u.auto && ready && !u.admin) return ["new", I.arrowUp, `${v} is ready` + levelChip(L.level), reason || "Installs by itself while this page is closed",
       uBtn("install", "Install now", true) + laterMenu(L) + whatsNew, ""];
     if (u.limited && !ready) return ["new", I.gauge, `Version ${v} is available` + levelChip(L.level), reason || `You're on a limited connection${info("limiteddata")}`,
       uBtn(u.auto ? "download" : "install", `${u.auto ? "Download anyway" : "Update"} (${sized})`, true) + laterMenu(L) + whatsNew, ""];
@@ -64,28 +64,27 @@ function updateView(u) {
     return ["new", I.arrowUp, `Version ${v} is available` + levelChip(L.level), reason || note,
       uBtn("install", "Update", true, u.admin ? I.shield : "") + laterMenu(L) + whatsNew, ""];
   }
-  if (!u.checks) return ["off", I.belloff, "Update checks are turned off", "Turned off when ClarityNet was started", uBtn("check", "Check now"), ""];
+  const check = `<button class="btn sm" type="button" data-upd="check" title="${CHECK_TIP}">Check now</button>`;
+  if (!u.checks) return ["off", I.belloff, "Update checks are turned off", "Turned off when ClarityNet was started", check, ""];
   return ["ok", I.check, "You're using the latest version",
-    `<span class="u-ver">${esc(S.version)}</span> · <span data-checked>${u.checked ? "Checked " + ago(u.checked) : "Checks once a day"}</span>`, uBtn("check", "Check now"), ""];
+    `<span data-checked>${u.checked ? "Checked " + ago(u.checked) : "Checks once a day"}</span>`, check, ""];
 }
 
-function updateSection() {
-  const u = upd();
-  if (!u) return "";
-  let [cls, icon, title, small, acts, more] = updateView(u);
-  if (updChecking) acts = `<button class="btn sm" type="button" disabled><span class="u-spin"></span>Checking</button>`;
-  const L = u.latest, notes = updNotes && L && L.notes.length ? L.notes : null, many = notes && notes.length > 6;
-  const card = `<div class="u-card is-${cls}"><span class="u-ico">${icon}</span><div class="u-txt"><b>${title}</b><small>${small}</small>${more}</div>`
-    + (acts ? `<div class="u-acts">${acts}</div>` : "") + "</div>"
-    + (notes ? `<div class="u-notes${updNotes === "all" ? " all" : ""}"><ul>${notes.map(n => `<li>${esc(noteLine(n))}</li>`).join("")}</ul>`
-      + (many && updNotes !== "all" ? `<button class="btn sm" type="button" data-upd="all">Show all (${notes.length})</button>` : "")
-      + (L.url ? `<a class="u-link" href="${esc(L.url)}" target="_blank" rel="noopener">Full notes on GitHub${I.ext}</a>` : "") + "</div>" : "");
-  const self = ["installer-user", "installer-all", "pyz", "pip", "demo"].includes(u.how);
-  const auto = self ? setRow("Automatic updates", "autoupdate",
-    `<button class="switch" type="button" role="switch" data-upd="auto" aria-checked="${u.auto}" aria-label="Automatic updates"${u.locked ? " disabled" : ""}><span class="track"><span class="thumb"></span></span></button>`,
-    u.locked ? "Set when ClarityNet was started" : u.auto ? (u.admin ? "Downloads by itself; installing needs administrator approval" : "Installs when you're not using it")
-      : "Checks every day and asks you first") : "";
-  return card + auto;
+/* The update rows inside the About card, under the version: the status (a small button at the end when there is one
+   thing to do, like Check now; the buttons under the text otherwise), then the automatic updates switch. */
+const CHECK_TIP = "Ask GitHub now if there is a newer version";
+function updateBlock(u) {
+  const view = updateView(u);
+  if (!view) return "";
+  const [cls, icon, title, small, acts, more] = view, side = cls === "ok" || cls === "off";
+  const button = updChecking ? `<button class="btn sm" type="button" disabled><span class="u-spin"></span>Checking</button>` : acts;
+  const status = `<div class="u-row is-${cls}${side ? " side" : ""}"><span class="u-ico">${icon}</span><div class="u-txt"><b>${title}</b><small>${small}</small>${more}</div>`
+    + (button ? `<div class="u-acts">${button}</div>` : "") + "</div>";
+  if (!["installer-user", "installer-all", "pyz", "pip", "demo"].includes(u.how)) return status;   // a tool or Docker updates it
+  const note = u.locked ? "Set when ClarityNet was started" : !u.auto ? "Asks you first"
+    : u.admin ? "Downloads by itself; installing asks for administrator approval" : "Installs while this page is closed";
+  return status + `<div class="ab-row"><div><b>Automatic updates${info("autoupdate")}</b><small>${note}</small></div>`
+    + `<button class="switch" type="button" role="switch" data-upd="auto" aria-checked="${u.auto}" aria-label="Automatic updates"${u.locked ? " disabled" : ""}><span class="track"><span class="thumb"></span></span></button></div>`;
 }
 
 /* The one notice on the main page about updates, or null. */
@@ -152,8 +151,7 @@ function updClick(event) {
     }
     return;
   }
-  if (what === "notes") { updNotes = updNotes ? false : true; return renderSettings(); }
-  if (what === "all") { updNotes = "all"; return renderSettings(); }
+  if (what === "notes") return openNotes(L.version, L.notes, L.url);
   if (what === "whatsnew") return openNotes(u.updated, u.notes, L && L.url);
   if (what === "seen") return change("/api/update", {action: "seen"});
   if (what === "details") return copyDetails();

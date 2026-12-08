@@ -20,7 +20,7 @@ By [LucidaraSoft](https://lucidarasoft.com). *Clarity, engineered.*
   (a web page, file sharing, printing) only on networks you trust, and slowly.
 - **Alerts.** A desktop notice when a new device joins, or a device you watch comes or goes.
 - **Easy to start.** A Windows installer, or plain Python 3.8 or newer with no other software. Windows, macOS and Linux.
-- **Keeps itself up to date.** New versions install when you're not using ClarityNet, with all your names and history
+- **Keeps itself up to date.** New versions install while the page is closed, with all your names and history
   kept. Every update is signed by LucidaraSoft and checked before it installs. Turn it off any time.
 - **Works offline.** The page loads nothing from the internet. The only downloads are the optional
   maker list (1.4 MB, once, when you ask for it) and updates (see [Updates](#updates)).
@@ -71,11 +71,12 @@ click it to open the page, right-click it to scan now or quit. A small orange do
 ## Updates
 
 ClarityNet asks GitHub, where its releases live, once a day whether there is a new version. It sends no device
-names and no ID. With **Automatic updates** on (Settings > Updates, the default), it installs a new version when
-you're not using it, starts again in a few seconds, and says "ClarityNet updated". Off: it tells you, and you
+names and no ID. With **Automatic updates** on (Settings > About and updates, the default), it installs a new version
+while the page is closed, starts again in a few seconds, and says "ClarityNet updated". Off: it tells you, and you
 choose **Update** or **Later** (in an hour, tomorrow, or skip that version). Every update is signed by
 LucidaraSoft; ClarityNet checks the signature, size and checksum before it installs anything, and keeps a copy of
-your data from before.
+your data from before. A new version reaches copies over one to two days after its release, so a rare bad one
+can be stopped first; fixes for something important arrive at once.
 
 | Installed with | How it updates |
 |---|---|
