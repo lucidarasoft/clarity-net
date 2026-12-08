@@ -193,9 +193,10 @@ function openRun(version) {
   markRun(1);
   clearTimeout(runTimer);
   setTimeout(() => { if (updating && runStep < 2) markRun(2); }, 1500);
-  runTimer = setTimeout(lostRun, 120000);
+  const u = upd();             // Windows checks a new installer before it runs, which can take a minute
+  runTimer = setTimeout(lostRun, u && u.how.startsWith("installer") ? 180000 : 120000);
 }
-/* Two minutes and no answer: say how to start ClarityNet again. */
+/* Two minutes (three for an installer) and no answer: say how to start ClarityNet again. */
 function lostRun() {
   const u = upd(), how = (u && START_AGAIN[u.how]) || "Start ClarityNet again.";
   $("upd-run").innerHTML = `<h2 id="upd-run-title">ClarityNet hasn't come back</h2><p class="u-run-note">${esc(how)} Your data is safe.</p>`
