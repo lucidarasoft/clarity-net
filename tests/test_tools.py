@@ -241,8 +241,8 @@ class TestBuilds(unittest.TestCase):
     def test_test_update_source_is_never_shipped(self):
         text = make_installer.test_update_text("http://127.0.0.1:8800/releases", bytes(range(32)).hex())
         self.assertIn("SOURCE = 'http://127.0.0.1:8800/releases'", text)
-        ignored = subprocess.run(["git", "check-ignore", "-q", "src/claritynet/_update_test.py"], cwd=ROOT)
-        self.assertEqual(ignored.returncode, 0)
+        ignored = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()     # (no git in the CI containers)
+        self.assertIn("src/claritynet/_update_test.py", ignored)
         self.assertFalse((ROOT / "src" / "claritynet" / "_update_test.py").exists())
 
 if __name__ == "__main__":

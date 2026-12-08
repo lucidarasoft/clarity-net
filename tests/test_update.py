@@ -195,7 +195,7 @@ class How(unittest.TestCase):
         winreg.QueryValueEx.side_effect = lambda key, name: (key.location, 1)
         folder = support.SANDBOX / "Programs" / "ClarityNet"
         with mock.patch.dict(sys.modules, {"winreg": winreg}):
-            places = {1: str(folder) + "\\"}
+            places = {1: str(folder) + os.sep}             # the installer writes a trailing separator
             self.assertEqual(update.installed_for(folder), "user")
             places = {2: str(folder)}
             self.assertEqual(update.installed_for(folder), "all")
