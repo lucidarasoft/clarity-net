@@ -2,6 +2,14 @@
 /* ---------- views: Devices, Insights, Activity (sticky tabs) ---------- */
 const VIEWS = ["devices", "insights", "activity"];
 let view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : keep.get("view", "devices");
+/* An alert's link, /#device=<key>, opens that device once the first scan is drawn (after sign-in, where that is needed).
+   Read before showView() puts the view in the address. A link opened while the page is open opens it at once. */
+const deviceHash = () => { try { const m = /^#device=(.+)$/.exec(location.hash); return m ? decodeURIComponent(m[1]) : ""; } catch (err) { return ""; } };
+let linkedDevice = SNAPSHOT ? "" : deviceHash();
+if (!SNAPSHOT) addEventListener("hashchange", () => {
+  const key = deviceHash();
+  if (key && shownAt !== null) openDevice(key); else if (key) linkedDevice = key;
+});
 
 function showView(next, focus) {
   if (!VIEWS.includes(next)) return;

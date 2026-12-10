@@ -18,12 +18,14 @@ By [LucidaraSoft](https://lucidarasoft.com). *Clarity, engineered.*
 - **Every network apart.** Home, office and cafe each keep their own devices, history and alerts, known by their router.
 - **Quiet on networks you visit.** ClarityNet finds devices without port checks. It checks what each device offers
   (a web page, file sharing, printing) only on networks you trust, and slowly.
-- **Alerts.** A desktop notice when a new device joins, or a device you watch comes or goes.
+- **Alerts.** On your phone (ntfy), to another app (webhook) or as a desktop notice, when a new device joins,
+  or a device you watch comes or goes.
 - **Easy to start.** A Windows installer, or plain Python 3.8 or newer with no other software. Windows, macOS and Linux.
 - **Keeps itself up to date.** New versions install while the page is closed, with all your names and history
   kept. Every update is signed by LucidaraSoft and checked before it installs. Turn it off any time.
 - **Works offline.** The page loads nothing from the internet. The only downloads are the optional
-  maker list (1.4 MB, once, when you ask for it) and updates (see [Updates](#updates)).
+  maker list (1.4 MB, once, when you ask for it) and updates (see [Updates](#updates)). Alerts go only to the
+  places you add (see [Phone alerts](#phone-alerts)).
 
 ## Install
 
@@ -77,7 +79,7 @@ it left, at the time it was last seen.
 ## Server mode
 
 `claritynet --server` runs ClarityNet all day on a Raspberry Pi, NAS or always-on computer: no browser window, no
-tray icon and no desktop notices. It scans every 5 minutes (1, 5 or 15; scans can't be turned off) and writes one
+tray icon and no desktop notices (send alerts to your phone instead, see [Phone alerts](#phone-alerts)). It scans every 5 minutes (1, 5 or 15; scans can't be turned off) and writes one
 log line per scan, for example `2026-12-02 14:05:11  INFO  Scan done: 23 devices, 1 new (Galaxy-Tab)`. Buttons that
 act on the server's own screen (Remote desktop, Files, Start at sign-in, Quit) are hidden.
 
@@ -124,7 +126,29 @@ ClarityNet file in that folder; two copies with their own folders and ports can 
 short reason when the last scan failed or no scan finished for 3 scan intervals (at least 15 minutes). It shares no
 device data and needs no sign-in, so a monitor like Uptime Kuma or Docker's health check can use it. Log lines
 (`date time  LEVEL  message`, levels INFO, WARN and ERROR) go to standard output, where Docker and systemd keep them:
-start, each scan, settings changed (names only), updates and stop. `--quiet` keeps only warnings and errors.
+start, each scan, settings changed (names only), alert places added or failing (kind and host only), updates and stop. `--quiet` keeps only warnings and errors.
+
+## Phone alerts
+
+Settings > Alerts > **Send alerts to** lists where alerts go: **This computer** (desktop notices, desktop version
+only) and the places you add. Each place gets an alert when a new device joins, and when a device you watch comes or
+goes (more than 3 new devices in one scan make one alert for all). A network whose bell is off sends none.
+
+- **ntfy** (a free phone app): Add > ntfy. The topic is filled in with a long random name; keep it, because anyone
+  who knows a topic on ntfy.sh can read it. Scan the QR code with your phone (or open the link) to subscribe, then
+  press **Send a test**. Your own ntfy server works too: change the server address. A server with a self-signed
+  certificate is refused; use `http://` on your home network, or a real certificate.
+- **Webhook** (for Home Assistant, n8n and others): Add > Webhook, paste the address. ClarityNet sends JSON:
+  `{"event": "joined" | "back" | "left" | "test", "time": "2026-12-11T14:05:00Z", "device": {"key", "name", "ip", "mac",
+  "maker", "kind"}, "link"}` (several new devices at once add `"devices"` and `"count"`). With a secret, the header
+  `X-ClarityNet-Signature: sha256=<hex>` holds an HMAC-SHA256 of the body made with it.
+
+Tapping an alert opens that device in the dashboard (after sign-in). **Dashboard address for links** sets the address
+links use; it starts with the first one ClarityNet shows. Use an address your phone can open (at home, or over a
+VPN). Sending never holds up a scan: each alert is tried 3 times, and the place shows the last problem ("Last send
+failed at 14:05: Can't reach ntfy.example.com"). Tokens, secrets and webhook addresses stay in `secrets.json` in the
+data folder (only you can read it); the page shows only their last 4 characters, and saved reports and logs never
+hold them.
 
 ## Updates
 

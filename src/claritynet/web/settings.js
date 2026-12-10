@@ -28,6 +28,9 @@ function closeSettings() {
   settingsOpen = false;
   pwOpen = false;                          // a half-typed password doesn't wait in the closed panel
   securityFrozen = "";
+  placeForm = null;                        // nor a half-filled alert place
+  placeAdding = false;
+  alertsFrozen = "";
   $("settings").classList.remove("open");
   $("scrim").classList.remove("open");
   $("settings").setAttribute("aria-hidden", "true");
@@ -77,7 +80,7 @@ function renderSettings() {
     !SNAPSHOT && ["Scanning",
       setRow("Background scan", "background", choice("every", [...(S.server ? [] : [[0, "Off"]]), [60, "1 min"], [300, "5 min"], [900, "15 min"]], c.every))   // a server always scans
       + setRow("Gone after", "gone", choice("gone", [[5, "5 min"], [10, "10 min"], [20, "20 min"], [30, "30 min"]], goneMin()), goneNote(c))],
-    !SNAPSHOT && !S.server && ["Alerts", alertRows(c)],         // desktop alerts: a server has no desktop
+    !SNAPSHOT && ["Alerts", alertRows(c)],
     !SNAPSHOT && ["Networks",
       setRow("Your networks", "netmanage", `<button class="btn sm" type="button" data-set="nets">Manage${I.next}</button>`, `${nets.length} ${plural(nets.length, "network", "networks")}`)],
     !SNAPSHOT && ["Internet", setRow("Internet check", "internet", choice("internet", internetChoices(c.internet || ""), c.internet || ""), internetNote())],
@@ -218,16 +221,23 @@ async function savePassword(form) {
 }
 
 $("settings").addEventListener("submit", event => {
-  if (event.target.id !== "pw-form") return;
+  if (event.target.id !== "pw-form" && event.target.id !== "pl-form") return;
   event.preventDefault();
-  savePassword(event.target);
+  if (event.target.id === "pl-form") savePlace(event.target); else savePassword(event.target);
 });
 $("settings").addEventListener("input", event => {
   const id = event.target.id;
+  if (id.startsWith("pl-")) {
+    authSay(event.target, "");
+    if (id === "pl-server" || id === "pl-topic") placeSubscribe();
+    if ($("pl-said")) { $("pl-said").className = "pl-said"; $("pl-said").textContent = ""; }   // a result says nothing about the new values
+    return;
+  }
   if (id !== "pw-cur" && id !== "pw-new" && id !== "pw-again") return;
   authSay(event.target, "");
   if (id === "pw-new") { authLength(event.target); $("pw-written").hidden = true; }
 });
+$("settings").addEventListener("change", event => { if (event.target.id === "pl-link") saveLink(event.target); });   // Enter or leaving the box
 authClicks($("set-body"));                 // Show / Hide on the password boxes
 
 /* First run only: one button to keep watching (a scan every 5 minutes, and start at sign-in), so alerts and
@@ -293,6 +303,10 @@ $("settings").addEventListener("click", event => {
     }
     if (name === "makers") return $("get-makers").click();
   }
+  const prio = event.target.closest("[data-prio]");
+  if (prio) return prio.parentElement.querySelectorAll("[data-prio]").forEach(b => b.setAttribute("aria-pressed", String(b === prio)));
+  const pl = event.target.closest("[data-pl]");
+  if (pl) return placeAction(pl);
   const sec = event.target.closest("[data-sec]"), end = event.target.closest("[data-end]");
   if (sec) return securityAction(sec);
   if (end) return endSession(end);
@@ -328,13 +342,243 @@ const quietable = () => (S.networks || []).filter(n => !n.connected && n.alerts)
 const oldNetworks = () => (S.networks || []).filter(n => !n.connected && Date.now() / 1000 - (n.last_seen || 0) > OLD_DAYS * DAY);
 const netsFocus = () => !$("nets-find").hidden && finePointer ? $("nets-q") : $("set-back");
 
-/* Alerts, all in one place: the switch first; only while it is on, the choices that depend on it (what new
-   networks do, and which networks alert), so nothing on screen says "on" while alerts are off. */
+/* Alerts, all in one place: where they go (this computer's desktop notices, and the places the owner adds), the address
+   their links open, and, while any alerts are on, what new networks do and which networks alert. */
 function alertRows(c) {
-  const nets = S.networks || [], on = nets.filter(n => n.alerts).length;
-  return setRow("Desktop alerts", "alerts", setSwitch("notify", c.notify))
-    + (c.notify ? setRow("New networks", "newnets", choice("new_net", [["ask", "Ask"], ["on", "On"], ["off", "Off"]], c.new_net || "ask"), "When this computer joins one", "set-dep")
+  if (placeForm && alertsFrozen) return alertsFrozen;
+  const a = S.alerts || {}, places = a.places || [], nets = S.networks || [], on = nets.filter(n => n.alerts).length, busy = placeForm || placeAdding;
+  const html = setRow("Send alerts to", "places", busy ? "" : `<button class="btn sm" type="button" data-pl="add">Add${I.next}</button>`,
+                      places.length || (c.notify && !S.server) ? "" : "Nowhere yet: add your phone")
+    + `<ul class="pl-list">${S.server ? "" : desktopRow(c)}${places.map(p => placeForm && placeForm.id === p.id ? `<li>${placeFormHTML(p)}</li>` : placeRow(p)).join("")}</ul>`
+    + (placeAdding ? addChoice() : placeForm && !placeForm.id ? placeFormHTML(null) : "")
+    + (places.length ? linkRow(a) : "")
+    + (alertsAny() ? setRow("New networks", "newnets", choice("new_net", [["ask", "Ask"], ["on", "On"], ["off", "Off"]], c.new_net || "ask"), S.server ? "When ClarityNet joins one" : "When this computer joins one", "set-dep")
       + (nets.length > 1 ? setRow("Networks that alert", "netbells", `<button class="btn sm" type="button" data-set="nets">Choose${I.next}</button>`, `${on} of ${nets.length}`, "set-dep") : "") : "");
+  return placeForm ? (alertsFrozen = html) : html;
+}
+
+/* ---------- alert places (ntfy, webhooks): one row each, an inline form to add, edit, test or remove one ---------- */
+let placeForm = null, placeAdding = false, alertsFrozen = "", placeClear = new Set();
+const PLACE_NAME = {ntfy: "ntfy", webhook: "Webhook"};
+const placeIcon = kind => `<span class="pl-ico">${kind === "webhook" ? I.code : glyph(KINDS[kind === "desktop" ? "computer" : "phone"][1], 18)}</span>`;
+const hostOf = url => { try { return new URL(url).host; } catch (err) { return url || ""; } };
+const placeTitle = p => p.name || PLACE_NAME[p.kind];
+
+function desktopRow(c) {
+  return `<li class="pl-row" data-key="desktop">${placeIcon("desktop")}<div><b>This computer${info("alerts")}</b><small>Desktop notices</small></div>${setSwitch("notify", c.notify)}</li>`;
+}
+
+/* The last send: when it worked, or when and why it failed. */
+function placeLast(p) {
+  const host = esc(hostOf(p.kind === "ntfy" ? p.server : p.site)), where = p.name ? `${PLACE_NAME[p.kind]} · ${host}` : host;
+  if (!p.last) return `<small>${where}</small>`;
+  return p.last.ok ? `<small>${where} · Sent ${clock(p.last.at)}</small>`
+    : `<small class="pl-bad">Last send failed at ${clock(p.last.at)}: ${esc(p.last.text)}</small>`;
+}
+
+function placeRow(p) {
+  return `<li class="pl-row" data-key="${esc(p.id)}">${placeIcon(p.kind)}<div><b><span>${esc(placeTitle(p))}</span></b>${placeLast(p)}</div>
+    <button class="btn sm" type="button" data-pl="edit" data-id="${esc(p.id)}" aria-label="Edit ${esc(placeTitle(p))}">Edit</button></li>`;
+}
+
+function addChoice() {
+  const pick = (kind, note) => `<button class="pl-pick" type="button" data-pl="new" data-kind="${kind}">${placeIcon(kind)}<span><b>${PLACE_NAME[kind]}</b><small>${note}</small></span>${I.next}</button>`;
+  return `<div class="pl-add" role="group" aria-label="Add a place for alerts">${pick("ntfy", "Alerts on your phone, with the free ntfy app")}${pick("webhook", "Send them to another app or service")}
+    <button class="btn sm pl-cancel" type="button" data-pl="cancel">Cancel</button></div>`;
+}
+
+/* A text box of the place form, with its label and error line. `secret`: a saved value shows only as ••••abcd and is
+   kept when the box is left empty (the page never has it); "Remove" clears it at Save. */
+function placeField(id, label, value, opts = {}) {
+  const tip = opts.tip ? info(opts.tip) : "";
+  const saved = opts.saved && !placeClear.has(id);
+  const hint = opts.saved ? `<p class="a-hint pl-keep" id="${id}-hint">${saved ? `Saved ${esc(opts.saved)}. Leave empty to keep it. <button class="a-link" type="button" data-pl="clear" data-field="${id}">Remove</button>`
+    : `Removed at Save. <button class="a-link" type="button" data-pl="clear" data-field="${id}">Keep it</button>`}</p>` : opts.hint ? `<p class="a-hint" id="${id}-hint">${opts.hint}</p>` : "";
+  return `<label class="a-label" for="${id}">${label}${tip}</label>
+    <div class="a-field"><input id="${id}" type="${opts.secret ? "password" : opts.type || "text"}" value="${esc(value || "")}" placeholder="${esc(opts.placeholder || "")}" autocomplete="off" spellcheck="false" autocapitalize="off"
+      maxlength="${opts.max || 300}" aria-describedby="${id}-err${hint ? ` ${id}-hint` : ""}"${opts.secret ? "" : ' class="pl-plain"'}>${opts.secret ? `<button class="a-show" type="button" data-show="${id}" aria-pressed="false" aria-label="Show ${label.toLowerCase()}">Show</button>` : ""}</div>
+    ${hint}<p class="a-err" id="${id}-err" aria-live="polite"></p>`;
+}
+
+const PRIORITY = [[1, "Min"], [2, "Low"], [3, "Normal"], [4, "High"], [5, "Max"]];
+const randomTopic = () => "claritynet-" + [...crypto.getRandomValues(new Uint8Array(16))].map(b => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
+
+/* The form for one place (`p`), or a new one of placeForm.kind. */
+function placeFormHTML(p) {
+  const kind = p ? p.kind : placeForm.kind, title = p ? `Edit ${esc(placeTitle(p))}` : `Add ${PLACE_NAME[kind]}`;
+  const body = kind === "ntfy"
+    ? placeField("pl-server", "Server", p ? p.server : "https://ntfy.sh", {placeholder: "https://ntfy.sh"})
+      + placeField("pl-topic", "Topic", p ? p.topic : placeForm.topic, {max: 64, tip: "ntfy"})
+      + placeField("pl-token", "Access token", "", {secret: true, saved: p && p.token, max: 200, placeholder: "Only for a protected topic"})
+      + `<p class="a-label">Priority${info("ntfyprio")}</p><div class="seg pl-prio" role="group" aria-label="Priority">${PRIORITY.map(([v, label]) =>
+        `<button type="button" data-prio="${v}" aria-pressed="${v === (p ? p.priority : 3)}">${label}</button>`).join("")}</div>`
+      + `<div class="pl-sub" id="pl-sub"></div>`
+    : placeField("pl-url", "Address", "", {tip: "webhook", placeholder: p ? `${p.site}/${p.url}` : "https://", saved: p && `${p.site}/${p.url}`, max: 2000})
+      + placeField("pl-secret", "Secret", "", {tip: "whsecret", secret: true, saved: p && p.secret, max: 200, placeholder: "Optional"});
+  return `<form class="pl-form" id="pl-form" novalidate aria-label="${title}" data-kind="${kind}">
+    <div class="pl-head">${placeIcon(kind)}<b>${title}</b></div>
+    ${placeField("pl-name", "Name", p ? p.name : "", {placeholder: kind === "ntfy" ? "My phone" : "Home Assistant", max: 40})}
+    ${body}
+    <div class="pl-test"><button class="btn sm" type="button" data-pl="test">Send a test</button><p class="pl-said" id="pl-said" aria-live="polite"></p></div>
+    <div class="pw-acts">${p ? `<button class="btn sm warn pl-remove" type="button" data-pl="remove" data-id="${esc(p.id)}">Remove</button>` : ""}
+      <button class="btn sm" type="button" data-pl="cancel">Cancel</button><button class="btn sm solid pl-go" type="submit">Save</button></div>
+  </form>`;
+}
+
+/* ntfy: the QR code and link that subscribe a phone to the topic, drawn again as the server or topic changes. */
+function placeSubscribe() {
+  const box = $("pl-sub"), server = $("pl-server"), topic = $("pl-topic");
+  if (!box) return;
+  let url = null;
+  try { url = new URL(/^https?:\/\//i.test(server.value.trim()) ? server.value.trim() : "https://" + server.value.trim()); } catch (err) { /* half typed */ }
+  const name = topic.value.trim();
+  if (!url || !/^[-_A-Za-z0-9]{1,64}$/.test(name)) { box.hidden = true; return; }
+  const base = (url.host + url.pathname).replace(/\/+$/, ""), web = `${url.protocol}//${base}/${name}`;
+  const app = `ntfy://${base}/${name}` + (url.protocol === "http:" ? "?secure=false" : "");
+  box.hidden = false;
+  box.innerHTML = `<div class="pl-qr">${qrSVG(app, "QR code to subscribe in the ntfy app")}</div>
+    <div class="pl-how"><b>On your phone</b><small>Install ntfy, then scan this code with the phone's camera. Or open:</small>
+      <span class="pl-url"><a href="${esc(web)}" target="_blank" rel="noopener noreferrer">${esc(web)}</a>
+      <button class="copy" type="button" data-copy="${esc(web)}" aria-label="Copy the link" title="Copy">${I.copy}</button></span></div>`;
+}
+
+/* What the form holds, as /api/places takes it: secrets only when typed (or removed). */
+function placeData(form) {
+  const kind = form.dataset.kind, val = id => $(id).value.trim(), data = {kind, name: val("pl-name")};
+  const secret = id => { if (val(id)) data[id.slice(3)] = val(id); else if (placeClear.has(id)) data[id.slice(3)] = ""; };
+  if (kind === "ntfy") {
+    data.server = val("pl-server");
+    data.topic = val("pl-topic");
+    data.priority = +form.querySelector('[data-prio][aria-pressed="true"]').dataset.prio;
+    secret("pl-token");
+  } else {
+    secret("pl-url");
+    secret("pl-secret");
+  }
+  if (placeForm.id) data.id = placeForm.id;
+  return data;
+}
+
+/* A problem the page can see at once (the server checks again): [box, message], or null. */
+function placeProblem(form) {
+  if (form.dataset.kind === "ntfy") return /^[-_A-Za-z0-9]{1,64}$/.test($("pl-topic").value.trim()) ? null : [$("pl-topic"), "Type a topic: letters, numbers, - and _ only, at most 64."];
+  return $("pl-url").value.trim() || placeForm.id ? null : [$("pl-url"), "Type the address that takes the alerts."];
+}
+
+function openPlaceForm(kind, id) {
+  placeAdding = false;
+  placeClear = new Set();
+  placeForm = {kind, id: id || "", topic: id ? "" : randomTopic()};
+  alertsFrozen = "";
+  renderSettings();
+  placeSubscribe();
+  const first = $(kind === "ntfy" ? (id ? "pl-name" : "pl-topic") : (id ? "pl-name" : "pl-url"));
+  if (first) {
+    first.closest(".pl-form").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"});
+    if (finePointer) first.focus({preventScroll: true});
+  }
+}
+
+function closePlaceForm(focusId) {
+  placeForm = null;
+  placeAdding = false;
+  alertsFrozen = "";
+  renderSettings();
+  const to = (focusId && $("set-body").querySelector(`[data-pl="edit"][data-id="${CSS.escape(focusId)}"]`)) || $("set-body").querySelector('[data-pl="add"]');
+  if (!to) return;
+  to.closest(".pl-row, .set-row").scrollIntoView({block: "nearest"});     // the form was taller: keep the place in view
+  to.focus({preventScroll: true});
+}
+
+/* Send what the form holds; 400 names the box that is wrong. Returns the answer, or null after showing a problem. */
+async function placePost(data, button) {
+  const ids = {topic: "pl-topic", server: "pl-server", token: "pl-token", url: "pl-url", secret: "pl-secret"};
+  button.disabled = true;
+  try {
+    const res = await fetch("/api/places", {method: "POST", cache: "no-store", body: JSON.stringify(data),
+                                             headers: {"X-ClarityNet": "1", "Content-Type": "application/json"}});
+    if (res.status === 401) { signedOut(); return null; }
+    const body = await res.json();
+    if (res.ok) return body;
+    const box = $(ids[body.field]);
+    if (box) { authSay(box, body.error); box.focus(); } else toast(body.error || "That could not be saved");
+  } catch (err) { toast("ClarityNet doesn't answer"); }
+  finally { if (button.isConnected) button.disabled = false; }
+  return null;
+}
+
+async function testPlace(button) {
+  const form = $("pl-form"), said = $("pl-said"), problem = placeProblem(form);
+  if (problem) { authSay(...problem); return problem[0].focus(); }
+  said.className = "pl-said busy";
+  said.innerHTML = `<span class="u-spin" aria-hidden="true"></span>Sending…`;
+  const answer = await placePost({...placeData(form), action: "test"}, button);
+  if (!said.isConnected) return;
+  if (!answer) { said.className = "pl-said"; said.textContent = ""; return; }
+  said.className = "pl-said " + (answer.ok ? "ok" : "bad");
+  said.innerHTML = (answer.ok ? I.check : I.alert) + `<span>${esc(answer.ok ? (form.dataset.kind === "ntfy" ? "Sent. Look at your phone." : "Sent. The address answered.") : answer.text)}</span>`;
+}
+
+async function savePlace(form) {
+  const go = form.querySelector(".pl-go"), problem = placeProblem(form);
+  if (go.disabled) return;
+  if (problem) { authSay(...problem); return problem[0].focus(); }
+  const adding = !placeForm.id, answer = await placePost({...placeData(form), action: adding ? "add" : "edit"}, go);
+  if (!answer) return;
+  const id = placeForm.id || ((answer.alerts || {}).places || []).slice(-1).map(p => p.id)[0];
+  S = answer;
+  closePlaceForm(id);
+  render(true);
+  toast(adding ? `${PLACE_NAME[form.dataset.kind]} added. Alerts go there now` : "Saved", I.check);
+}
+
+async function removePlace(button) {
+  if (!button.dataset.sure) return sure(button, "Click again to remove");
+  const answer = await placePost({action: "remove", id: button.dataset.id}, button);
+  if (!answer) return;
+  S = answer;
+  closePlaceForm();
+  render(true);
+  toast("Removed", I.check);
+}
+
+function placeAction(button) {
+  const what = button.dataset.pl;
+  if (what === "add") { placeAdding = true; renderSettings(); const pick = $("set-body").querySelector(".pl-pick"); if (pick) pick.focus(); }
+  else if (what === "new") openPlaceForm(button.dataset.kind);
+  else if (what === "edit") { const p = ((S.alerts || {}).places || []).find(x => x.id === button.dataset.id); if (p) openPlaceForm(p.kind, p.id); }
+  else if (what === "cancel") closePlaceForm(placeForm && placeForm.id);
+  else if (what === "test") testPlace(button);
+  else if (what === "remove") removePlace(button);
+  else if (what === "clear") {
+    const id = button.dataset.field;
+    if (placeClear.has(id)) placeClear.delete(id); else placeClear.add(id);
+    const hint = $(id + "-hint"), p = ((S.alerts || {}).places || []).find(x => x.id === placeForm.id) || {};
+    const saved = id === "pl-token" ? p.token : id === "pl-secret" ? p.secret : `${p.site}/${p.url}`;
+    hint.innerHTML = placeClear.has(id) ? `Removed at Save. <button class="a-link" type="button" data-pl="clear" data-field="${id}">Keep it</button>`
+      : `Saved ${esc(saved)}. Leave empty to keep it. <button class="a-link" type="button" data-pl="clear" data-field="${id}">Remove</button>`;
+    hint.querySelector("button").focus();
+  }
+}
+
+/* Where an alert's link opens: the owner's address, or the first address ClarityNet prints. Saved on Enter or leaving the box. */
+function linkRow(a) {
+  return `<div class="set-row pl-linkrow"><div><b>Dashboard address for links${info("alertlink")}</b>
+    <small>${a.link ? "Your address" : "The address ClarityNet found"}</small></div></div>
+    <div class="pl-linkbox a-field"><input id="pl-link" class="pl-plain" type="url" value="${esc(a.link || "")}" placeholder="${esc(a.auto || "http://192.168.1.20:8765")}"
+      autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="300" aria-label="Dashboard address for links" aria-describedby="pl-link-err"></div>
+    <p class="a-err" id="pl-link-err" aria-live="polite"></p>`;
+}
+
+async function saveLink(input) {
+  const value = input.value.trim(), now = (S.alerts || {}).link || "";
+  if (value === now) return;
+  const answer = await placePost({action: "link", link: value}, input);
+  if (!answer) return;
+  S = answer;
+  input.value = S.alerts.link;                       // as saved: https:// added, no final slash
+  renderSettings();
+  toast(`Alert links open ${S.alerts.link || S.alerts.auto}`, I.check);
 }
 
 /* Slide to the Networks page or back. `instant`: no slide (opening Settings straight on a page). */
