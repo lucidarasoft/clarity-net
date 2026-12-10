@@ -352,7 +352,7 @@ class Find(unittest.TestCase):
 
 
 class Alerts(unittest.TestCase):
-    def alerts(self, fresh, notify=True, demo=False, watch=(), network=True):
+    def alerts(self, fresh, notify=True, demo=False, watch=(), network=True, server=False):
         store = Store(None)
         store.enter("other", support.NET, 0)                 # two networks, so each one's alert choice counts
         store.enter("first", support.NET, 0)
@@ -361,7 +361,7 @@ class Alerts(unittest.TestCase):
         store.devices = {"a": {"label": "TV"}, "b": {"label": "NAS"}, "c": {"label": "Sam's phone"}}
         for key in watch:
             store.devices[key]["watch"] = True
-        sweep = Scanner(demo=demo, store=store)
+        sweep = Scanner(demo=demo, store=store, server=server)
         with mock.patch.object(scanner, "desktop_notify") as notify_mock:
             sweep._alert(fresh)
         return [call.args for call in notify_mock.call_args_list]
@@ -379,6 +379,36 @@ class Alerts(unittest.TestCase):
         self.assertEqual(self.alerts([[1, "a", "joined"]], notify=False), [])
         self.assertEqual(self.alerts([[1, "a", "joined"]], demo=True), [])
         self.assertEqual(self.alerts([[1, "a", "joined"]], network=False), [])   # this network's alerts are off
+        self.assertEqual(self.alerts([[1, "a", "joined"], [1, "c", "left"]], watch=["c"], server=True), [])   # a server has no desktop
+
+    def test_a_watched_phone_that_skips_a_scan_alerts_only_when_gone(self):
+        store = Store(None)
+        store.configure({"every": 300, "notify": True})
+        sweep = Scanner(store=store)
+        here = support.raw_device(mac="00:11:32:d4:90:6a")
+        phone = support.raw_device(mac="f6:1b:2c:9d:40:7e", ip=PHONE, host="Sams-iPhone.local")
+        rounds = [[here, phone], [here], [here]]
+
+        def scan():
+            sweep.network = {"cidr": support.NET, "id": "home"}
+            return [dict(device) for device in rounds.pop(0)]
+        told, shots = [], []
+        with mock.patch.object(sweep, "_scan", side_effect=scan), mock.patch.object(sweep, "plan_checks"), \
+                mock.patch.object(scanner, "desktop_notify", side_effect=lambda *a: told.append(a)):
+            for n in range(3):
+                with mock.patch.object(scanner.time, "time", return_value=1_000_000 + n * 300):
+                    sweep.run()
+                    shots.append(sweep.snapshot())
+                if n == 0:
+                    store.update("f6:1b:2c:9d:40:7e", {"watch": True})
+                    self.assertEqual(told, [])
+                if n == 1:
+                    self.assertEqual(told, [])                                   # missing from one scan: no alert
+        self.assertEqual(told, [("Sams-iPhone went away", "ClarityNet")])
+        missing = next(d for d in shots[1]["devices"] if d["key"] == "f6:1b:2c:9d:40:7e")
+        self.assertEqual((missing["away"], missing["missing"], missing["responding"], missing["last_seen"]), (False, True, False, 1_000_000))
+        gone = next(d for d in shots[2]["devices"] if d["key"] == "f6:1b:2c:9d:40:7e")
+        self.assertEqual((gone["away"], gone["missing"]), (True, False))
 
 
 class Schedule(unittest.TestCase):

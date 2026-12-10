@@ -10,7 +10,8 @@ function detailHTML(d) {
   const kv = list => `<dl class="kv">${list.filter(Boolean).map(([k, v, tipKey]) => `<dt>${k}${tipKey ? info(tipKey) : ""}</dt><dd>${v}</dd>`).join("")}</dl>`;
   const toggleRow = (label, act, on, tipKey) => `<div class="toggle-row"><span>${label}${info(tipKey)}</span><button class="switch" type="button" role="switch" data-act="${act}" aria-checked="${on}" aria-label="${label}"><span class="track"><span class="thumb"></span></span></button></div>`;
   const status = d.self ? '<i class="dot me"></i>This computer' : d.away ? `<i class="dot away"></i>Away${d.last_seen ? " · " + ago(d.last_seen) : ""}`
-    : d.responding ? `<i class="dot on"></i>Online${d.ms == null ? "" : " · " + took(d.ms)}` : '<i class="dot"></i>Quiet';
+    : d.responding ? `<i class="dot on"></i>Online${d.ms == null ? "" : " · " + took(d.ms)}`
+    : '<i class="dot"></i>Quiet' + (d.missing && d.last_seen ? " · not seen " + dur(nowS() - d.last_seen) : "");
   const pills = [
     `<span class="pill">${status}</span>`,
     `<span class="pill">${esc(kindName(d.kind))}</span>`,
@@ -23,8 +24,8 @@ function detailHTML(d) {
   const acts = [
     !ro && !d.self && d.ip && !d.away ? `<button class="btn sm" type="button" data-act="ping"${p && p.busy ? " disabled" : ""}>${I.pulse} Ping now</button>` : "",
     d.web && !d.away ? `<a class="btn sm" href="${esc(d.web)}" target="_blank" rel="noopener noreferrer">${I.ext} Web page</a>` : "",
-    !ro && ports.has(445) ? `<button class="btn sm" type="button" data-act="open-files">${I.ext} Files</button>` : "",
-    !ro && ports.has(3389) && S.platform === "Windows" ? `<button class="btn sm" type="button" data-act="open-rdp">${I.ext} Remote desktop</button>` : "",
+    !ro && !S.server && ports.has(445) ? `<button class="btn sm" type="button" data-act="open-files">${I.ext} Files</button>` : "",   // a server's own screen
+    !ro && !S.server && ports.has(3389) && S.platform === "Windows" ? `<button class="btn sm" type="button" data-act="open-rdp">${I.ext} Remote desktop</button>` : "",
     !ro && d.mac && !d.self && !d.gateway && !d.private ? `<button class="btn sm" type="button" data-act="wake" title="Wake-on-LAN: works for wired computers that have it turned on">${I.power} Wake</button>` : "",
     !ro && d.away ? `<button class="btn sm warn" type="button" data-act="forget">${I.trash} Forget</button>` : "",
   ].join("");
@@ -55,13 +56,13 @@ function detailHTML(d) {
     d.model && ["Model", `<span title="${esc(d.model)}">${esc(d.model)}</span>`],
     !d.self && ["System", `<span>${d.system ? esc(d.system) : "Unknown"}</span>`, d.system ? (d.system_said ? "system_said" : "system") : ""],
     ports.has(22) && ["Remote login", `<span>ssh ${esc(d.ip)}</span>${copyBtn("ssh " + d.ip, "login command")}`, "ssh"],
-    !d.self && !d.away ? ["Services", servicesLine(d, services, ro), "services"] : ro && services.length && ["Services", `<span class="tags">${services.join("")}</span>`],
+    !d.self && !d.away ? ["Services", servicesLine(d, services, ro || d.missing), "services"] : ro && services.length && ["Services", `<span class="tags">${services.join("")}</span>`],
   ]);
   const answer = d.away ? "None" : d.via === "ping" ? "Ping" : d.via === "tcp" ? "Port" : d.via === "mdns" ? "Name" : "None";
   const activity = kv([
     !d.self && ["Answer", esc(answer) + (d.ms != null && !d.away ? " · " + took(d.ms) : ""), "answer"],
     ["First seen", esc(whenS(d.first_seen))],
-    ["Last seen", d.away ? esc(whenS(d.last_seen)) : "Now"],
+    ["Last seen", d.away || d.missing ? esc(whenS(d.last_seen)) : "Now"],
     !d.self && hist.length > 1 && ["Answered", `${rate} of ${hist.length} scans`],
   ]);
 

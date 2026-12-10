@@ -34,6 +34,7 @@
 .set-row.set-dep{animation:rise .35s var(--ease)}
 .set-row small{display:block;margin-top:2px;color:var(--muted);font-size:12.5px}
 .set-row .seg{flex:none}
+.set-row:has(>.seg){flex-wrap:wrap;row-gap:8px}     /* a narrow panel: the choices go under the label, which stays whole */
 .set-row .seg button{height:30px;padding:0 10px}
 .ok{display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:13px}
 .set-path{display:flex;align-items:center;gap:8px;margin:12px 0 12px;padding:8px 8px 8px 12px;border-radius:10px;background:var(--bg);color:var(--muted);font-size:12.5px}
@@ -47,6 +48,9 @@
 .ab-ver b{display:block;font-weight:600;font-size:14px}
 .ab-ver small{display:block;margin-top:1px;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
 .set-about .copy{width:32px;height:32px;opacity:1}
+.ab-server{padding-right:8px}                      /* the copy button lines up with the version's */
+.ab-server > div{min-width:0}
+.ab-server small{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .ab-by{margin:8px 0 10px 2px;color:var(--muted);font-size:12.5px}
 .ab-by .brandlink{color:inherit;font-weight:500}
 .ab-by .brandlink:hover{color:var(--ink)}

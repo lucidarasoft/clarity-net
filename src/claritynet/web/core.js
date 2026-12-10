@@ -90,6 +90,9 @@ const TIPS = {
   netold: "Deletes networks not seen in the last 30 days, with their devices, names and history. The network you are on now stays.",
   viewing: "A network this computer is not on now: what ClarityNet saved when it was there. Scans still run on the network you are on.",
   quiet: "Connected, but did not answer this time. Phones do this to save battery.",
+  missing: "Not seen in the last scan. Phones often sleep, so ClarityNet waits a little before it counts a device as gone.",
+  gone: () => "How long a device must be missing before it counts as gone. Longer means fewer 'left' and 'back' events from sleeping phones."
+    + (S && S.settings && S.settings.every * 2 > goneMin() * 60 ? ` With scans every ${S.settings.every / 60} min, it waits for two missed scans (${S.settings.every / 30} min).` : ""),
   away: () => `Seen before, but not found in this scan. Listed for ${keepDays()} ${plural(keepDays(), "day", "days")} (Settings), or until you forget it. Short visits by devices nobody named go a day after they leave.`,
   keep: "How long devices that left stay in the list. Short visits by unnamed devices, like guests in a cafe, go after a day. Devices you named or set up are always kept.",
   views: "Devices, Insights and Activity. Keys 1, 2 and 3 switch between them.",
@@ -113,7 +116,7 @@ const TIPS = {
   note: "Your own note, for example where the device is. Saved on this computer only.",
   insights: "Built from this app's scans, for this network only. Turn on Background scan in Settings to keep the charts full, even with this page closed.",
   watched: "ClarityNet sees a network only while this computer is on it. Time away is left out of the averages and shows hatched in the chart.",
-  presence: "When the device was online, from this app's scans. Scans more than 20 minutes apart count as a gap.",
+  presence: "When the device was online, from this app's scans. A gap means it was missing longer than Gone after (Settings), or ClarityNet was not scanning.",
   ping: "Checks the device three times, right now. Each box is one try and how long the answer took. A shorter bar is faster. \"port\" means it ignored the ping but answered on a network port.",
   group: "Put devices in groups, like rooms or people. Then filter the list by group.",
   ssh: "The command to log in to this device from a terminal. The button copies it.",
@@ -127,6 +130,8 @@ const TIPS = {
   alerts: "Desktop notifications when a new device joins, or a watched device comes or goes.",
   startup: "Starts ClarityNet quietly when you sign in to this computer (Windows, macOS or Linux), without opening the page. To see the page later, start ClarityNet again: it opens the one already running.",
   quit: "Stops the ClarityNet program. Scanning, the activity log and alerts stop until you start it again.",
+  server: "ClarityNet runs on this computer all day and you open it from other devices. Programs that act on this computer's own screen are hidden.",
+  serverstop: "To stop it, use the server itself: press Ctrl+C where it runs, run claritynet --quit, or stop its Docker container or service. It saves your data first.",
   reset: "Deletes every remembered device, name, group, note and all history. Settings stay.",
   keys: () => "<kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>Devices, Insights, Activity\n<kbd>/</kbd>Search\n"
     + (SNAPSHOT ? "" : "<kbd>R</kbd>Scan now\n<kbd>N</kbd>Name devices\n<kbd>F</kbd>Find a device\n<kbd>,</kbd>Settings\n") + "<kbd>Esc</kbd>Close or clear",
@@ -142,7 +147,9 @@ const TIPS = {
   limiteddata: "On a limited connection (mobile data, a phone hotspot, a capped plan) ClarityNet doesn't download updates by itself. "
     + "It still checks for them, which uses about 2 KB. Turn this on for networks where data costs money. "
     + "ClarityNet follows your system when it says the connection is limited.",
-  about: () => SNAPSHOT ? "A saved report. Run ClarityNet to scan again." : "Results stay on this computer. ClarityNet keeps running after you close this page. To stop it, use Quit in Settings.",
+  about: () => SNAPSHOT ? "A saved report. Run ClarityNet to scan again."
+    : S && S.server ? "Results stay on the server. ClarityNet keeps running there all day, with or without this page open."
+    : "Results stay on this computer. ClarityNet keeps running after you close this page. To stop it, use Quit in Settings.",
 };
 const info = key => `<button class="info" type="button" data-tip="${key}" aria-label="More information" aria-expanded="false">i</button>`;
 const fillInfo = root => root.querySelectorAll("span[data-info]").forEach(el => { el.outerHTML = info(el.dataset.info); });
@@ -247,6 +254,7 @@ const chip = (text, key) => `<span class="chip">${esc(text)}<button type="button
 /* Counts in tight places: 1.2k, 12k. */
 const short = n => n < 1000 ? String(n) : (n / 1000).toFixed(n < 9950 ? 1 : 0).replace(/\.0$/, "") + "k";
 const keepDays = () => (S && S.settings && S.settings.keep) || 30;
+const goneMin = () => (S && S.settings && S.settings.gone) || 10;
 
 /* The device with this key in the current state (a Map, rebuilt when a new state arrives). */
 let byKeyOf = null, byKey = new Map();

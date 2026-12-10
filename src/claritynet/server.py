@@ -7,6 +7,7 @@ import base64
 import errno
 import functools
 import hashlib
+import hmac
 import ipaddress
 import json
 import random
@@ -28,6 +29,11 @@ JS_FILES = ("core.js", "bar.js", "list.js", "views.js", "detail.js", "radar.js",
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 MAX_BODY = 16 * 1024                              # the biggest request the dashboard sends is far smaller
 MAX_READ = 1024 * 1024                            # bigger bodies are still read (and refused), up to this
+LIVE_ONLY = ("update", "server", "listen")        # state a saved report leaves out
+
+
+class Forbidden(Exception):
+    """The action is not allowed here (403), with a message for the person."""
 
 
 def read_web(name):
@@ -49,11 +55,11 @@ def font_face():
 def page_for(snapshot=None):
     """The dashboard as one self-contained page: web/index.html with the styles and scripts put inside.
     With a snapshot baked in it works as a standalone file, no server needed. Read fresh each time,
-    so page edits show on reload. A saved report leaves out the update offers."""
+    so page edits show on reload. A saved report leaves out the update offers and how the program runs (LIVE_ONLY)."""
     page = (read_web("index.html")
             .replace("/*APP_CSS*/", "\n".join([font_face(), *map(read_web, CSS_FILES)]), 1)
             .replace("/*APP_JS*/", "\n".join(map(read_web, JS_FILES)), 1))
-    report = None if snapshot is None else {k: v for k, v in snapshot.items() if k != "update"}
+    report = None if snapshot is None else {k: v for k, v in snapshot.items() if k not in LIVE_ONLY}
     baked = "null" if report is None else json.dumps(report).replace("<", "\\u003c")
     return page.replace("/*SNAPSHOT*/null", baked, 1)
 
@@ -130,8 +136,17 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def ip_of(self, key):
-        """The current address of a device found in the last scan, or ''."""
-        return next((d["ip"] for d in self.scanner.devices if (d["mac"] or d["ip"]) == key), "")
+        """The current address of a device found in the last scan (or only missing from the last scans), or ''."""
+        found = next((d["ip"] for d in self.scanner.devices if (d["mac"] or d["ip"]) == key), "")
+        rec = {} if found or not valid_key(key) else self.scanner.store.get(key)
+        return found or (rec.get("ip", "") if rec.get("missed") else "")
+
+    def from_command_line(self):
+        """The request comes from `claritynet --quit` on this computer: a loopback address and the key the
+        running copy wrote in running.json (only this user can read it)."""
+        key = self.server.key
+        given = self.headers.get("X-ClarityNet-Key") or ""
+        return bool(key) and ipaddress.ip_address(self.client_address[0]).is_loopback and hmac.compare_digest(given, key)
 
     def do_GET(self):
         if self.path in ("/", "/index.html") and self.local_only():
@@ -151,8 +166,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(403, {"error": "Not allowed"})
             return
         if self.path == "/api/quit":
+            if self.scanner.server and not self.from_command_line():     # nobody stops a server from a phone by mistake
+                self.send_json(403, {"error": "Not on a server."})
+                return
             self.send_json(200, {"ok": True})
-            print("\n  Stopped from the dashboard.\n")
+            if not self.scanner.server:           # a server writes its own last line (cli.main)
+                print("\n  Stopped from the dashboard.\n")
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
         if self.path not in self.POST:
@@ -163,6 +182,8 @@ class Handler(BaseHTTPRequestHandler):
             answer = action(self)
         except ValueError:
             self.send_json(400, {"error": unreadable})
+        except Forbidden as problem:
+            self.send_json(403, {"error": str(problem)})
         except (ScanError, OSError) as problem:
             self.send_json(500, {"error": str(problem)})
         else:
@@ -181,8 +202,10 @@ class Handler(BaseHTTPRequestHandler):
     def settings(self):
         data, store = self.body(), self.scanner.store
         was = dict(store.settings)
+        if self.scanner.server and data.get("every") == 0:   # a server always scans
+            raise ValueError
         store.configure(data)
-        if data.get("notify") and not was["notify"] and not self.scanner.demo:
+        if data.get("notify") and not was["notify"] and not self.scanner.demo and not self.scanner.server:
             desktop_notify("Alerts are on", "You will get a notice here when a new or watched device comes or goes.")
         if store.settings["internet"] and store.settings["internet"] != was["internet"]:
             self.scanner.start()                  # the internet check was turned on: measure it now
@@ -196,12 +219,19 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError
         self.scanner.store.clear(data.get("what"), key)
 
+    def desktop_only(self):
+        """Actions on this computer's own screen or sign-in make no sense from another device."""
+        if self.scanner.server:
+            raise Forbidden("Not on a server.")
+
     def startup(self):
+        self.desktop_only()
         if self.scanner.demo:
             raise ScanError("Not in the demo.")
         set_startup(bool(self.body().get("on")), self.server.asked_port)
 
     def open_on(self):
+        self.desktop_only()
         data = self.body()
         ip = self.ip_of(data.get("key"))
         if not ip or self.scanner.demo:
@@ -304,14 +334,15 @@ def port_answers(port):
 
 class DashboardServer(ThreadingHTTPServer):
     """The dashboard's web server, for this computer only. `scanner` is the running Scanner;
-    `asked_port` is the port the person chose (--port), even when another program had it.
+    `asked_port` is the port the person chose (--port), even when another program had it; `key` the secret
+    the command line on this computer sends to stop a server (running.json).
     Raises OSError when another program has the port. Binding alone can't tell: Windows (and macOS
     with SO_REUSEADDR) let 127.0.0.1:port bind next to a program listening on 0.0.0.0:port, and
     would then take its traffic. So first knock on the port; on Windows also hold it exclusively,
     so no other program can bind next to the dashboard either."""
 
-    def __init__(self, port, scanner, asked_port=None):
-        self.scanner, self.asked_port = scanner, asked_port or port
+    def __init__(self, port, scanner, asked_port=None, key=""):
+        self.scanner, self.asked_port, self.key = scanner, asked_port or port, key
         self.after_change = None                  # called after each change (cli: the tray icon's counts)
         super().__init__(("127.0.0.1", port), Handler)
 
@@ -326,6 +357,17 @@ class DashboardServer(ThreadingHTTPServer):
         if self.exclusive:
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
+
+
+def scan_line(scanner):
+    """Server mode: one line per scan for the terminal or the system log (Docker, systemd)."""
+    shot, at = scanner.snapshot(), time.strftime("%Y-%m-%d %H:%M:%S")
+    if shot["error"]:
+        return f"{at}  Scan failed: {shot['error']}"
+    here = [device for device in shot["devices"] if not device["away"]]
+    joined = [device["name"] for device in here if device["joined"]]
+    names = ", ".join(joined[:3]) + (f" and {len(joined) - 3} more" if len(joined) > 3 else "")
+    return f"{at}  Scan done: {len(here)} device{'' if len(here) == 1 else 's'}, {len(joined)} new" + (f" ({names})" if joined else "")
 
 
 def print_devices(scanner):

@@ -255,6 +255,75 @@ class RealScannerRoutes(unittest.TestCase):
         self.assertIn("Stopped from the dashboard", out.getvalue())
 
 
+    def test_ping_reaches_a_device_missing_from_the_last_scan(self):
+        self.scanner.devices = []
+        self.scanner.store.seen([raw_device()], 1_000_000, "home", "192.168.1.0/24")
+        self.scanner.store.seen([], 1_000_300, "home", "192.168.1.0/24")       # missing, not gone yet
+        with mock.patch.object(server, "probe", return_value=[{"ms": None, "how": ""}]) as probe:
+            self.assertEqual(self.client.post("/api/ping", {"key": NAS})[0], 200)
+        probe.assert_called_once_with("192.168.1.50")
+
+
+class ServerMode(unittest.TestCase):
+    """--server: actions for this computer's own screen are refused, a page can't quit, the command line can."""
+
+    def setUp(self):
+        self.scanner = Scanner(store=Store(None), server=True)
+        self.scanner.devices = [raw_device(ports=[445])]
+        self.scanner.network = {"cidr": "192.168.1.0/24"}
+        self.scanner.address = "http://127.0.0.1:8765/"
+        self.dashboard = DashboardServer(0, self.scanner, key="local-key")
+        self.thread = threading.Thread(target=self.dashboard.serve_forever, daemon=True)
+        self.thread.start()
+        self.client = Client(self.dashboard.server_address[1])
+        self.addCleanup(self.dashboard.server_close)
+        self.addCleanup(self.dashboard.shutdown)
+
+    def test_desktop_actions_are_refused(self):
+        with mock.patch.object(server, "set_startup") as set_startup, mock.patch.object(server, "open_on_computer") as opened:
+            self.assertEqual(self.client.post("/api/startup", {"on": True}), (403, {"error": "Not on a server."}))
+            self.assertEqual(self.client.post("/api/open", {"key": NAS, "what": "files"}), (403, {"error": "Not on a server."}))
+        set_startup.assert_not_called()
+        opened.assert_not_called()
+
+    def test_scans_cannot_be_turned_off_and_no_desktop_notice(self):
+        with mock.patch.object(server, "desktop_notify") as notify:
+            self.assertEqual(self.client.post("/api/settings", {"every": 0})[0], 400)
+            self.assertEqual(self.client.post("/api/settings", {"every": 900, "notify": True})[0], 200)
+        notify.assert_not_called()
+        self.assertEqual(self.scanner.store.settings["every"], 900)
+
+    def test_the_page_cannot_quit_the_command_line_can(self):
+        self.assertEqual(self.client.post("/api/quit"), (403, {"error": "Not on a server."}))
+        status, _, _ = self.client.call("POST", "/api/quit", {}, headers={"X-ClarityNet-Key": "wrong"})
+        self.assertEqual(status, 403)
+        self.assertTrue(self.thread.is_alive())
+        status, _, _ = self.client.call("POST", "/api/quit", {}, headers={"X-ClarityNet-Key": "local-key"})
+        self.assertEqual(status, 200)
+        self.thread.join(5)
+        self.assertFalse(self.thread.is_alive())
+
+    def test_state_says_server_but_saved_reports_do_not(self):
+        shot = self.scanner.snapshot()
+        self.assertEqual((shot["server"], shot["listen"], shot["startup"]), (True, "http://127.0.0.1:8765/", None))
+        report = server.page_for(shot)
+        self.assertNotIn('"server":', report)
+        self.assertNotIn('"listen":', report)
+
+    def test_one_line_per_scan(self):
+        store = self.scanner.store
+        store.seen([raw_device(mac="00:04:0e:5a:1c:90", ip="192.168.1.1", gateway=True)], 1_000_000, "home", "192.168.1.0/24")
+        found = [raw_device(mac="00:04:0e:5a:1c:90", ip="192.168.1.1", gateway=True),
+                 *(raw_device(mac=f"00:11:32:d4:90:{n:02x}", ip=f"192.168.1.{n}", host=f"Tab-{n}.lan") for n in range(10, 15))]
+        store.seen(found, 1_000_060, "home", "192.168.1.0/24")
+        self.scanner.devices, self.scanner.finished = found, 1_000_060
+        with mock.patch.object(server.time, "strftime", return_value="2026-12-02 14:05:11"):
+            self.assertEqual(server.scan_line(self.scanner),
+                             "2026-12-02 14:05:11  Scan done: 6 devices, 5 new (Tab-10, Tab-11, Tab-12 and 2 more)")
+            self.scanner.error = "This computer isn't connected to a network."
+            self.assertEqual(server.scan_line(self.scanner), "2026-12-02 14:05:11  Scan failed: This computer isn't connected to a network.")
+
+
 class Page(unittest.TestCase):
     def test_page_is_whole_and_offline(self):
         page = server.page_for({"devices": [], "note": "</script>"})

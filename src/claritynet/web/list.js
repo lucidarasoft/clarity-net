@@ -106,7 +106,7 @@ function render(force) {
 
   const fresh = devs.filter(d => d.new), nameless = toReview().filter(d => !d.away && !d.new);
   const later = keep.get("later", "").split(","), askNames = nameless.some(d => !later.includes(d.key));
-  const ask = !past && !!shown && !shown.asked && !SNAPSHOT && cfg().notify;    // a new network: may it send alerts? (only asked while alerts are on)
+  const ask = !past && !!shown && !shown.asked && !SNAPSHOT && !S.server && cfg().notify;    // a new network: may it send alerts? (only asked while alerts are on)
   const mode = past ? "past" : ask ? "ask" : fresh.length ? "new" : askNames ? "names" : "";
   $("notice").hidden = !mode || (!!SNAPSHOT && !past);
   $("notice").className = "notice " + mode;
@@ -152,15 +152,15 @@ function render(force) {
   if (settingsOpen) renderSettings();
 }
 
-/* Alerts for devices someone chose to watch: they came online or went away since the last scan. */
-let lastEvent = null;
+/* Alerts for devices someone chose to watch: they came online or went away since the last scan. Events are told
+   apart by what they are, not only their time: "left" carries the time a device was last seen, which can be older. */
+let toldEvents = null;
 function notifyWatched() {
   if (SNAPSHOT || !S.events) return;
-  const newest = S.events.length ? S.events[0].t : 0;
-  if (lastEvent === null) { lastEvent = newest; return; }      // don't replay what happened before this page opened
-  const fresh = S.events.filter(e => e.t > lastEvent && e.what !== "joined");
-  lastEvent = Math.max(lastEvent, newest);
-  fresh.forEach(e => {
+  const id = e => `${e.t} ${e.key} ${e.what}`, before = toldEvents;
+  toldEvents = new Set(S.events.map(id));
+  if (!before) return;                                           // don't replay what happened before this page opened
+  S.events.filter(e => !before.has(id(e)) && e.what !== "joined").forEach(e => {
     const d = device(e.key);
     if (!d || !d.watch) return;
     const text = `${d.name} ${EVENT_TEXT[e.what]}`;  // EVENT_TEXT lives in views.js
@@ -241,6 +241,7 @@ function rowHTML(d, entering) {
   const state = d.self ? '<i class="dot me"></i>This computer'
     : d.away ? `<i class="dot away"></i>Away <small>${d.last_seen ? ago(d.last_seen) : ""}</small>`
     : d.responding ? `<i class="dot on${d.gateway ? " gw" : ""}"></i>Online` + (d.ms == null ? "" : ` <small>${took(d.ms)}</small>`)
+    : d.missing && d.last_seen ? `<i class="dot"></i><span class="st-two"><span>Quiet${info("missing")}</span><small>Not seen ${dur(nowS() - d.last_seen)}</small></span>`
     : '<i class="dot"></i>Quiet';
   const isOpen = open.has(d.key);
   const cls = ["row", entering < 0 ? "" : "enter", isOpen ? "open" : "", d.away ? "away" : "", d.new ? "fresh" : "", d.self ? "me" : "", d.gateway ? "gw" : ""].filter(Boolean).join(" ");
