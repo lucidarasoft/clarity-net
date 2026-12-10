@@ -25,14 +25,15 @@ def no_sleep():
 
 
 class Network(unittest.TestCase):
-    def patched(self, ip, prefix, gateways=(ROUTER,)):
+    def patched(self, ip, prefix, gateways=(ROUTER,), bridge=False):
         return [mock.patch.object(scanner, "local_ip", return_value=ip),
                 mock.patch.object(scanner, "interface_details", return_value=(prefix, MY_MAC, "Wi-Fi")),
                 mock.patch.object(scanner, "default_gateways", return_value=list(gateways)),
-                mock.patch.object(scanner, "link_type", return_value="wifi")]
+                mock.patch.object(scanner, "link_type", return_value="wifi"),
+                mock.patch.object(scanner, "in_docker_bridge", return_value=bridge)]
 
-    def find(self, ip, prefix, chosen=None, gateways=(ROUTER,)):
-        patches = self.patched(ip, prefix, gateways)
+    def find(self, ip, prefix, chosen=None, gateways=(ROUTER,), bridge=False):
+        patches = self.patched(ip, prefix, gateways, bridge)
         for patch in patches:
             patch.start()
         try:
@@ -58,6 +59,12 @@ class Network(unittest.TestCase):
             self.find(None, None)
         with self.assertRaisesRegex(ScanError, "public address"):
             self.find("8.8.4.4", 24)
+
+    def test_docker_bridge_network_is_explained_and_not_scanned(self):
+        with self.assertRaisesRegex(ScanError, r"inside Docker's own network .* --network host"):
+            self.find("172.17.0.2", 16, gateways=("172.17.0.1",), bridge=True)
+        chosen = ipaddress.ip_network("192.168.7.0/24")     # --subnet is the way out of a wrong guess
+        self.assertEqual(self.find("172.17.0.2", 16, chosen=chosen, bridge=True)["net"], chosen)
 
     def test_chosen_range_works_offline(self):
         found = self.find(None, None, chosen=ipaddress.ip_network("192.168.7.0/24"))

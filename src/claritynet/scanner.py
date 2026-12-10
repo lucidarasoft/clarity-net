@@ -17,8 +17,8 @@ from .alerts import GROUP_OVER, device_link
 from .devices import away_device, describe
 from .names import DhcpListener, NameLookups
 from .store import ALERT_FIELDS, KIND_NAMES, SAVE_EVERY, Store
-from .system import (MAX_ADDRESSES, PORT_GAP, QUICK_PORTS, SERVICES, SYSTEM, ScanError, default_gateways, interface_details,
-                     knock, link_type, local_ip, neighbours, nudge, online, ping, worker_count)
+from .system import (MAX_ADDRESSES, PORT_GAP, QUICK_PORTS, SERVICES, SYSTEM, ScanError, default_gateways, in_docker_bridge,
+                     interface_details, knock, link_type, local_ip, neighbours, nudge, online, ping, worker_count)
 from .vendors import VENDORS
 
 FIND_FOR = 120          # a "Find it" watch ends after this many seconds
@@ -30,6 +30,8 @@ CHECK_WORKERS = 32      # devices whose ports are checked at the same time (each
 DEMO_GAP = 0.35         # the demo's port checks: quicker, so the progress is easy to see
 STALE_SCANS = 3         # health: no scan for this many intervals is a problem,
 STALE_MIN = 900         # and never sooner than this (seconds)
+DOCKER_BRIDGE = ("ClarityNet runs inside Docker's own network and can't see your devices. "
+                 "Start it with --network host (in compose.yaml: network_mode: host).")
 
 
 def note_round(state, targets, replies, seen, misses):
@@ -60,8 +62,10 @@ def find_network(chosen=None):
     me = local_ip()
     prefix, mac, adapter = interface_details(me) if me else (None, "", "")
     trimmed = False
-    if chosen:
+    if chosen:                                    # also the way out if a container's network is taken for Docker's own
         net = chosen
+    elif in_docker_bridge():
+        raise ScanError(DOCKER_BRIDGE)
     elif not me:
         raise ScanError("This computer isn't connected to a network. Join your Wi-Fi, then scan again.")
     else:

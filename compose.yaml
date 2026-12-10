@@ -1,0 +1,20 @@
+# ClarityNet by LucidaraSoft (https://lucidarasoft.com)
+# Author: Oshan Pitigala
+# SPDX-License-Identifier: Apache-2.0
+# Run ClarityNet all day on a Linux computer (Raspberry Pi, NAS, home server): docker compose up -d
+# Then docker logs claritynet shows the address and the setup code. Guide: docs/server.md
+services:
+  claritynet:
+    image: ghcr.io/lucidarasoft/claritynet:1
+    container_name: claritynet
+    network_mode: host               # to see the devices on your network (Linux only)
+    restart: unless-stopped
+    environment:
+      TZ: Etc/UTC                    # your time zone, for log and alert times, e.g. Asia/Colombo
+    volumes:
+      - ./claritynet:/data           # your devices, names and settings
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, NET_BIND_SERVICE]   # ping, and hearing the names phones give when they join
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp]

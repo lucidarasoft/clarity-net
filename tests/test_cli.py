@@ -443,6 +443,15 @@ class Passwords(unittest.TestCase):
             self.assertIn("Nothing changed.", out)
         self.assertFalse((self.data / "auth.json").exists())
 
+    def test_set_password_in_docker_uses_the_data_folder_of_the_image(self):
+        """docker exec -it claritynet claritynet --set-password: no --data, only the image's variables (Dockerfile)."""
+        folder = support.SANDBOX / f"docker-{self.id()}"
+        with mock.patch.dict(cli.os.environ, {"CLARITYNET_DATA": str(folder), "CLARITYNET_INSTALL": "docker"}):
+            code, out = self.set_password("plum-vivid-otter-canal", "plum-vivid-otter-canal")
+        self.assertEqual(code, 0)
+        self.assertTrue(auth.Auth(folder).login("plum-vivid-otter-canal", True, "127.0.0.1"))
+        self.assertFalse((self.data / "auth.json").exists())
+
     def test_set_password_needs_a_terminal(self):
         with mock.patch.object(cli.sys.stdin, "isatty", return_value=False), mock.patch.object(cli.getpass, "getpass") as asked:
             code, out = self.set_password()

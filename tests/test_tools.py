@@ -6,10 +6,15 @@ and the Windows installer's helpers."""
 
 import contextlib
 import hashlib
+import http.server
 import io
+import json
+import os
 import shutil
 import subprocess
 import sys
+import textwrap
+import threading
 import unittest
 import zipfile
 from datetime import datetime, timezone
@@ -244,6 +249,96 @@ class TestBuilds(unittest.TestCase):
         ignored = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()     # (no git in the CI containers)
         self.assertIn("src/claritynet/_update_test.py", ignored)
         self.assertFalse((ROOT / "src" / "claritynet" / "_update_test.py").exists())
+
+
+class DockerImage(unittest.TestCase):
+    """Dockerfile, compose.yaml and the release job, read as text: CI has no Docker in the unit tests, and the
+    release job builds and tests the real image (release.yml, "docker")."""
+    DOCKERFILE = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    COMPOSE = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+
+    def lines(self, start):
+        return [line.strip() for line in self.DOCKERFILE.splitlines() if line.startswith(start)]
+
+    def test_the_image_runs_the_server_from_the_release_wheel(self):
+        text = self.DOCKERFILE
+        self.assertIn("pip install --no-cache-dir --no-deps --no-index /wheels/claritynet-${VERSION:-*}-py3-none-any.whl", text)
+        self.assertIn("claritynet.__version__ != sys.argv[1]", text)                # the wheel is that release's
+        self.assertIn("CLARITYNET_INSTALL=docker", text)                           # update.how(): never installs here
+        self.assertIn("CLARITYNET_DATA=/data", text)                               # also for docker exec --set-password
+        self.assertEqual(self.lines("VOLUME"), ["VOLUME /data"])
+        self.assertEqual(self.lines("ENTRYPOINT"), ['ENTRYPOINT ["claritynet"]'])
+        self.assertEqual(self.lines("CMD"), ['CMD ["--server", "--data", "/data"]'])
+        self.assertIn('claritynet = "claritynet.cli:main"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        for label in ("source=\"https://github.com/lucidarasoft/clarity-net\"", "licenses=\"Apache-2.0\"", "version=\"${VERSION}\""):
+            self.assertIn("org.opencontainers.image." + label, text)
+        self.assertTrue(text.startswith("# ClarityNet by LucidaraSoft (https://lucidarasoft.com)\n# Author: Oshan Pitigala\n"))
+
+    def health_command(self):
+        line = next(line for line in self.DOCKERFILE.splitlines() if line.strip().startswith("CMD [\"python\""))
+        command = json.loads(line.strip()[4:])
+        self.assertEqual(command[:2], ["python", "-c"])                         # the image has no curl
+        return command[2]
+
+    def test_health_check_calls_healthz_with_python_only(self):
+        self.assertIn("HEALTHCHECK", self.DOCKERFILE)
+        code = self.health_command()
+        answers = {}
+
+        class Health(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                answers["path"] = self.path
+                self.send_response(answers["status"])
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+        with http.server.HTTPServer(("127.0.0.1", 0), Health) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            env = dict(os.environ, CLARITYNET_PORT=str(server.server_address[1]), HTTP_PROXY="http://127.0.0.1:9")
+            for status, code_wanted in ((200, 0), (503, 1)):
+                answers["status"] = status
+                done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, timeout=30)
+                self.assertEqual(done.returncode, code_wanted, done.stderr)
+            server.shutdown()
+        self.assertEqual(answers["path"], "/healthz")
+
+    def test_compose_runs_with_least_privilege_on_the_host_network(self):
+        for line in ("image: ghcr.io/lucidarasoft/claritynet:1", "network_mode: host", "restart: unless-stopped",
+                     "- ./claritynet:/data", "cap_drop: [ALL]", "cap_add: [NET_RAW, NET_BIND_SERVICE]",
+                     "security_opt: [no-new-privileges:true]", "read_only: true", "tmpfs: [/tmp]", "container_name: claritynet"):
+            self.assertIn(line, self.COMPOSE)
+        self.assertNotIn("privileged", self.COMPOSE)
+
+    def test_the_guide_shows_this_compose_file(self):
+        body = self.COMPOSE[self.COMPOSE.index("services:"):]
+        shown = textwrap.indent("```yaml\n" + body + "```", "   ")              # inside a numbered step
+        self.assertIn(shown, (ROOT / "docs" / "server.md").read_text(encoding="utf-8"))
+
+    def test_only_the_wheel_goes_into_the_build(self):
+        rules = [line for line in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines() if line and not line.startswith("#")]
+        self.assertEqual(rules, ["*", "!dist/claritynet-*-py3-none-any.whl"])
+
+    def test_release_job_builds_tests_signs_and_verifies(self):
+        text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        job = text[text.index("\n  docker:"):]
+        self.assertIn("needs: [github-release, publish]", job)                    # a failed image never holds up the release
+        self.assertIn('gh release download "v$VERSION" -D dist -p "claritynet-$VERSION-py3-none-any.whl"', job)
+        self.assertIn("platforms: linux/amd64,linux/arm64,linux/arm/v7", job)
+        for part in ("pattern={{version}}", "pattern={{major}}.{{minor}}", "pattern={{major}}", "latest=true",
+                     "sbom: true", "provenance: mode=max", "id-token: write", "packages: write",
+                     '[ "$size" -lt 80000000 ]', "cosign sign --yes", "cosign verify",
+                     "--certificate-oidc-issuer https://token.actions.githubusercontent.com"):
+            self.assertIn(part, job)
+
+
+class Docs(unittest.TestCase):
+    def test_no_em_dashes(self):
+        files = [ROOT / "README.md", ROOT / "SECURITY.md", ROOT / "CONTRIBUTING.md", *sorted((ROOT / "docs").glob("*.md"))]
+        self.assertIn(ROOT / "docs" / "server.md", files)
+        for path in files:
+            self.assertNotIn("\u2014", path.read_text(encoding="utf-8"), path.name)
+
 
 if __name__ == "__main__":
     unittest.main()

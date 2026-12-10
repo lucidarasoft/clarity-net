@@ -76,6 +76,25 @@ A phone that sleeps and skips a scan is not counted as gone: it shows as **Quiet
 it is missing for longer than **Gone after** (Settings, 10 minutes by default, and at least two scans) does Activity say
 it left, at the time it was last seen.
 
+## Run it all day
+
+On a Raspberry Pi, NAS or Linux server with Docker, one command starts ClarityNet and keeps it running:
+
+```
+docker run -d --name claritynet --network host --restart unless-stopped \
+  -e TZ=Etc/UTC -v "$PWD/claritynet:/data" \
+  --cap-drop ALL --cap-add NET_RAW --cap-add NET_BIND_SERVICE \
+  --security-opt no-new-privileges:true --read-only --tmpfs /tmp \
+  ghcr.io/lucidarasoft/claritynet:1
+```
+
+Then `docker logs claritynet` shows the address and a setup code: open the address on your phone and choose your
+password. Set `TZ` to your time zone (for example `Asia/Colombo`). Prefer compose? Use [compose.yaml](https://github.com/lucidarasoft/clarity-net/blob/main/compose.yaml).
+Docker needs a Linux host: Docker Desktop on Windows and macOS can't see your devices.
+
+The **[server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md)** covers every way to run it all day: Docker, NAS (Synology, Unraid, TrueNAS),
+phone alerts, opening it from outside your home with a VPN, HTTPS, problems and fixes, and updates.
+
 ## Server mode
 
 `claritynet --server` runs ClarityNet all day on a Raspberry Pi, NAS or always-on computer: no browser window, no
@@ -166,6 +185,7 @@ can be stopped first; fixes for something important arrive at once.
 | The one file (`.pyz`) | By itself, in the same place |
 | `pip` in your own environment | By itself |
 | `pipx`, `uv tool`, or your system's Python | Settings shows the command to run (`pipx upgrade claritynet`, ...) |
+| Docker | Settings shows the command: `docker compose pull && docker compose up -d` (your data stays) |
 | A source checkout | `git pull` |
 
 On mobile data or a phone hotspot (your system says the connection is limited, or you turned on **Limited data**
@@ -199,6 +219,15 @@ Every release is on the [Releases page](https://github.com/lucidarasoft/clarity-
 | `claritynet-update.json` and `.sig` | What ClarityNet reads to update itself: the files, their checksums, and LucidaraSoft's signature |
 
 Each release shows its build ID too. ClarityNet shows the same ID in Settings > About.
+
+The Docker image `ghcr.io/lucidarasoft/claritynet` comes with every release, tagged with its version (`1.1.3`),
+`1.1`, `1` and `latest`, for `linux/amd64`, `linux/arm64` and `linux/arm/v7`. It holds the same wheel and is
+signed with cosign (see the [server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md#docker-in-3-steps)).
+
+## Security
+
+To report a security problem privately, see [SECURITY.md](https://github.com/lucidarasoft/clarity-net/blob/main/SECURITY.md). What ClarityNet does to keep your data
+safe: [docs/security.md](https://github.com/lucidarasoft/clarity-net/blob/main/docs/security.md).
 
 ## Contributing
 

@@ -179,6 +179,42 @@ def link_type(name):
     return ""
 
 
+CONTAINER_FILES = ("/.dockerenv", "/run/.containerenv")      # Docker, Podman
+CONTAINER_WORDS = ("docker", "containerd", "kubepods", "libpod")
+BRIDGE_16 = frozenset([ipaddress.ip_network(f"172.{n}.0.0/16") for n in range(17, 32)] + [ipaddress.ip_network("10.88.0.0/16")])
+BRIDGE_20 = ipaddress.ip_network("192.168.0.0/16")
+
+
+def in_container():
+    """True inside a Docker or Podman container (Linux)."""
+    if any(Path(name).exists() for name in CONTAINER_FILES):
+        return True
+    try:
+        text = Path("/proc/1/cgroup").read_text()
+    except OSError:
+        return False
+    return any(word in text for word in CONTAINER_WORDS)
+
+
+def is_bridge_net(net):
+    """A network Docker or Podman gives its containers by default: 172.17-31.x.x/16 or 192.168.x.x/20 (Docker's
+    address pools), 10.88.0.0/16 (Podman). Only these exact sizes, so a home network in those ranges isn't mistaken."""
+    return net in BRIDGE_16 if net.prefixlen == 16 else net.prefixlen == 20 and net.subnet_of(BRIDGE_20)
+
+
+def in_docker_bridge():
+    """Linux: inside a container whose only network is the container engine's own bridge (started without
+    --network host), so a scan can't see the home network. With host networking the container sees the host's own
+    interfaces (the home network, docker0 and more), so more than one interface or any other network means no."""
+    if SYSTEM != "Linux" or not in_container():
+        return False
+    nets = {}
+    for iface, dest, _, mask in linux_routes():
+        if iface != "lo" and int(mask):           # the default route has no network of its own
+            nets.setdefault(iface, []).append(ipaddress.ip_network(f"{dest}/{mask}", strict=False))
+    return len(nets) == 1 and all(map(is_bridge_net, next(iter(nets.values()))))
+
+
 def default_gateways():
     """Addresses of the router(s) this computer sends its internet traffic to."""
     if SYSTEM == "Windows":
