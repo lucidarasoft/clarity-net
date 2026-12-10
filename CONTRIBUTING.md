@@ -63,7 +63,7 @@ Versions are MAJOR.MINOR.PATCH. The code holds only MAJOR.MINOR, as `__version__
 | When | What GitHub Actions does |
 |---|---|
 | Pull request | Tests on Linux, macOS and Windows (`test.yml`) |
-| Merge to `main` | Tests, then releases the next version (`release.yml`): a draft GitHub Release with the one file and the package; a Windows job adds the installer (same version and build ID); the `publish` job signs `claritynet-update.json` and makes the release public with tag `vX.Y.Z`; then PyPI |
+| Merge to `main` | Tests, then releases the next version (`release.yml`): a draft GitHub Release with the one file and the package; a Windows job adds the installer (same version and build ID); the `publish` job signs `claritynet-update.json` and makes the release public with tag `vX.Y.Z`; then PyPI, and the `docker` job builds, tests, pushes and signs the image `ghcr.io/lucidarasoft/claritynet` from the published wheel |
 
 The release notes are the body of the pull request merged into `main`, so write it for users (`{version}`
 becomes the version number; `Closes #N` and `Update:` lines are left out). A pull request with no body gets GitHub's
@@ -77,6 +77,13 @@ it already has.
 
 PyPI uses trusted publishing (no token). Set it up once at pypi.org > Your account > Publishing:
 project `claritynet`, this repository's owner and name, workflow `release.yml`, environment `pypi`.
+
+The Docker image (`Dockerfile`, `compose.yaml`) is built only by the `docker` job, from the wheel of the GitHub
+Release, for amd64, arm64 and arm/v7. It is tested first (start-up test, size under 80 MB, ping, health check,
+setup code, a clean stop, and the message for Docker's own network), then pushed with SBOM and provenance and signed
+with cosign (keyless). A failure there never holds up the release; "Re-run failed jobs" retries it. After the first
+push, make the package public once: the organization's Packages > `claritynet` > Package settings > Change
+visibility. A local build: `python -m build --wheel`, then `docker build -t claritynet .` (one wheel in `dist/`).
 
 ### Signed updates
 

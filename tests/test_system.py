@@ -143,6 +143,49 @@ class Interfaces(unittest.TestCase):
             self.assertEqual(system.link_type("en5"), "cable")
 
 
+def routes(*rows):
+    """linux_routes() rows from ("eth0", "172.17.0.0/16") networks, plus a default route on the first one."""
+    out = [(rows[0][0], IP("0.0.0.0"), IP("10.0.0.1"), IP("0.0.0.0"))]
+    for iface, net in rows:
+        net = ipaddress.ip_network(net)
+        out.append((iface, net.network_address, IP("0.0.0.0"), net.netmask))
+    return out + [("lo", IP("127.0.0.0"), IP("0.0.0.0"), IP("255.0.0.0"))]
+
+
+class Container(unittest.TestCase):
+    def bridge(self, rows, inside=True, os_name="Linux"):
+        with mock.patch.object(system, "SYSTEM", os_name), mock.patch.object(system, "in_container", return_value=inside), \
+                mock.patch.object(system, "linux_routes", return_value=routes(*rows)):
+            return system.in_docker_bridge()
+
+    def test_docker_and_podman_bridges(self):
+        for net in ("172.17.0.0/16", "172.18.0.0/16", "172.31.0.0/16", "192.168.32.0/20", "10.88.0.0/16"):
+            self.assertTrue(self.bridge([("eth0", net)]), net)
+
+    def test_host_network_sees_the_home_network(self):
+        self.assertFalse(self.bridge([("wlan0", "192.168.1.0/24"), ("docker0", "172.17.0.0/16")]))
+        self.assertFalse(self.bridge([("eth0", "192.168.1.0/24")]))         # Podman, host network, one card
+        self.assertFalse(self.bridge([("eth0", "172.16.0.0/24")]))          # a router that uses 172.16.0.x
+        self.assertFalse(self.bridge([("eth0", "172.16.0.0/16")]))          # Docker never hands this one out
+        self.assertFalse(self.bridge([("eth0", "192.168.0.0/24")]))
+        self.assertFalse(self.bridge([("eth0", "172.17.0.0/16"), ("eth0", "192.168.1.0/24")]))   # also a real network
+
+    def test_only_inside_a_container_on_linux(self):
+        self.assertFalse(self.bridge([("eth0", "172.17.0.0/16")], inside=False))
+        self.assertFalse(self.bridge([("eth0", "172.17.0.0/16")], os_name="Windows"))
+
+    def test_in_container_hints(self):
+        with mock.patch.object(system.Path, "exists", return_value=True):
+            self.assertTrue(system.in_container())                          # /.dockerenv
+        with mock.patch.object(system.Path, "exists", return_value=False):
+            for text, inside in (("0::/system.slice/docker-1f2e.scope\n", True), ("12:pids:/kubepods/pod1\n", True),
+                                 ("0::/init.scope\n", False), ("0::/\n", False)):
+                with mock.patch.object(system.Path, "read_text", return_value=text):
+                    self.assertEqual(system.in_container(), inside, text)
+            with mock.patch.object(system.Path, "read_text", side_effect=OSError):
+                self.assertFalse(system.in_container())
+
+
 class Neighbours(unittest.TestCase):
     def test_parse_arp_every_format(self):
         text = ("  192.168.1.1           00-04-0e-5a-1c-90     dynamic\n"

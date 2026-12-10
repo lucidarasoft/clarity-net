@@ -13,6 +13,9 @@
 # one step, so "latest" never points at a release without its installer or update file. Emergency stop for a bad
 # release: mark it pre-release or delete its claritynet-update.json; copies that haven't updated stop seeing it.
 # PyPI uses trusted publishing (no token): CONTRIBUTING.md > Versions and releases.
+# After that, the "docker" job builds the image ghcr.io/lucidarasoft/claritynet from the published wheel (tags X.Y.Z,
+# X.Y, X and latest; amd64, arm64, arm/v7), tests it, pushes it with SBOM and provenance, and signs it with cosign
+# (keyless, GitHub OIDC). It runs last, so a failed image never holds up the release; "Re-run failed jobs" retries it.
 name: release
 
 on:
@@ -165,3 +168,98 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           skip-existing: true                   # a re-run after a full release: PyPI keeps its files
+
+  docker:                                       # the image, from the wheel exactly as published (see the top)
+    needs: [github-release, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60                         # arm builds run in QEMU
+    permissions:
+      contents: read
+      packages: write                           # to push to ghcr.io
+      id-token: write                           # keyless cosign signature (GitHub OIDC)
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/claritynet
+      VERSION: ${{ needs.github-release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Take the wheel from the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "v$VERSION" -D dist -p "claritynet-$VERSION-py3-none-any.whl"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Tags and labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=true
+          tags: |
+            type=semver,pattern={{version}},value=${{ env.VERSION }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.VERSION }}
+            type=semver,pattern={{major}},value=${{ env.VERSION }}
+      - name: Build the amd64 image to test it
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: claritynet:test
+          build-args: VERSION=${{ env.VERSION }}
+          cache-to: type=gha,mode=max
+      - name: Test it (version, start-up test, size, ping, health, setup code, --set-password, stop, Docker's own network)
+        run: |
+          docker run --rm claritynet:test --version | grep -F "ClarityNet $VERSION "
+          docker run --rm --read-only --tmpfs /tmp claritynet:test --self-test
+          size=$(docker image inspect claritynet:test --format '{{.Size}}')
+          echo "amd64 image: $((size / 1000000)) MB"
+          [ "$size" -lt 80000000 ]
+          docker run --rm --cap-drop ALL --cap-add NET_RAW --entrypoint ping claritynet:test -n -c 1 -W 1 127.0.0.1
+          docker run -d --name demo --cap-drop ALL --cap-add NET_RAW --cap-add NET_BIND_SERVICE \
+            --security-opt no-new-privileges:true --read-only --tmpfs /tmp --health-interval 3s \
+            claritynet:test --server --demo --data /data
+          for _ in $(seq 40); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' demo)" = healthy ] && break; sleep 3
+          done
+          docker inspect -f '{{.State.Health.Status}}' demo | grep -x healthy
+          docker logs demo 2>&1 | grep -F "enter the setup code"
+          pw=plum-vivid-otter-canal                       # docker exec -it ... --set-password needs a terminal: script(1)
+          if printf '%s\n%s\n' "$pw" "$pw" | script -qec "docker exec -it demo claritynet --set-password" /dev/null \
+              | grep -F "Password saved."; then echo "--set-password works"
+          else echo "::warning::docker exec -it claritynet claritynet --set-password could not be checked here"; fi
+          start=$(date +%s); docker stop demo; took=$(( $(date +%s) - start ))
+          echo "docker stop took $took s"; [ "$took" -lt 10 ]
+          docker logs demo 2>&1 | grep -F "Stopped, data saved."
+          docker run -d --name bridge claritynet:test     # no --network host: it must say so, not scan
+          for _ in $(seq 20); do
+            docker logs bridge 2>&1 | grep -qF "inside Docker's own network" && break; sleep 3
+          done
+          docker logs bridge 2>&1 | grep -F "inside Docker's own network"
+          docker rm -f demo bridge
+      - name: Build and push every platform
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          push: true
+          build-args: VERSION=${{ env.VERSION }}
+          cache-from: type=gha
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          provenance: mode=max
+          sbom: true
+      - uses: sigstore/cosign-installer@v3
+      - name: Sign the image, then check the signature as users will
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          cosign sign --yes "$IMAGE@$DIGEST"
+          cosign verify "$IMAGE:$VERSION" \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com

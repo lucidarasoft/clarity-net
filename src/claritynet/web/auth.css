@@ -17,6 +17,7 @@
 .a-field input:focus{outline:none;border-color:var(--navy);box-shadow:0 0 0 3px color-mix(in srgb,var(--navy) 22%,transparent)}
 .a-field input[aria-invalid=true]{border-color:var(--bad)}
 .a-field input[aria-invalid=true]:focus{box-shadow:0 0 0 3px color-mix(in srgb,var(--bad) 20%,transparent)}
+.a-field input::-ms-reveal{display:none}  /* Edge's own eye would sit next to our Show button */
 .a-show{position:absolute;top:7px;right:7px;height:32px;padding:0 10px;border:0;border-radius:8px;background:none;color:var(--muted);font-weight:500;font-size:13px;cursor:pointer;transition:background-color .15s,color .15s}
 .a-show:hover{background:var(--card);color:var(--ink)}
 .a-hint{margin:6px 0 0;color:var(--muted);font-size:12.5px;font-variant-numeric:tabular-nums}
