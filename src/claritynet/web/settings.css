@@ -105,3 +105,61 @@
 .nets-more{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 0 0;padding:8px 0 0;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
 .nets-bulk{margin-top:18px;border-top:1px solid var(--line);border-bottom:0}
 .nets-bulk .set-row b{font-weight:500}
+/* Settings > Alerts: where alerts go, one row each, and the inline form to add, edit and test a place */
+.pl-list{margin:0;padding:0;list-style:none}
+.pl-row{display:flex;align-items:center;gap:12px;min-height:52px;padding:7px 0;border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
+.pl-row>div{flex:1;min-width:0}
+.pl-row b{display:flex;align-items:center;min-width:0;font-weight:500;font-size:14px}
+.pl-row b span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl-row small{display:block;margin-top:2px;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
+.pl-row small.pl-bad{color:var(--bad)}
+.pl-row>.btn,.pl-row>.switch{flex:none}
+.pl-ico{display:grid;flex:none;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--bg);color:var(--muted)}
+.pl-add{display:grid;gap:8px;margin:4px 0 12px;animation:rise .35s var(--ease)}
+.pl-pick{display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px 10px 10px;border:0;border-radius:12px;background:var(--bg);color:var(--ink);font:inherit;text-align:left;cursor:pointer;transition:box-shadow .2s}
+.pl-pick:hover{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--navy) 35%,var(--line))}
+.pl-pick:focus-visible{outline:2px solid var(--navy);outline-offset:2px}
+.pl-pick>span:not(.pl-ico){flex:1;min-width:0}
+.pl-pick b{display:block;font-weight:600;font-size:14px}
+.pl-pick small{display:block;margin-top:1px;color:var(--muted);font-size:12.5px}
+.pl-pick .pl-ico,.pl-head .pl-ico{background:var(--panel)}
+.pl-pick>svg{flex:none;color:var(--muted)}
+.pl-cancel{justify-self:end}
+.pl-form{margin:6px 0 12px;padding:2px 14px 14px;border-radius:12px;background:var(--bg);animation:rise .35s var(--ease)}
+.pl-list .pl-form{margin-top:0}
+.pl-head{display:flex;align-items:center;gap:10px;padding-top:12px;min-width:0;font-size:14.5px}
+.pl-head b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.pl-form .a-label{margin-top:12px;font-size:13.5px}
+.pl-form .a-field input{height:42px;background:var(--panel)}
+.pl-form .a-show{top:5px}
+.a-field input.pl-plain{padding-right:14px}
+.pl-keep{overflow-wrap:anywhere}
+.pl-keep .a-link{font-size:12.5px}
+.seg.pl-prio{display:flex}
+.seg.pl-prio button{flex:1;justify-content:center;height:32px;padding:0 4px}
+.pl-sub{display:flex;align-items:center;gap:14px;margin-top:14px;padding:12px;border-radius:12px;background:var(--panel);animation:rise .3s var(--ease)}
+.pl-sub[hidden]{display:none}
+.pl-qr{flex:none;width:132px;height:132px;overflow:hidden;border-radius:8px;background:#fff}
+.qr{display:block;width:100%;height:100%}
+.pl-how{min-width:0}
+.pl-how b{display:block;font-weight:600;font-size:13.5px}
+.pl-how small{display:block;margin-top:3px;color:var(--muted);font-size:12.5px;line-height:1.45}
+.pl-url{display:flex;align-items:center;gap:2px;min-width:0;margin-top:6px}
+.pl-url a{min-width:0;overflow:hidden;color:var(--navy);font-size:12.5px;text-overflow:ellipsis;white-space:nowrap}
+.pl-url .copy{flex:none;opacity:1}
+.pl-test{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-top:16px}
+.pl-test .btn{flex:none}
+.pl-said{display:flex;align-items:flex-start;gap:6px;min-width:0;margin:0;font-size:13px;line-height:1.4;animation:rise .25s var(--ease)}
+.pl-said:empty{display:none}
+.pl-said.ok{color:var(--c-you);font-weight:500}
+.pl-said.bad{color:var(--bad)}
+.pl-said.busy{align-items:center;color:var(--muted)}
+.pl-said svg{flex:none;width:16px;height:16px;margin-top:1px}
+.pl-said .u-spin{flex:none}
+.pl-remove{margin-right:auto}
+.pl-linkrow{border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
+.pl-linkbox{margin:0 0 4px}
+.pl-linkbox input{height:40px}
+.pl-linkbox+.a-err{margin:0 0 10px}
+@media (max-width:380px){.pl-sub{flex-direction:column;align-items:flex-start}}
+@media (prefers-reduced-motion:reduce){.pl-add,.pl-form,.pl-sub,.pl-said{animation:none}}

@@ -17,7 +17,7 @@ from claritynet.store import EVENTS, HISTORY, Store, internet_target
 from claritynet.system import ScanError
 from support import DAY, NET, found
 
-UPDATES = {"updates": True, **store_mod.UPDATE_FIELDS}   # what the updater keeps in the settings, untouched here
+UPDATES = {"updates": True, **store_mod.UPDATE_FIELDS, "places": [], "alert_link": ""}   # what the updater and alerts keep in the settings, untouched here
 
 T = 1_000_000           # a fixed "now" for the tests
 GONE = 600              # how long a device may be missing by default (10 minutes, no background scan)

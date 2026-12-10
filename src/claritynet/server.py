@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 
 from . import auth as signin
 from .actions import desktop_notify, open_on_computer, probe, set_startup, wake
+from .alerts import Invalid
 from .log import log, plain
 from .store import CLEAN
 from .system import ScanError, local_addresses
@@ -32,7 +33,7 @@ from .vendors import download_vendors
 
 WEB = Path(__file__).with_name("web")
 CSS_FILES = ("base.css", "hero.css", "list.css", "views.css", "settings.css", "updates.css", "who.css", "auth.css", "extras.css", "mobile.css")
-JS_FILES = ("signin.js", "core.js", "bar.js", "list.js", "views.js", "detail.js", "radar.js", "settings.js", "updates.js", "who.js", "controls.js")    # one scope, in this order
+JS_FILES = ("signin.js", "core.js", "bar.js", "list.js", "views.js", "detail.js", "radar.js", "qr.js", "settings.js", "updates.js", "who.js", "controls.js")    # one scope, in this order
 AUTH_CSS, AUTH_JS = ("base.css", "auth.css"), ("signin.js", "auth.js")         # the setup and sign-in page (server mode)
 PAGES = ("/", "/index.html")
 OPEN = ("/api/setup", "/api/login", "/api/logout")  # server mode: the only routes that need no session
@@ -40,7 +41,7 @@ OWNER = OPEN + ("/api/password", "/api/passphrase", "/api/sessions", "/api/sessi
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 MAX_BODY = 16 * 1024                              # the biggest request the dashboard sends is far smaller
 MAX_READ = 1024 * 1024                            # bigger bodies are still read (and refused with 413), up to this
-LIVE_ONLY = ("update", "server", "listen", "addresses", "env")   # state a saved report leaves out
+LIVE_ONLY = ("update", "server", "listen", "addresses", "env", "alerts")   # state a saved report leaves out
 HOME = tuple(ipaddress.ip_network(net) for net in (          # server mode answers these sources (--allow-from replaces it)
     "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10",
     "::1/128", "fc00::/7", "fe80::/10"))
@@ -378,7 +379,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         """Run the action for the path. It returns the answer, or None to answer with the new state.
-        ValueError means a bad request (400); ScanError and OSError carry a message for the person (500)."""
+        ValueError means a bad request (400; alerts.Invalid also names the field and says what is wrong); ScanError
+        and OSError carry a message for the person (500)."""
         self.read_body()
         if not self.api_ok():
             self.send_json(403, {"error": "Not allowed"})
@@ -407,6 +409,8 @@ class Handler(BaseHTTPRequestHandler):
         action, unreadable = self.POST[self.path]
         try:
             answer = action(self)
+        except Invalid as problem:
+            self.send_json(400, {"error": str(problem), "field": problem.field})
         except ValueError:
             self.send_json(400, {"error": unreadable})
         except Forbidden as problem:
@@ -597,6 +601,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_cookie("", 0)
         return {"sessions": left}
 
+    def places(self):
+        """Alert places: {"action": "add" | "edit" | "remove" | "test" | "link", ...} (alerts.Alerts.act)."""
+        if not self.scanner.alerts:
+            raise ValueError
+        return self.scanner.alerts.act(self.body(), self.scanner.link_base())
+
     UNREADABLE = "That request could not be read."
     def update(self):
         """Updates: {"action": "check" | "download" | "install" | "cancel" | "later" (with "for") | "seen"}."""
@@ -620,6 +630,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/network": (network, UNREADABLE),
         "/api/services": (services, "That device is not here right now."),
         "/api/update": (update, UNREADABLE),
+        "/api/places": (places, "That alert place could not be read."),
         "/api/setup": (owner_setup, UNREADABLE),
         "/api/login": (sign_in, "Type your password."),
         "/api/logout": (sign_out, UNREADABLE),

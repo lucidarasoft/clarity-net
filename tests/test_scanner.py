@@ -381,6 +381,41 @@ class Alerts(unittest.TestCase):
         self.assertEqual(self.alerts([[1, "a", "joined"]], network=False), [])   # this network's alerts are off
         self.assertEqual(self.alerts([[1, "a", "joined"], [1, "c", "left"]], watch=["c"], server=True), [])   # a server has no desktop
 
+    def sent(self, fresh, network=True, demo=False, server=True, link="http://192.168.1.20:8765"):
+        """What _alert hands to the alert places (a fake sender with one place)."""
+        store = Store(None)
+        store.enter("other", support.NET, 0)
+        store.enter("first", support.NET, 0)
+        store.networks["first"]["alerts"] = network
+        store.devices = {"a": {"label": "TV", "ip": "192.168.1.5", "mac": "a", "vendor": "Sony"},
+                         "c": {"label": "Sam's phone", "watch": True, "ip": "192.168.1.7"}}
+        sender = mock.Mock()
+        sender.places.return_value = [{"id": "p1", "kind": "ntfy"}]
+        sweep = Scanner(demo=demo, store=store, server=server, alerts=sender)
+        sweep.addresses = [link]
+        with mock.patch.object(scanner, "desktop_notify") as notify_mock:
+            sweep._alert(fresh)
+        notify_mock.assert_not_called()                      # a server has no desktop
+        return [alert for call in sender.send.call_args_list for alert in call.args[0]]
+
+    def test_places_get_each_new_device_and_watched_ones(self):
+        got = self.sent([[5, "a", "joined"], [6, "c", "left"], [7, "b", "left"]])
+        self.assertEqual(got, [
+            {"event": "joined", "time": 5, "link": "http://192.168.1.20:8765/#device=a",
+             "device": {"key": "a", "name": "TV", "ip": "192.168.1.5", "mac": "a", "maker": "Sony", "kind": "tv"}},
+            {"event": "left", "time": 6, "link": "http://192.168.1.20:8765/#device=c",
+             "device": {"key": "c", "name": "Sam's phone", "ip": "192.168.1.7", "mac": "", "maker": "", "kind": "phone"}}])
+
+    def test_many_new_devices_make_one_alert(self):
+        got = self.sent([[5, key, "joined"] for key in ("a", "c", "d", "e")])
+        self.assertEqual([(g["count"], len(g["devices"]), g["device"]["name"], g["link"]) for g in got],
+                         [(4, 4, "TV", "http://192.168.1.20:8765")])
+
+    def test_places_quiet_when_the_network_or_demo_says_so(self):
+        self.assertEqual(self.sent([[5, "a", "joined"]], network=False), [])
+        self.assertEqual(self.sent([[5, "a", "joined"]], demo=True), [])
+        self.assertEqual(self.sent([[5, "a", "joined"]], link="")[0]["link"], "")     # no address known yet: no link
+
     def test_a_watched_phone_that_skips_a_scan_alerts_only_when_gone(self):
         store = Store(None)
         store.configure({"every": 300, "notify": True})

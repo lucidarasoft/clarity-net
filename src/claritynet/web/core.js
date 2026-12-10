@@ -80,14 +80,14 @@ const TIPS = {
     ? "Your router is in the middle. A closer dot answered faster after the router: its answer time minus this computer's time to the router. "
       + "It is an estimate, not distance or signal strength. Mesh points and extra switches don't show.\nThe line at the top is the way to the internet."
     : "This computer is in the middle. A closer dot answered faster. It is not distance or signal strength.",
-  networks: "Every network this computer joined, known by its router, so two networks with the same addresses stay apart. Open one to see its devices and history. The bell turns its desktop alerts on or off.",
-  newnet: "ClarityNet keeps each network apart, known by its router. This network's devices, history and alerts stay with it. Choose if it may send desktop alerts.",
-  newnets: "What happens when this computer joins a network for the first time. Ask: a notice asks you. On: that network sends desktop alerts. Off: it stays quiet. You can change each network later.",
-  netbells: "A network with its bell on sends desktop alerts: a new device joined, or a device you watch came or went. A network you only visit, like a cafe, can stay quiet.",
+  networks: "Every network this computer joined, known by its router, so two networks with the same addresses stay apart. Open one to see its devices and history. The bell turns its alerts on or off.",
+  newnet: "ClarityNet keeps each network apart, known by its router. This network's devices, history and alerts stay with it. Choose if it may send alerts.",
+  newnets: "What happens when this computer joins a network for the first time. Ask: a notice asks you. On: that network sends alerts. Off: it stays quiet. You can change each network later.",
+  netbells: "A network with its bell on sends alerts: a new device joined, or a device you watch came or went. A network you only visit, like a cafe, can stay quiet.",
   netmanage: "Every network this computer joined. Choose their port checks and alerts, rename them, or forget old ones.",
   portchecks: "Port checks find what each device offers, like a web page, file sharing or printing. They knock on a few well-known ports, slowly. Security software on other devices may still see this as a scan, so they are off on networks you only visit. Turn them on for networks you trust, like your home.",
   services: "What this device offers, found by a port check. On networks with Port checks on (Settings > Networks), devices are checked once a day. Check services checks this one device now, slowly, about 20 seconds.",
-  netquiet: "Turns desktop alerts off for every network this computer is not on now. Scans and history go on as before.",
+  netquiet: "Turns alerts off for every network this computer is not on now. Scans and history go on as before.",
   netold: "Deletes networks not seen in the last 30 days, with their devices, names and history. The network you are on now stays.",
   viewing: "A network this computer is not on now: what ClarityNet saved when it was there. Scans still run on the network you are on.",
   quiet: "Connected, but did not answer this time. Phones do this to save battery.",
@@ -113,7 +113,7 @@ const TIPS = {
   alone: "Nothing else answered. On a guest network, the router often hides devices from each other.",
   activity: () => `Devices joining, coming back and going away, as seen by the scans, newest first. Visitors coming and going close together fold into one line. Kept ${Math.max(8, keepDays())} days (Keep in Settings).`,
   fold: "Devices nobody named, grouped or marked as known, coming and going close together. Open the line to see each one.",
-  watch: "Tells you when this device comes online or goes away. With Background scan and Desktop alerts on (Settings), this works even when the page is closed.",
+  watch: "Tells you when this device comes online or goes away, on this page and wherever alerts go (Settings, Alerts). With Background scan on, this works even when the page is closed.",
   note: "Your own note, for example where the device is. Saved on this computer only.",
   insights: "Built from this app's scans, for this network only. Turn on Background scan in Settings to keep the charts full, even with this page closed.",
   watched: "ClarityNet sees a network only while this computer is on it. Time away is left out of the averages and shows hatched in the chart.",
@@ -128,7 +128,13 @@ const TIPS = {
   internet: "Online or Offline comes from your computer's own internet check, so nothing extra is sent.\n"
     + "When on, ClarityNet also pings one address with each scan to show how fast the internet answers. "
     + "That company (Cloudflare or Google) then sees your public IP address. Nothing else leaves this computer.",
-  alerts: "Desktop notifications when a new device joins, or a watched device comes or goes.",
+  alerts: "Desktop notifications on this computer when a new device joins, or a watched device comes or goes.",
+  places: "Where ClarityNet sends an alert when a new device joins, or a device you watch comes or goes. Add your phone with ntfy, or another app with a webhook.",
+  ntfy: "ntfy is a free app that shows alerts on your phone. Anyone who knows the topic name can read it, so keep the long random name.",
+  ntfyprio: "How your phone shows the alert. Normal suits most people. High and Max may sound and vibrate even in quiet mode, depending on the phone.",
+  webhook: "ClarityNet sends a short JSON message to this address for each alert. Add a secret to let the receiver check it came from ClarityNet.",
+  whsecret: "With a secret, each message carries X-ClarityNet-Signature: sha256= and an HMAC of the message made with the secret. The receiver makes the same and compares.",
+  alertlink: "Alerts link here. Use an address your phone can open. Leave it empty to use the first address ClarityNet shows.",
   startup: "Starts ClarityNet quietly when you sign in to this computer (Windows, macOS or Linux), without opening the page. To see the page later, start ClarityNet again: it opens the one already running.",
   quit: "Stops the ClarityNet program. Scanning, the activity log and alerts stop until you start it again.",
   envvars: "Some settings were given when ClarityNet started (environment variables). Change them where ClarityNet is started, for example in your Docker compose file.",
@@ -170,6 +176,7 @@ let polling = false, wasScanning = false, stopped = false, starting = false, wat
 let deferred = false;                  // a redraw waits while someone types in a row
 let locked = false;                    // server mode: the session ended and the sign-in card covers the page
 const cfg = () => (S && S.settings) || {every: 0, notify: false};      // background scans and desktop alerts live on the scanner
+const alertsAny = () => (!!cfg().notify && !(S && S.server)) || !!(S && S.alerts && S.alerts.places.length);   // desktop notices or a place
 let theme = keep.get("theme", "auto");
 let filter = "all", query = "", order = keep.get("sort", "status"), groupSel = "";
 let mixedLinks = false;                // show Wi-Fi / cable icons only when the network has both

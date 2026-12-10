@@ -23,6 +23,7 @@ from pathlib import Path
 
 from . import version_text
 from .actions import DEFAULT_PORT, set_startup
+from .alerts import Alerts
 from .auth import Auth, AuthError, Refused, private_write, write_password
 from .log import log, set_mode
 from .scanner import Scanner
@@ -550,7 +551,8 @@ def main():
             print_devices(sweep)
         show_counts()
     updater = None if args.save else Updater(store, checks=not args.no_update_check, locked=locked, demo=args.demo)
-    scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store, updater=updater, server=args.server, env=used)
+    alerts = None if args.save else Alerts(store, None if args.demo else cache_dir() / "secrets.json")   # a report sends no alerts
+    scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store, updater=updater, server=args.server, env=used, alerts=alerts)
 
     if args.save:
         print("\n  Scanning, this takes about ten seconds ...")

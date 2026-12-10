@@ -30,6 +30,7 @@ function draw(state) {
     render(true);
     announce();
     notifyWatched();
+    if (linkedDevice) { openDevice(linkedDevice); linkedDevice = ""; }      // an alert's link (views.js)
   } else if (shownAt === null) {
     showWaiting();
   } else if (!S.scanning) {
@@ -106,13 +107,13 @@ function render(force) {
 
   const fresh = devs.filter(d => d.new), nameless = toReview().filter(d => !d.away && !d.new);
   const later = keep.get("later", "").split(","), askNames = nameless.some(d => !later.includes(d.key));
-  const ask = !past && !!shown && !shown.asked && !SNAPSHOT && !S.server && cfg().notify;    // a new network: may it send alerts? (only asked while alerts are on)
+  const ask = !past && !!shown && !shown.asked && !SNAPSHOT && alertsAny();    // a new network: may it send alerts? (only asked while alerts go somewhere)
   const mode = past ? "past" : ask ? "ask" : fresh.length ? "new" : askNames ? "names" : "";
   $("notice").hidden = !mode || (!!SNAPSHOT && !past);
   $("notice").className = "notice " + mode;
   const here = connectedNetwork();
   $("notice-text").innerHTML = mode === "past" ? `Viewing ${esc(shown.name)}<span class="nt-sub">Last seen ${esc(when(shown.last_seen))}</span>${info("viewing")}`
-    : mode === "ask" ? `New network: ${esc(shown.name)}<span class="nt-sub">Desktop alerts for it?</span>${info("newnet")}`
+    : mode === "ask" ? `New network: ${esc(shown.name)}<span class="nt-sub">Alerts for it?</span>${info("newnet")}`
     : fresh.length === 1 ? `New device: ${esc(fresh[0].name)}${info("new")}`
     : fresh.length ? `${fresh.length} new devices${info("new")}`
     : `${nameless.length} ${plural(nameless.length, "device has", "devices have")} no name${info("noname")}`;

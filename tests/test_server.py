@@ -19,12 +19,15 @@ import support
 from claritynet import auth
 from claritynet import scanner as scanner_mod
 from claritynet import server
+from claritynet import log as log_mod
+from claritynet.alerts import Alerts
 from claritynet.auth import Auth
 from claritynet.scanner import Scanner
 from claritynet.server import DashboardServer
 from claritynet.store import Store
 from claritynet.system import ScanError
 from support import raw_device
+from test_alerts import Fake
 
 NAS = "00:11:32:d4:90:6a"           # a demo device at 192.168.1.50
 GOOD = "plum-vivid-otter-canal"
@@ -465,6 +468,69 @@ class ServerMode(unittest.TestCase):
         self.assertEqual(server.scan_line(self.scanner), "Scan done: 6 devices, 5 new (Tab-10, Tab-11, Tab-12 and 2 more)")
         self.scanner.error = "This computer isn't connected to a network."
         self.assertEqual(server.scan_line(self.scanner), "Scan failed: This computer isn't connected to a network.")
+
+
+class Places(unittest.TestCase):
+    """/api/places: alert places added, tested, changed and removed; secrets never leave the server."""
+
+    def setUp(self):
+        self.fake = Fake()
+        self.addCleanup(self.fake.close)
+        store = Store(None)
+        self.secrets_file = support.SANDBOX / self.id() / "secrets.json"
+        self.scanner = Scanner(store=store, server=True, alerts=Alerts(store, self.secrets_file))
+        self.scanner.addresses = ["http://192.168.1.20:8765"]
+        self.dashboard, port, _ = serve(self.scanner)
+        self.addCleanup(self.dashboard.server_close)
+        self.addCleanup(self.dashboard.shutdown)
+        self.client = Client(port)
+
+    def test_add_test_edit_remove(self):
+        out = io.StringIO()
+        with mock.patch.object(log_mod, "server", True), contextlib.redirect_stdout(out):
+            status, raw = self.client.call("POST", "/api/places", {"action": "add", "kind": "webhook", "name": "Hub",
+                                                                   "url": self.fake.url + "/hook/secret-path", "secret": "hmac-key-1234"})[::2]
+            self.assertEqual(status, 200)
+            shown = json.loads(raw)["alerts"]
+            self.assertEqual(shown["auto"], "http://192.168.1.20:8765")
+            place = shown["places"][0]
+            self.assertEqual((place["name"], place["url"], place["secret"], place["site"], place["last"]),
+                             ("Hub", "••••path", "••••1234", self.fake.url, None))
+            self.assertEqual(self.client.post("/api/places", {"action": "test", "id": place["id"]}), (200, {"ok": True, "text": "Sent"}))
+            sent = json.loads(self.fake.got[0]["body"])
+            self.assertEqual((sent["event"], sent["link"], self.fake.got[0]["path"]), ("test", "http://192.168.1.20:8765", "/hook/secret-path"))
+            status, state = self.client.post("/api/places", {"action": "edit", "id": place["id"], "name": "Home hub"})
+            self.assertEqual((status, state["alerts"]["places"][0]["name"]), (200, "Home hub"))
+            status, state = self.client.post("/api/places", {"action": "remove", "id": place["id"]})
+            self.assertEqual((status, state["alerts"]["places"]), (200, []))
+        text = out.getvalue()
+        self.assertIn("Alert place added: webhook (127.0.0.1)", text)
+        for secret in ("secret-path", "hmac-key-1234", "/hook"):
+            self.assertNotIn(secret, text)
+            self.assertNotIn(secret, raw.decode("utf-8"))
+
+    def test_problems_name_the_field(self):
+        self.assertEqual(self.client.post("/api/places", {"action": "add", "kind": "ntfy", "topic": "no spaces"}),
+                         (400, {"error": "Type a topic: letters, numbers, - and _ only, at most 64.", "field": "topic"}))
+        self.assertEqual(self.client.post("/api/places", {"action": "fly"}), (400, {"error": "That alert place could not be read."}))
+        self.assertEqual(self.client.post("/api/places", {"action": "test", "kind": "ntfy", "server": self.fake.url, "topic": "t"}),
+                         (200, {"ok": True, "text": "Sent"}))                # a test before saving: what the form holds
+        self.scanner.alerts = None
+        self.assertEqual(self.client.post("/api/places", {"action": "link", "link": ""})[0], 400)
+
+    def test_secrets_never_in_state_export_or_reports(self):
+        self.client.post("/api/places", {"action": "add", "kind": "ntfy", "server": self.fake.url, "topic": "claritynet-private-topic",
+                                         "token": "tk_never_shown_7890"})
+        self.client.post("/api/places", {"action": "link", "link": "http://nas.home:8765"})
+        status, _, state = self.client.call("GET", "/api/state")
+        self.assertNotIn("tk_never_shown_7890", state.decode("utf-8"))
+        self.assertEqual(json.loads(state)["alerts"]["places"][0]["token"], "••••7890")
+        self.assertNotIn("places", json.loads(state)["settings"])
+        _, _, export = self.client.call("GET", "/api/export")
+        for text in (export.decode("utf-8"), server.page_for(self.scanner.snapshot())):
+            for secret in ("tk_never_shown_7890", "7890", "claritynet-private-topic", "nas.home", '"alerts":'):
+                self.assertNotIn(secret, text)
+        self.assertIn("tk_never_shown_7890", self.secrets_file.read_text(encoding="utf-8"))
 
 
 class Health(unittest.TestCase):

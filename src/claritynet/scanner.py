@@ -13,9 +13,10 @@ from functools import partial
 
 from . import __build__, __version__
 from .actions import desktop_notify, startup_enabled
+from .alerts import GROUP_OVER, device_link
 from .devices import away_device, describe
 from .names import DhcpListener, NameLookups
-from .store import KIND_NAMES, SAVE_EVERY, Store
+from .store import ALERT_FIELDS, KIND_NAMES, SAVE_EVERY, Store
 from .system import (MAX_ADDRESSES, PORT_GAP, QUICK_PORTS, SERVICES, SYSTEM, ScanError, default_gateways, interface_details,
                      knock, link_type, local_ip, neighbours, nudge, online, ping, worker_count)
 from .vendors import VENDORS
@@ -78,8 +79,9 @@ def find_network(chosen=None):
 class Scanner:
     """Runs scans in the background and keeps the latest result for the dashboard."""
 
-    def __init__(self, subnet=None, demo=False, on_done=None, store=None, updater=None, server=False, env=()):
+    def __init__(self, subnet=None, demo=False, on_done=None, store=None, updater=None, server=False, env=(), alerts=None):
         self.subnet, self.demo, self.on_done, self.updater = subnet, demo, on_done, updater
+        self.alerts = alerts                                      # the alert places (alerts.Alerts), or None (--save, tests)
         self.server, self.address = server, ""                    # server mode (--server), and its address on this computer
         self.addresses = []                                       # server mode: where other devices open it (DashboardServer.urls)
         self.env = list(env)                                      # options set by CLARITYNET_ variables: names only, never values
@@ -253,15 +255,43 @@ class Scanner:
                 self.checking.pop(key, None)
 
     def _alert(self, fresh):
-        """Desktop notifications for new devices and for devices someone chose to watch (never on a server)."""
-        if self.demo or self.server or not self.store.settings.get("notify") or not self.store.alerts_on():
+        """Alerts for new devices and for devices someone chose to watch (at most 3 of those a scan): desktop notices
+        ("This computer", desktop mode with Desktop alerts on) and every alert place. Never in the demo, and only from
+        a network whose alerts are on."""
+        if self.demo or not self.store.alerts_on():
             return
-        joined = [self.store.name(key) for _, key, what in fresh if what == "joined"]
-        if joined:
-            desktop_notify("New device on your network" if len(joined) == 1 else f"{len(joined)} new devices on your network",
-                           ", ".join(joined))
-        for _, key, what in [e for e in fresh if e[2] in ("back", "left") and self.store.get(e[1]).get("watch")][:3]:
+        desktop = not self.server and self.store.settings.get("notify")
+        places = bool(self.alerts and self.alerts.places())
+        joined = [(at, key) for at, key, what in fresh if what == "joined"]
+        watched = [e for e in fresh if e[2] in ("back", "left") and self.store.get(e[1]).get("watch")][:3]
+        if desktop and joined:
+            names = [self.store.name(key) for _, key in joined]
+            desktop_notify("New device on your network" if len(names) == 1 else f"{len(names)} new devices on your network",
+                           ", ".join(names))
+        for _, key, what in watched if desktop else ():
             desktop_notify(f"{self.store.name(key)} {'came online' if what == 'back' else 'went away'}", "ClarityNet")
+        if not places:
+            return
+        base = self.link_base()
+        if len(joined) > GROUP_OVER:
+            group = [self._alert_device(key) for _, key in joined]
+            sent = [{"event": "joined", "time": joined[-1][0], "device": group[0], "devices": group, "count": len(group), "link": base}]
+        else:
+            sent = [{"event": "joined", "time": at, "device": self._alert_device(key), "link": device_link(base, key)} for at, key in joined]
+        sent += [{"event": what, "time": at, "device": self._alert_device(key), "link": device_link(base, key)} for at, key, what in watched]
+        self.alerts.send(sent)
+
+    def _alert_device(self, key):
+        """What an alert tells about one device, as the page names it."""
+        rec = self.store.get(key)
+        raw = next((d for d in self.devices if (d["mac"] or d["ip"]) == key), None) or away_device(rec)
+        shown = describe(raw, rec)
+        return {"key": key, "name": shown["name"], "ip": shown["ip"], "mac": shown["mac"], "maker": shown["vendor"], "kind": shown["kind"]}
+
+    def link_base(self):
+        """The dashboard address alerts link to: the owner's choice, else the first address this copy prints."""
+        chosen = self.store.settings.get("alert_link")
+        return chosen or ((self.addresses[0] if self.server and self.addresses else self.address) or "").rstrip("/")
 
     def busy(self):
         """A scan or a "Find it" watch runs (an automatic update waits for it)."""
@@ -318,7 +348,9 @@ class Scanner:
                 "find": None if self.finding is None else {k: list(v) if isinstance(v, list) else v for k, v in self.finding.items()},
                 "kinds": list(KIND_NAMES), "devices": devices, "events": store.recent() if viewing == here else [],
                 "networks": store.networks_list(), "viewing": viewing, "watched": store.watched(viewing),
-                "settings": dict(store.settings), "platform": SYSTEM,
+                "settings": {k: v for k, v in store.settings.items() if k not in ALERT_FIELDS}, "platform": SYSTEM,
+                "alerts": {"places": self.alerts.state() if self.alerts else [], "link": store.settings["alert_link"],
+                           "auto": "" if store.settings["alert_link"] else self.link_base()},
                 "startup": None if self.demo or self.server else startup_enabled(), "data": store.facts(),
                 "version": self.updater.shown_version if self.updater else __version__,
                 "build": __build__,                                   # saved reports record which build made them

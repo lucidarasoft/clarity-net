@@ -52,8 +52,8 @@ function networkChip() {
 
 /* One network as a row, in the menu and in Settings > Networks: open it, its bell, rename, forget (past ones only),
    and on the page its port checks (the door). Bells show only while Desktop alerts is on, and with two or more
-   networks (with one, the Desktop alerts switch alone decides). */
-const hasBells = () => !!cfg().notify && S.networks.length > 1;
+   networks (with one, the alerts settings alone decide). */
+const hasBells = () => alertsAny() && S.networks.length > 1;
 /* Limited data on a network: the person's choice, or (the network this computer is on) what the system says. */
 function netLimited(n) {
   const sys = (S.update && S.update.system_limited) || [null, ""];
@@ -93,15 +93,21 @@ function networkMenu() {
   setHTML(menu.querySelector(".nm-manage"), `${I.sliders}<span>Manage networks</span><small>${q && found.length > rows.length ? `${found.length - rows.length} more` : S.networks.length}</small>`);
 }
 
-/* While Desktop alerts are off there are no bells: a note over the network rows (menu and Settings > Networks)
-   says why, with "Turn on". Only with two or more networks, where there would be bells. */
+/* While no alerts go anywhere there are no bells: a note over the network rows (menu and Settings > Networks)
+   says why, with "Turn on" (desktop alerts) or "Set up" (a server: Settings > Alerts). Only with two or more networks,
+   where there would be bells. */
 function alertsNote(note) {
-  const off = !cfg().notify && S.networks.length > 1;
+  const off = !alertsAny() && S.networks.length > 1;
   note.hidden = !off;
-  if (off) setHTML(note, `<span class="an-ico">${I.bellOffSm}</span><p><b>Desktop alerts are off</b><small>Turn them on to choose which networks alert.</small></p>
-    <button class="btn sm" type="button" data-notify>Turn on</button>`);
+  if (off) setHTML(note, `<span class="an-ico">${I.bellOffSm}</span><p><b>${S.server ? "Alerts are not set up" : "Desktop alerts are off"}</b><small>Turn them on to choose which networks alert.</small></p>
+    <button class="btn sm" type="button" data-notify>${S.server ? "Set up" : "Turn on"}</button>`);
 }
-const alertsOn = () => change("/api/settings", {notify: true}, "Desktop alerts on");
+function alertsOn() {
+  if (!S.server) return change("/api/settings", {notify: true}, "Desktop alerts on");
+  closeMenu();
+  if (!settingsOpen) openSettings(); else if (netPage) showNetsPage(false);
+  setTimeout(() => { const add = $("set-body").querySelector('[data-pl="add"]'); if (add) { add.scrollIntoView({block: "center"}); add.focus({preventScroll: true}); } }, 120);
+}
 
 /* The bell: alerts on or off for one network. Turning them on rings it once. */
 async function ringBell(id) {

@@ -30,6 +30,8 @@ UPDATE_FIELDS = {"update_checked": 0,             # what the updater remembers (
                  "update_tries": None,            # automatic installs tried {"version", "count"},
                  "update_slot": None,             # this copy's place in a staged rollout (seconds, see update.policy),
                  "updated_to": ""}                # and the version just installed, until the page has shown it
+ALERT_FIELDS = ("places",                         # alert places (alerts.py), without their secrets (secrets.json),
+                "alert_link")                     # and the dashboard address alerts link to ("": the first one it prints)
 INTERNET_NAMES = {"cloudflare": "1.1.1.1", "google": "8.8.8.8"}   # short names for the internet check
 KIND_NAMES = ("router", "computer", "phone", "tv", "speaker", "printer", "console", "plug", "unknown")
 
@@ -95,7 +97,7 @@ class Store:
         self.networks, self.current = {}, ""        # id -> network (see _enter); current: the last scan's network
         self._loose = {"devices": {}, "events": []}   # devices before the first scan (and a 1.0 file's set-up ones)
         self.settings, self._fresh = {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask",   # asked: "Keep watching" was answered
-                                      "gone": 10, "updates": True, **UPDATE_FIELDS}, []
+                                      "gone": 10, "updates": True, **UPDATE_FIELDS, "places": [], "alert_link": ""}, []
         self._saved, self._dirty = float("-inf"), False   # _saved: time.monotonic() of the last write (never yet)
         self._introduced = {}                       # mac -> (name, system) heard from devices not seen yet
 
@@ -151,6 +153,10 @@ class Store:
             if not isinstance(self.settings[name], kind):                 # a hand-edited file: forget it
                 self.settings[name] = UPDATE_FIELDS[name]
         self.settings["updates"] = self.settings["updates"] is not False
+        if not isinstance(self.settings["places"], list):                 # a hand-edited file: forget it
+            self.settings["places"] = []
+        if not isinstance(self.settings["alert_link"], str):
+            self.settings["alert_link"] = ""
         if not isinstance(self.settings["gone"], int) or self.settings["gone"] not in GONE_AFTER:   # a hand-edited file
             self.settings["gone"] = 10
         return self
@@ -388,6 +394,12 @@ class Store:
         """What the updater remembers (UPDATE_FIELDS): the last check, a "Later" choice, automatic tries, "updated to"."""
         with self.lock:
             self.settings.update({k: v for k, v in fields.items() if k in UPDATE_FIELDS})
+            self.save()
+
+    def set_alerting(self, **fields):
+        """The alert places (checked by alerts.Alerts) or the address alerts link to (ALERT_FIELDS), saved at once."""
+        with self.lock:
+            self.settings.update({k: v for k, v in fields.items() if k in ALERT_FIELDS})
             self.save()
 
     def recent(self, limit=EVENTS):

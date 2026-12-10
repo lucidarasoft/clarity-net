@@ -32,7 +32,7 @@ rows.addEventListener("click", event => {
       if (act.dataset.sure) change("/api/clear", {what: "device", key}, "History cleared for " + d.name);
       else sure(act, "Click again to clear its history");
     }
-    else if (what === "watch") change("/api/device", {key, watch: !d.watch}, d.watch ? "Stopped watching " + d.name : `Watching ${d.name}` + (cfg().notify ? "" : ". Turn on desktop alerts with the bell"));
+    else if (what === "watch") change("/api/device", {key, watch: !d.watch}, d.watch ? "Stopped watching " + d.name : `Watching ${d.name}` + (alertsAny() ? "" : S.server ? ". Add a place for alerts in Settings" : ". Turn on desktop alerts with the bell"));
     else if (what === "open-files" || what === "open-rdp") openOnComputer(key, what === "open-files" ? "files" : "rdp");
     else if (what === "forget") {
       if (act.dataset.sure) { open.delete(key); change("/api/forget", {key}, "Forgot " + d.name); }
