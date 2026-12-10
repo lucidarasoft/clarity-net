@@ -1,14 +1,18 @@
 # ClarityNet by LucidaraSoft (https://lucidarasoft.com)
 # Author: Oshan Pitigala
 # SPDX-License-Identifier: Apache-2.0
-"""Server mode's sign-in: the owner password (hash, rules, auth.json), the one-time setup code, and sessions
-(sessions.json). Both files are in the data folder and only this user may read them. Neither a password nor a
+"""Server mode's sign-in: the owner password (hash, rules, auth.json), the one-time setup code, waits after wrong
+tries (Throttle), and sessions (sessions.json). Both files are in the data folder and only this user may read them. Neither a password nor a
 session ID is ever stored: only a hash of it."""
 
 import base64
+import collections
+import functools
 import hashlib
 import hmac
+import ipaddress
 import json
+import math
 import os
 import re
 import secrets
@@ -32,7 +36,11 @@ COMMON = frozenset((                              # long passwords that are stil
     "mypasswordismypassword", "thisismypassword", "thequickbrownfoxjumpsoverthelazydog",
 ))
 CODE_LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"  # 32 letters, none that looks like another (no 0 O 1 I)
-CODE_LIFE, CODE_TRIES, CODE_BLOCK = 3600, 5, 900   # the setup code lasts an hour; 5 wrong codes block setup for 15 min
+CODE_LIFE = 3600                                  # the setup code lasts an hour
+FREE_TRIES, TRY_WINDOW = 5, 900                   # wrong tries from one address in 15 minutes that cost nothing,
+FIRST_WAIT, LONGEST_WAIT = 30, 900                # then a wait that doubles at each wrong try, up to 15 minutes
+ALL_TRIES, ALL_WINDOW = 100, 3600                 # this many wrong tries in an hour from all addresses: everyone waits
+MOST_ADDRESSES = 1000                             # addresses the throttle remembers; the least recent go first
 DAY, HOUR = 86400, 3600
 KEEP_IDLE, KEEP_MOST = 30 * DAY, 90 * DAY         # "Keep me signed in": since last use, and in total
 BRIEF_IDLE, BRIEF_MOST = 12 * HOUR, 24 * HOUR     # not kept
@@ -41,6 +49,7 @@ RENEW_AFTER = DAY                                 # a kept session's cookie is s
 MOST_SESSIONS = 100                               # the least recently used go first
 COOKIE = "claritynet_sid"
 WRONG = "That password is not right."
+TOO_MANY = "Too many tries."
 
 
 class Refused(Exception):
@@ -97,8 +106,11 @@ def best():
     return ("scrypt", SCRYPT) if hasattr(hashlib, "scrypt") else ("pbkdf2-sha256", (PBKDF2_ROUNDS,))
 
 
-def derive(kind, params, salt, password):
+def derive(kind, params, salt, password, before=None):
+    """The hash. `before` runs once a hashing slot is free and may raise (the throttle), so no hash is made then."""
     with HASHING:
+        if before:
+            before()
         if kind == "scrypt":
             n, r, p = params
             return hashlib.scrypt(password, salt=salt, n=n, r=r, p=p, maxmem=128 * r * (n + p) + 2 ** 22, dklen=32)
@@ -122,10 +134,10 @@ def parse(stored):
     return kind, numbers, base64.b64decode(salt, validate=True), base64.b64decode(done, validate=True)
 
 
-def verify(password, stored):
-    """(right, redo): redo when the hash was made with other values than the ones used now."""
+def verify(password, stored, before=None):
+    """(right, redo): redo when the hash was made with other values than the ones used now. `before`: see derive."""
     kind, params, salt, done = parse(stored)
-    right = hmac.compare_digest(derive(kind, params, salt, normal(password).encode("utf-8")), done)
+    right = hmac.compare_digest(derive(kind, params, salt, normal(password).encode("utf-8"), before), done)
     return right, right and (kind, params) != best()
 
 
@@ -148,32 +160,96 @@ def save_hash(path, stored):
 
 class SetupCode:
     """The one-time code printed in the log at a first start, so only someone who can read the server's log sets
-    the password. 8 letters (40 bits), an hour, 5 wrong tries and setup waits 15 minutes."""
+    the password. 8 letters (40 bits), for an hour. Wrong codes count in the Throttle, like wrong passwords."""
 
     def __init__(self):
         self.value = "".join(secrets.choice(CODE_LETTERS) for _ in range(8))
-        self.made, self.wrong, self.until = time.monotonic(), 0, 0.0
+        self.made = time.monotonic()
 
     def __str__(self):
         return f"{self.value[:4]}-{self.value[4:]}"
 
-    def check(self, given):
-        """Refused unless `given` is the code (spaces, dashes and case don't matter)."""
-        now = time.monotonic()
-        if now < self.until:
-            wait = int(self.until - now) + 1
-            raise Refused(429, f"Too many wrong codes. Try again in {max(1, round(wait / 60))} min.", "code", wait)
-        if now - self.made > CODE_LIFE:
-            raise Refused(400, "That setup code has expired. Restart ClarityNet for a new one.", "code")
+    def expired(self):
+        return time.monotonic() - self.made > CODE_LIFE
+
+    def matches(self, given):
+        """True when `given` is the code (spaces, dashes and case don't matter)."""
         typed = re.sub(r"[\s-]", "", given).upper()
-        if hmac.compare_digest(typed.encode("utf-8"), self.value.encode("utf-8")):
-            return
-        self.wrong += 1
-        if self.wrong >= CODE_TRIES:
-            self.wrong, self.until = 0, now + CODE_BLOCK
-            log("WARN", f"Setup blocked for {CODE_BLOCK // 60} minutes after {CODE_TRIES} wrong setup codes.")
-            raise Refused(429, f"Too many wrong codes. Try again in {CODE_BLOCK // 60} min.", "code", CODE_BLOCK)
-        raise Refused(400, "That setup code is not right.", "code")
+        return hmac.compare_digest(typed.encode("utf-8"), self.value.encode("utf-8"))
+
+
+# ---- waits after wrong tries ----
+
+def place(addr):
+    """Where tries come from, as the throttle counts them: the address, or its /64 for IPv6 (one home gets a whole
+    /64, so a guesser could use a new address for each try)."""
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return str(addr)
+    if ip.version == 6:
+        return str(ip.ipv4_mapped) if ip.ipv4_mapped else str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
+
+
+class Throttle:
+    """Slows guessing of the password and of codes (setup code now; access tokens and other codes use it too).
+    Per address: 5 wrong tries in 15 minutes cost nothing; then each wrong try starts a wait of 30 s, doubling up to
+    15 minutes. Quiet for 15 minutes after the last try and wait, or the right password: the address starts fresh.
+    100 wrong tries in an hour from all addresses together: everyone waits. Memory only (a restart clears it), monotonic time."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.items = collections.OrderedDict()    # place -> {"times", "strikes", "until"}; least recently failed first
+        self.all = collections.deque(maxlen=ALL_TRIES)    # times of the last wrong tries from anywhere
+        self.all_until = 0.0
+
+    def check(self, addr):
+        """Seconds this address must still wait (whole seconds, rounded up), or 0."""
+        now = time.monotonic()
+        with self.lock:
+            item = self.items.get(place(addr))
+            until = max(self.all_until, item["until"] if item else 0.0)
+        return math.ceil(until - now) if until > now else 0
+
+    def gate(self, addr, field):
+        """Refused (429) while this address must wait. `field`: the form field the message is about."""
+        wait = self.check(addr)
+        if wait:
+            raise Refused(429, TOO_MANY, field, wait)
+
+    def failed(self, addr):
+        """One wrong try. Past the free ones it starts a wait, and each wait is one log line."""
+        now, key = time.monotonic(), place(addr)
+        with self.lock:
+            item = self.items.pop(key, None)
+            if item is None or now - max(item["times"][-1], item["until"]) >= TRY_WINDOW:   # quiet 15 min after it all: forgiven
+                item = {"times": [], "strikes": 0, "until": 0.0}
+            item["times"] = [t for t in item["times"] if now - t < TRY_WINDOW][-FREE_TRIES:] + [now]
+            self.items[key] = item
+            while len(self.items) > MOST_ADDRESSES:
+                self.items.popitem(last=False)
+            if item["strikes"] or len(item["times"]) >= FREE_TRIES:
+                wait = min(LONGEST_WAIT, FIRST_WAIT * 2 ** item["strikes"])
+                item["until"], item["strikes"] = now + wait, min(item["strikes"] + 1, 10)
+                log("WARN", f"Too many wrong tries from {key}: it must wait {wait} s before the next one.")
+            self.all.append(now)
+            if len(self.all) == ALL_TRIES and now - self.all[0] < ALL_WINDOW and now >= self.all_until:
+                wait = math.ceil(min(LONGEST_WAIT, self.all[0] + ALL_WINDOW - now))
+                self.all_until = now + wait
+                log("WARN", f"{ALL_TRIES} wrong tries in the last hour from all addresses: everyone must wait {wait} s.")
+
+    def passed(self, addr):
+        """The right password or code: this address starts fresh."""
+        with self.lock:
+            self.items.pop(place(addr), None)
+
+    def clear(self):
+        """A new password from the command line: nobody waits any more (so the owner is never locked out)."""
+        with self.lock:
+            self.items.clear()
+            self.all.clear()
+            self.all_until = 0.0
 
 
 # ---- sessions ----
@@ -297,6 +373,7 @@ class Auth:
     def __init__(self, folder):
         self.path = folder / "auth.json" if folder else None
         self.lock, self.stored, self.code, self._seen = threading.Lock(), "", None, None
+        self.throttle = Throttle()
         self.sessions = Sessions(folder / "sessions.json" if folder else None)
         self._read(strict=True)
 
@@ -320,6 +397,8 @@ class Auth:
                                 "Run claritynet --set-password to set the password again.") from None
             log("WARN", f"Can't read {self.path}; the password from before is still used.")
             return
+        if self.stored and stored != self.stored:  # --set-password: the owner gets in at once, whatever the waits
+            self.throttle.clear()
         self.stored, self._seen = stored, (stat.st_mtime_ns, stat.st_size)
 
     def needed(self):
@@ -345,33 +424,42 @@ class Auth:
             stat = self.path.stat()
             self._seen = (stat.st_mtime_ns, stat.st_size)
 
-    def setup(self, password, code, local):
+    def setup(self, password, code, addr, local):
         """The setup page: the code (not from the server itself), then the password. Returns a kept session's ID.
-        The lock makes a second browser finishing at the same time fail with "Already set up"."""
+        `addr`: where the request comes from (for the throttle). The lock makes a second browser finishing at the
+        same time fail with "Already set up"."""
         with self.lock:
             self._read()
             if self.stored:
                 raise Refused(409, "Already set up. Sign in.")
             if not local:
-                if not self.code:
+                self.throttle.gate(addr, "code")
+                if self.code and self.code.expired():
+                    raise Refused(400, "That setup code has expired. Restart ClarityNet for a new one.", "code")
+                if not (self.code and self.code.matches(code)):
+                    self.throttle.failed(addr)
                     raise Refused(400, "That setup code is not right.", "code")
-                self.code.check(code)
+                self.throttle.passed(addr)
             self._keep(write_password(self.path, password))
             self.code = None
         log("INFO", "Owner password set. Setup is closed.")
         return self.sessions.start(keep=True)
 
-    def login(self, password, keep):
-        """The sign-in page: a new session's ID for the right password, else Refused (401). A hash made with old
-        values is made again now."""
+    def login(self, password, keep, addr):
+        """The sign-in page: a new session's ID for the right password, else Refused (401), or (429) while `addr`
+        must wait after wrong tries; no hash is made then. A hash made with old values is made again now."""
         with self.lock:
             self._read()
             stored = self.stored
         if not stored:
             raise Refused(400, "Set up first.")
-        right, redo = verify(password, stored)
+        gate = functools.partial(self.throttle.gate, addr, "password")
+        gate()                                    # checked again once a hashing slot is free
+        right, redo = verify(password, stored, gate)
         if not right:
+            self.throttle.failed(addr)
             raise Refused(401, WRONG, "password")
+        self.throttle.passed(addr)
         if redo:
             with self.lock:
                 if self.stored == stored:

@@ -30,6 +30,9 @@
 .a-check .info{margin-left:0}
 .a-go{justify-content:center;width:100%;height:46px;margin-top:22px;font-size:15px}
 .a-go:disabled{opacity:.7;cursor:progress}
+.a-go.waiting:disabled{opacity:.5;cursor:not-allowed}
+.a-err .info{margin:-2px 0 0 6px;vertical-align:middle}
+.a-err [aria-hidden]{font-variant-numeric:tabular-nums}
 .a-link{padding:0;border:0;background:none;color:var(--navy);font-weight:500;font-size:13.5px;text-decoration:underline;text-decoration-thickness:1px;text-decoration-color:color-mix(in srgb,var(--navy) 45%,transparent);text-underline-offset:3px;cursor:pointer}
 .a-link:hover{text-decoration-color:currentColor}
 .a-suggest{display:flex;align-items:center;margin-top:14px}

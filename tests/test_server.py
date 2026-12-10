@@ -8,6 +8,7 @@ import http.client
 import io
 import json
 import re
+import socket
 import threading
 import time
 import unittest
@@ -121,8 +122,10 @@ class Api(unittest.TestCase):
     def test_bad_requests(self):
         self.assertEqual(self.client.call("POST", "/api/nope", {})[0], 404)
         self.assertEqual(self.client.call("GET", "/api/nope")[0], 404)
-        for body in (b"not json", b"[1, 2]", json.dumps({"key": "x" * 20000}).encode()):
+        for body in (b"not json", b"[1, 2]"):
             self.assertEqual(self.client.call("POST", "/api/device", body)[0], 400, body[:20])
+        status, _, raw = self.client.call("POST", "/api/device", json.dumps({"key": "x" * 20000}).encode())
+        self.assertEqual((status, json.loads(raw)), (413, {"error": "That request is too big."}))
         for body in ({"key": ""}, {"key": 5}, {"key": "x" * 65}, {}):
             self.assertEqual(self.client.post("/api/device", body), (400, {"error": "That request could not be read."}))
 
@@ -131,7 +134,7 @@ class Api(unittest.TestCase):
         replies = [self.client.call("POST", path, body)[0] for _ in range(60)
                    for path, body in (("/api/startup", {"on": True, "padding": "x" * 3000}),
                                       ("/api/device", json.dumps({"key": "x" * 40000}).encode()))]
-        self.assertEqual(set(replies), {500, 400})
+        self.assertEqual(set(replies), {500, 413})
 
     def test_rename_mark_known_and_forget(self):
         status, state = self.client.post("/api/device", {"key": NAS, "label": "  Office   NAS ", "kind": "tv", "bogus": 1})
@@ -197,6 +200,141 @@ class Api(unittest.TestCase):
         self.assertIn("this computer", text)
         self.assertIn("192.168.1.50", text)
         self.assertNotIn("Old-Laptop", text)                            # away devices are not listed
+
+
+BASELINE = {"Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy", "X-Frame-Options",
+            "Cross-Origin-Opener-Policy", "Cross-Origin-Resource-Policy", "Permissions-Policy", "Cache-Control"}
+HOSTILE = "\"'><img src=x onerror=alert(1)>\x1b[31mRED\x1b[0m\u202e"
+
+
+class Hardening(unittest.TestCase):
+    """Security headers on every answer, the page nonce, Origin and OPTIONS, the server name, body size, idle
+    connections and the connection limit (the same in desktop mode and server mode)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.scanner = Scanner(demo=True, store=Store(None))
+        with mock.patch.object(scanner_mod.time, "sleep"):
+            cls.scanner.run()
+        cls.dashboard, cls.port, _ = serve(cls.scanner)
+        cls.client = Client(cls.port)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.dashboard.shutdown()
+        cls.dashboard.server_close()
+
+    def assertBaseline(self, headers, what):
+        self.assertLessEqual(BASELINE, set(headers), what)
+        self.assertEqual(headers["Server"], "claritynet", what)
+        self.assertEqual((headers["X-Content-Type-Options"], headers["Referrer-Policy"], headers["X-Frame-Options"]),
+                         ("nosniff", "no-referrer", "DENY"), what)
+        self.assertEqual((headers["Cross-Origin-Opener-Policy"], headers["Cross-Origin-Resource-Policy"], headers["Cache-Control"]),
+                         ("same-origin", "same-origin", "no-store"), what)
+        self.assertEqual(headers["Permissions-Policy"], "camera=(), microphone=(), geolocation=()", what)
+        self.assertFalse([name for name in headers if name.lower().startswith("access-control")], what)
+
+    def test_every_answer_has_the_headers(self):
+        for _ in range(3):                         # the demo's state can move on between two calls (a new minute)
+            tag = self.client.call("GET", "/api/state")[1]["X-ClarityNet-Tag"]
+            status, headers, _ = self.client.call("GET", "/api/state", headers={"X-ClarityNet-Have": tag})
+            if status == 204:
+                break
+        self.assertEqual(status, 204)
+        self.assertBaseline(headers, "204")
+        calls = [("GET", "/", None, {}, False, 200), ("GET", "/api/state", None, {}, True, 200), ("GET", "/api/export", None, {}, True, 200),
+                 ("GET", "/healthz", None, {}, False, 200), ("HEAD", "/healthz", None, {}, False, 200),
+                 ("GET", "/nope", None, {}, False, 404), ("POST", "/api/device", {}, {}, True, 400),
+                 ("POST", "/api/scan", {}, {}, False, 403), ("POST", "/api/device", b"x" * 20000, {}, True, 413),
+                 ("OPTIONS", "/api/scan", None, {}, False, 405), ("PUT", "/api/scan", None, {}, True, 501),
+                 ("POST", "/api/startup", {"on": True}, {}, True, 500)]
+        for method, path, body, extra, api, status in calls:
+            with mock.patch.object(self.scanner, "start"):
+                got, headers, _ = self.client.call(method, path, body, api=api, headers=extra)
+            self.assertEqual(got, status, (method, path))
+            self.assertBaseline(headers, (method, path))
+            if path != "/":
+                self.assertIn("script-src 'none';", headers["Content-Security-Policy"], (method, path))
+
+    def test_page_nonce_is_new_each_load_and_matches_the_csp(self):
+        nonces = []
+        for _ in range(2):
+            _, headers, page = self.client.call("GET", "/", api=False)
+            csp = headers["Content-Security-Policy"]
+            nonce = re.search(r"script-src 'nonce-([\w-]{22})';", csp).group(1)
+            self.assertEqual(page.decode("utf-8").count(f'<script nonce="{nonce}">'), 2)
+            self.assertEqual(page.count(b"<script"), 2)
+            nonces.append(nonce)
+        self.assertNotEqual(*nonces)
+        for part in ("default-src 'none'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data:", "font-src data:",
+                     "connect-src 'self'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'"):
+            self.assertIn(part, csp)
+        report = server.page_for(self.scanner.snapshot())
+        self.assertNotIn("nonce=", report)                                     # a saved report opens as a file
+        self.assertNotIn("nonce=", self.client.call("GET", "/api/export")[2].decode("utf-8"))
+
+    def test_origin_must_be_this_page(self):
+        here = f"http://127.0.0.1:{self.port}"
+        with mock.patch.object(self.scanner, "start") as start:
+            for headers, status in (({"Origin": "https://evil.example"}, 403), ({"Origin": "null"}, 403), ({"Origin": ""}, 403),
+                                    ({"Origin": f"http://localhost:{self.port}"}, 403), ({"Origin": f"http://127.0.0.1:{self.port + 1}"}, 403),
+                                    ({"Referer": "https://evil.example/page"}, 403), ({"Origin": here}, 200),
+                                    ({"Referer": here + "/"}, 200), ({}, 200)):
+                self.assertEqual(self.client.call("POST", "/api/scan", {}, headers=headers)[0], status, headers)
+            self.assertEqual(self.client.call("GET", "/api/state", headers={"Origin": "https://evil.example"})[0], 404)
+            self.assertEqual(self.client.call("GET", "/api/scan")[0], 404)               # a change is never a GET
+        self.assertEqual(start.call_count, 3)
+
+    def test_options_is_405_without_cors(self):
+        status, headers, _ = self.client.call("OPTIONS", "/api/state", api=False,
+                                              headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"})
+        self.assertEqual((status, headers["Allow"]), (405, "GET, HEAD, POST"))
+        self.assertFalse([name for name in headers if name.lower().startswith("access-control")])
+
+    def test_idle_connection_is_dropped(self):
+        self.assertEqual(server.Handler.timeout, 30)
+        with mock.patch.object(server.Handler, "timeout", 0.3), socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            started = time.monotonic()
+            self.assertEqual(sock.recv(100), b"")                              # closed by the server, nothing sent
+        self.assertLess(time.monotonic() - started, 3)
+
+    def hold(self, count):
+        socks = [socket.create_connection(("127.0.0.1", self.port), timeout=5) for _ in range(count)]
+        for sock in socks:
+            self.addCleanup(sock.close)
+        return socks
+
+    def test_a_dashboard_still_loads_while_60_connections_wait(self):
+        self.hold(60)
+        self.assertEqual(self.client.call("GET", "/", api=False)[0], 200)
+        self.assertEqual(self.client.call("GET", "/api/state")[0], 200)
+
+    def test_at_most_64_connections(self):
+        self.assertEqual(self.dashboard.MOST_OPEN, 64)
+        self.dashboard.SLOT_WAIT = 0.3
+        self.addCleanup(delattr, self.dashboard, "SLOT_WAIT")
+        held = self.hold(64)
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as extra:
+            extra.sendall(b"GET /healthz HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+            try:
+                self.assertEqual(extra.recv(100), b"")                         # closed without an answer
+            except ConnectionError:
+                pass                                                           # Windows: a reset, as it held unread data
+        held[0].sendall(b"GET /healthz HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")      # the first 64 still work
+        self.assertTrue(held[0].recv(100).startswith(b"HTTP/1.0 200"))
+        self.assertEqual(self.client.call("GET", "/healthz", api=False)[0], 200)    # its slot is free again
+
+    def test_hostile_names_stay_text(self):
+        self.scanner.store.devices[NAS]["label"] = HOSTILE
+        self.addCleanup(self.scanner.store.devices[NAS].pop, "label")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            server.print_devices(self.scanner)
+        line = next(row for row in out.getvalue().splitlines() if "192.168.1.50" in row)
+        self.assertIn("<img src=x onerror=alert(1)> [31mRED [0m", line)
+        self.assertFalse(re.search("[\x00-\x1f\x7f-\x9f\u202e]", out.getvalue().replace("\n", "")))
+        report = server.page_for(self.scanner.snapshot())
+        self.assertNotIn("<img src=x", report)
+        self.assertIn("\\u003cimg src=x onerror=alert(1)>", report)       # inside the JSON, as text
 
 
 class RealScannerRoutes(unittest.TestCase):
@@ -496,6 +634,23 @@ class SignIn(unittest.TestCase):
         self.assertEqual((status, headers["Set-Cookie"]), (200, "claritynet_sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"))
         self.assertEqual(self.client.call("GET", "/api/state", headers=second)[0], 401)
         self.assertEqual(self.client.call("POST", "/api/login", {"keep": True})[0], 400)
+
+    def test_too_many_wrong_passwords_wait(self):
+        self.auth.set(GOOD)
+        for _ in range(5):
+            self.assertEqual(self.client.call("POST", "/api/login", {"password": "not the right one at all"})[0], 401)
+        status, headers, raw = self.client.call("POST", "/api/login", {"password": GOOD})
+        self.assertEqual((status, headers["Retry-After"], json.loads(raw)), (429, "30", {"error": "Too many tries.", "field": "password", "wait": 30}))
+        self.assertNotIn("Set-Cookie", headers)
+        auth.log.assert_called_once_with("WARN", "Too many wrong tries from 127.0.0.1: it must wait 30 s before the next one.")
+
+    def test_wrong_setup_codes_wait(self):
+        code = self.auth.new_code()
+        self.remote()
+        for _ in range(5):
+            self.assertEqual(self.setup(code="ZZZZ-ZZZZ")[0], 400)
+        status, headers, answer = self.setup(code=code)
+        self.assertEqual((status, headers["Retry-After"], answer["field"], answer["wait"]), (429, "30", "code", 30))
 
     def test_cookie_needs_the_dashboard_header(self):
         cookie = self.signed_in()

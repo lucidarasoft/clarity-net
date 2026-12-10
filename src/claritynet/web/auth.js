@@ -76,6 +76,7 @@ function wireSetup(form) {
     authBusy(go);
     if (answer.status === 409) return show("signin", answer.error);       // someone else finished setup first
     const field = answer.field === "code" && code ? code : pass;
+    if (answer.wait) return authWait(field, go, answer.wait, field === code ? "throttlecode" : "throttle");
     authSay(field, answer.error);
     field.focus();
   });
