@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """What the dashboard remembers between runs (devices.json in the cache folder)."""
 
+import bisect
 import ipaddress
 import json
 import os
@@ -19,9 +20,9 @@ KEEP_DAYS = (1, 7, 30)                            # choices for how long devices
 PASSER_BY = 15 * 60                               # unnamed visits shorter than this go a day after they leave
 SAVE_EVERY = 120                                  # scan results reach the file at most this often (seconds)
 EVENTS = 300                                      # activity log entries kept (joined, back, left)
-SESSION_GAP = 20 * 60                             # scans closer than this count as one unbroken stay
 SESSION_DAYS = 8                                  # presence history kept per device, at least (or the keep time)
 INTERVALS = (0, 60, 300, 900)                     # background scan choices in seconds (0 = off)
+GONE_AFTER = (5, 10, 20, 30)                      # choices for how long a missing device may stay missing (minutes)
 PORT_RECHECK = 86400                              # on a network with port checks on, a device is checked again after this
 NEW_NET = ("ask", "on", "off")                    # alerts for a network joined later: ask, send them, or stay quiet
 UPDATE_FIELDS = {"update_checked": 0,             # what the updater remembers (update.py): when it last checked,
@@ -67,9 +68,10 @@ def set_up(rec):
     return any(rec.get(field) for field in CLEAN)
 
 
-def _stay(sessions, now, days):
-    """Add a scan at `now` to a list of [start, end] stays and drop the ones older than `days`."""
-    if sessions and now - sessions[-1][1] <= SESSION_GAP:
+def _stay(sessions, now, days, gap):
+    """Add a scan at `now` to a list of [start, end] stays and drop the ones older than `days`.
+    A scan at most `gap` seconds after the last stay ends makes that stay longer; a later one starts a new stay."""
+    if sessions and now - sessions[-1][1] <= gap:
         sessions[-1][1] = round(now)
     else:
         sessions.append([round(now), round(now)])
@@ -88,7 +90,7 @@ class Store:
         self.networks, self.current = {}, ""        # id -> network (see _enter); current: the last scan's network
         self._loose = {"devices": {}, "events": []}   # devices before the first scan (and a 1.0 file's set-up ones)
         self.settings, self._fresh = {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask",   # asked: "Keep watching" was answered
-                                      "updates": True, **UPDATE_FIELDS}, []
+                                      "gone": 10, "updates": True, **UPDATE_FIELDS}, []
         self._saved, self._dirty = float("-inf"), False   # _saved: time.monotonic() of the last write (never yet)
         self._introduced = {}                       # mac -> (name, system) heard from devices not seen yet
 
@@ -113,6 +115,11 @@ class Store:
 
     def _days(self):
         return max(SESSION_DAYS, self.settings.get("keep", 30))
+
+    def grace(self):
+        """Seconds a device may be missing before it counts as gone: the "gone" setting, but at least two scan
+        intervals, so one skipped scan never decides. Scans further apart than this also end a stay."""
+        return max(self.settings["gone"] * 60, 2 * (self.settings.get("every") or 0))
 
     def load(self):
         data = {}
@@ -139,6 +146,8 @@ class Store:
             if not isinstance(self.settings[name], kind):                 # a hand-edited file: forget it
                 self.settings[name] = UPDATE_FIELDS[name]
         self.settings["updates"] = self.settings["updates"] is not False
+        if not isinstance(self.settings["gone"], int) or self.settings["gone"] not in GONE_AFTER:   # a hand-edited file
+            self.settings["gone"] = 10
         return self
 
     @staticmethod
@@ -183,7 +192,8 @@ class Store:
     def heard(self, mac, name, system):
         """A device said its name and system while joining (DHCP). Kept as "dhcp" and "os"; a device no
         scan has found yet keeps them waiting (in memory, at most 64) until one does.
-        Returns True when the last scan already found the device here (nothing new to scan for)."""
+        Returns True when the last scan found the device here (nothing new to scan for); one only missing from the
+        last scans is coming back, so that is worth a scan."""
         with self.lock:
             rec = self.devices.get(mac)
             if rec is None:
@@ -193,7 +203,7 @@ class Store:
                     del self._introduced[next(iter(self._introduced))]
                 return False
             self._introduce(rec, name, system)
-            return bool(rec.get("present"))
+            return bool(rec.get("present")) and not rec.get("missed")
 
     def _introduce(self, rec, name, system):
         for field, value in (("dhcp", name), ("os", system)):
@@ -225,7 +235,7 @@ class Store:
                 self._loose = {"devices": {}, "events": []}
         self.current = net
         network = self.networks[net]
-        network.update(cidr=cidr, last_seen=round(now), watched=_stay(network.setdefault("watched", []), now, self._days()))
+        network.update(cidr=cidr, last_seen=round(now), watched=_stay(network.setdefault("watched", []), now, self._days(), self.grace()))
         return fresh
 
     @staticmethod
@@ -242,9 +252,14 @@ class Store:
 
     def seen(self, found, now, net, cidr=""):
         """Record one finished scan of network `net` (its id; `cidr` its range, when that differs).
-        A device never seen before is "new", except on the first scan of a network."""
+        A device never seen before is "new", except on the first scan of a network.
+        A device missing from a scan is not gone at once (phones sleep and skip scans): it stays here as missing
+        ("missed": scans missed in a row) until it has been missing for grace() and 2 scans, then it "left" at the
+        time it was last seen. After a long time with no scans (ClarityNet not running) one missed scan is enough.
+        Back while missing: nothing happened, and its stay goes on unbroken."""
         with self.lock:
             self._fresh = []
+            grace = self.grace()
             first_run = self.enter(net, cidr or net, now)
             network = self.networks[net]
             present = set()
@@ -252,11 +267,14 @@ class Store:
                 key = device["mac"] or device["ip"]
                 present.add(key)
                 rec = self.devices.setdefault(key, {})
+                missed, gap = rec.pop("missed", 0), now - rec.get("last_seen", now)
                 device["joined"] = not first_run and "first_seen" not in rec
                 if device["joined"]:
                     rec["new"] = True
                     self._log(now, key, "joined")
-                elif rec.get("present") is False and not device["self"]:
+                elif (rec.get("present") is False or (missed and gap > 2 * grace)) and not device["self"]:
+                    if rec.get("present") is not False:   # missing over a long time with no scans: it left meanwhile
+                        self._log(rec["last_seen"], key, "left")
                     self._log(now, key, "back")
                 rec["present"] = True
                 rec.setdefault("first_seen", round(now))
@@ -279,13 +297,19 @@ class Store:
                 answer = device["ms"] if device["responding"] and not device["self"] else None
                 rec.setdefault("history", []).append([round(now), answer])
                 del rec["history"][:-HISTORY]
-                rec["sessions"] = _stay(rec.setdefault("sessions", []), now, self._days())
+                rec["sessions"] = _stay(rec.setdefault("sessions", []), now, self._days(), 2 * grace if missed else grace)
             for key, _ in self.away(present, now):
                 rec = self.devices[key]
+                gone = now - rec.get("last_seen", now)
                 if rec.get("present"):
-                    self._log(now, key, "left")
-                rec["present"] = False
-                if now - rec.get("last_seen", now) < 86400:      # a gap in the answer times, for the first day only
+                    rec["missed"] = rec.get("missed", 0) + 1
+                    if gone >= grace and (rec["missed"] >= 2 or gone > 2 * grace):
+                        self._log(rec.get("last_seen", now), key, "left")
+                        rec.pop("missed")
+                        rec["present"] = False
+                else:
+                    rec["present"] = False
+                if gone < 86400:                                 # a gap in the answer times, for the first day only
                     rec.setdefault("history", []).append([round(now), None])
                     del rec["history"][:-HISTORY]
             keep = self.settings.get("keep", 30) * 86400
@@ -317,9 +341,10 @@ class Store:
         stayed = sum(max(b - a, 60) for a, b in stays)
         return not regular and (is_private_mac(rec.get("mac", "")) or stayed < PASSER_BY)
 
-    def _log(self, now, key, what):
-        entry = [round(now), key, what]
-        self.events.append(entry)
+    def _log(self, at, key, what):
+        """Add an event, in time order ("left" is logged later, at the time the device was last seen)."""
+        entry = [round(at), key, what]
+        bisect.insort(self.events, entry)
         self._fresh.append(entry)
         del self.events[:-EVENTS]
 
@@ -331,7 +356,8 @@ class Store:
     def configure(self, changes):
         """Settings from the dashboard: background scan interval, desktop alerts, how long to keep devices,
         whether the "Keep watching" offer was answered (choosing a background scan answers it too), who the
-        internet check pings, the alerts of networks joined later (NEW_NET), and automatic updates (on or off).
+        internet check pings, the alerts of networks joined later (NEW_NET), automatic updates (on or off), and how
+        long a device may be missing before it counts as gone (GONE_AFTER, minutes).
         A bad internet target raises ValueError before anything changes."""
         target = internet_target(changes["internet"]) if "internet" in changes else None
         with self.lock:
@@ -349,6 +375,8 @@ class Store:
                 self.settings["new_net"] = changes["new_net"]
             if isinstance(changes.get("updates"), bool):
                 self.settings["updates"] = changes["updates"]
+            if changes.get("gone") in GONE_AFTER and isinstance(changes.get("gone"), int):
+                self.settings["gone"] = changes["gone"]
         self.save()
 
     def set_update(self, **fields):

@@ -51,6 +51,7 @@ The dashboard opens in your browser and the program keeps scanning while it runs
 |---|---|
 | `claritynet` | Scan and open the dashboard |
 | `claritynet --demo` | Try it with made-up devices |
+| `claritynet --server` | Run all day with no browser or tray, for a Raspberry Pi, NAS or always-on PC (see [Server mode](#server-mode)) |
 | `claritynet --every 5` | Scan every 5 minutes in the background (1, 5 or 15; 0 is off) |
 | `claritynet --internet cloudflare` | Also ping the internet with each scan (`google`, an IP address, or `off`, the default) |
 | `claritynet --startup on` | Start quietly when you sign in (`off` to stop) |
@@ -67,6 +68,22 @@ To stop it, click **Quit** in Settings (the gear).
 
 On Windows, ClarityNet also has an icon in the taskbar's notification area. Hover it for the device count,
 click it to open the page, right-click it to scan now or quit. A small orange dot on it means new devices joined.
+
+A phone that sleeps and skips a scan is not counted as gone: it shows as **Quiet** with "Not seen 5 min". Only after
+it is missing for longer than **Gone after** (Settings, 10 minutes by default, and at least two scans) does Activity say
+it left, at the time it was last seen.
+
+## Server mode
+
+`claritynet --server` runs ClarityNet all day on a Raspberry Pi, NAS or always-on computer: no browser window, no
+tray icon and no desktop notices. It scans every 5 minutes (1, 5 or 15; scans can't be turned off) and writes one
+line per scan, for example `2026-12-02 14:05:11  Scan done: 23 devices, 1 new (Galaxy-Tab)`. Open the address it
+prints in a browser; Settings > About says "Running as a server". Buttons that act on the server's own screen
+(Remote desktop, Files, Start at sign-in, Quit) are hidden. For now the dashboard opens only on the server itself
+(`http://127.0.0.1:8765/`).
+
+Stop it with Ctrl+C, `claritynet --quit`, or your system's normal stop (Docker, systemd send SIGTERM). It saves
+your data first. Try it with made-up devices: `claritynet --server --demo`.
 
 ## Updates
 

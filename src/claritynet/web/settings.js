@@ -49,8 +49,10 @@ function aboutCard() {
   const u = upd(), rows = u ? updateBlock(u) : "";
   const built = S.build ? "Build " + esc(S.build) : u && u.how === "home-assistant" ? "Updated by Home Assistant"
     : "Built from source" + (u && u.how === "source" ? " · update with git pull" : "");
+  const server = S.server && !SNAPSHOT ? `<div class="ab-row ab-server"><div><b>Running as a server${info("server")}</b><small>${esc(S.listen || "")}</small></div>`
+    + `<button class="copy" type="button" data-copy="${esc(S.listen || "")}" aria-label="Copy address" title="Copy address">${I.copy}</button></div>` : "";
   return `<div class="set-about"><div class="ab-top"><div class="ab-ver"><b>ClarityNet ${esc(version)}</b><small>${built}</small></div>`
-    + `<button class="copy" type="button" data-copy="${esc(full)}" aria-label="Copy version" title="Copy version">${I.copy}</button></div>${rows}</div>`
+    + `<button class="copy" type="button" data-copy="${esc(full)}" aria-label="Copy version" title="Copy version">${I.copy}</button></div>${server}${rows}</div>`
     + `<p class="ab-by">by <a class="brandlink" href="https://lucidarasoft.com" target="_blank" rel="noopener">${I.star}LucidaraSoft</a> · `
     + `<a class="lic" href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache 2.0</a></p>`;
 }
@@ -64,14 +66,15 @@ function renderSettings() {
   const sections = [      // the page's own look first (one short row), then what the program does, which belongs together
     ["Appearance", setRow("Theme", "", choice("theme", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], theme))],
     !SNAPSHOT && ["Scanning",
-      setRow("Background scan", "background", choice("every", [[0, "Off"], [60, "1 min"], [300, "5 min"], [900, "15 min"]], c.every))],
-    !SNAPSHOT && ["Alerts", alertRows(c)],
+      setRow("Background scan", "background", choice("every", [...(S.server ? [] : [[0, "Off"]]), [60, "1 min"], [300, "5 min"], [900, "15 min"]], c.every))   // a server always scans
+      + setRow("Gone after", "gone", choice("gone", [[5, "5 min"], [10, "10 min"], [20, "20 min"], [30, "30 min"]], goneMin()), goneNote(c))],
+    !SNAPSHOT && !S.server && ["Alerts", alertRows(c)],         // desktop alerts: a server has no desktop
     !SNAPSHOT && ["Networks",
       setRow("Your networks", "netmanage", `<button class="btn sm" type="button" data-set="nets">Manage${I.next}</button>`, `${nets.length} ${plural(nets.length, "network", "networks")}`)],
     !SNAPSHOT && ["Internet", setRow("Internet check", "internet", choice("internet", internetChoices(c.internet || ""), c.internet || ""), internetNote())],
     !SNAPSHOT && ["System",
       (S.startup == null ? "" : setRow("Start at sign-in", "startup", setSwitch("startup", S.startup)))
-      + setRow("ClarityNet program", "quit", '<button class="btn sm warn" type="button" data-set="quit">Quit</button>',
+      + setRow("ClarityNet program", S.server ? "serverstop" : "quit", S.server ? "" : '<button class="btn sm warn" type="button" data-set="quit">Quit</button>',
                `Running since ${day(S.started)}, ${clock(S.started)}`)
       + setRow("Maker names", "makers", S.vendors ? `<span class="ok">${I.check}Installed</span>` : '<button class="btn sm" type="button" data-set="makers">Download</button>',
                S.vendors ? "" : "About 1.4 MB, one time")],
@@ -89,6 +92,11 @@ function renderSettings() {
     html: `<section class="set-sec" data-key="${title}" style="--i:${i}"><h3>${title}</h3>${body}</section>`})), true);
 }
 
+/* What "Gone after" waits for in fact: two missed scans when the scans are further apart than the choice. */
+function goneNote(c) {
+  return c.every * 2 > goneMin() * 60 ? `Waits ${c.every / 30} min: two scans` : "";
+}
+
 /* First run only: one button to keep watching (a scan every 5 minutes, and start at sign-in), so alerts and
    history keep working with the page closed. Asked once: "Turn on", "Not now" or choosing a background scan in
    Settings answers it for good, so it never comes back after someone turned scanning off on purpose.
@@ -101,7 +109,7 @@ function offerWatch() {
     return setHTML(box, note.html);
   }
   box.className = "watch-offer";
-  const show = !SNAPSHOT && !cfg().every && !cfg().asked && !viewingPast();
+  const show = !SNAPSHOT && !S.server && !cfg().every && !cfg().asked && !viewingPast();     // a server always scans
   box.hidden = !show;
   if (show) setHTML(box, `<span class="wo-icon">${I.eye}</span>
     <div><b>Keep watching${info("keepwatch")}</b><small>A scan every 5 min${S.startup == null ? "" : ", from sign-in"}</small></div>
@@ -135,6 +143,7 @@ $("settings").addEventListener("click", event => {
   if (set) {
     const name = set.dataset.set, value = set.dataset.value;
     if (name === "every") return change("/api/settings", {every: +value}, +value ? `Scanning every ${+value / 60} min` : "Background scan off");
+    if (name === "gone") return change("/api/settings", {gone: +value}, `Gone after ${+value} min missing`);
     if (name === "keep") return change("/api/settings", {keep: +value}, `Away devices are kept ${+value} ${plural(+value, "day", "days")}`);
     if (name === "internet") {
       const label = (internetChoices(value).find(([v]) => v === value) || [])[1];

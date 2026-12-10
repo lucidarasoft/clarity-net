@@ -97,6 +97,12 @@ class Details(unittest.TestCase):
         self.assertTrue(away["away"])
         self.assertFalse(away["responding"])
         self.assertEqual(devices.describe(away, {})["name"], "Old-Laptop")
+        self.assertFalse(devices.describe(away, {})["missing"])
+
+    def test_missing_device_is_listed_with_the_ones_here(self):
+        rec = {"ip": "192.168.1.31", "mac": "f6:1b:2c:9d:40:7e", "missed": 1, "last_seen": 1_000_000}
+        shown = devices.describe(devices.away_device(rec, True), rec)
+        self.assertEqual((shown["away"], shown["missing"], shown["responding"], shown["last_seen"]), (False, True, False, 1_000_000))
 
     def test_name_and_system_given_when_joining(self):
         device = shown({"dhcp": "Galaxy-A54", "os": "Android 14"}, ttl=128)

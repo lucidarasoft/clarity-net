@@ -89,6 +89,9 @@ select.mini{height:30px;padding:0 24px 0 8px;background-position:right 7px cente
 .tag.new{border-color:var(--c-new);background:var(--c-new);color:#fff}
 .state{display:flex;align-items:center;gap:9px;font-size:14px;white-space:nowrap}
 .state small{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.st-two{display:grid;min-width:0;line-height:1.25}           /* "Quiet" and, under it, how long it has been missing */
+.st-two>span{display:flex;align-items:center}
+.state .st-two small{display:block;overflow:hidden;text-overflow:ellipsis}   /* kept on phones: it is the news */
 .dot{flex:none;width:9px;height:9px;border:1.5px solid var(--c-dev);border-radius:50%}
 .dot.on{background:var(--c-dev)}
 .dot.me{background:var(--c-you);border-color:var(--c-you)}

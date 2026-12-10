@@ -13,13 +13,14 @@ from unittest import mock
 import support
 from claritynet import store as store_mod
 from claritynet.devices import away_device, describe
-from claritynet.store import EVENTS, HISTORY, SESSION_GAP, Store, internet_target
+from claritynet.store import EVENTS, HISTORY, Store, internet_target
 from claritynet.system import ScanError
 from support import DAY, NET, found
 
 UPDATES = {"updates": True, **store_mod.UPDATE_FIELDS}   # what the updater keeps in the settings, untouched here
 
 T = 1_000_000           # a fixed "now" for the tests
+GONE = 600              # how long a device may be missing by default (10 minutes, no background scan)
 A, B, PHONE = "00:11:22:33:44:01", "00:11:22:33:44:02", "f6:1b:2c:9d:40:7e"
 
 
@@ -33,8 +34,9 @@ class Scans(unittest.TestCase):
         self.assertEqual(store.seen([found(A)], T, NET), [])
         self.assertEqual(whats(store.seen([found(A), found(B)], T + 60, NET)), ["joined"])
         self.assertTrue(store.devices[B]["new"])
-        self.assertEqual(whats(store.seen([], T + 120, NET)), ["left", "left"])
-        self.assertEqual(whats(store.seen([found(A)], T + 180, NET)), ["back"])
+        self.assertEqual(whats(store.seen([], T + 120, NET)), [])                 # missing from one scan: not gone yet
+        self.assertEqual(whats(store.seen([], T + 60 + GONE, NET)), ["left", "left"])
+        self.assertEqual(whats(store.seen([found(A)], T + 120 + GONE, NET)), ["back"])
 
     def test_this_computer_and_router_are_known_and_never_come_back(self):
         store = Store(None)
@@ -63,7 +65,7 @@ class Scans(unittest.TestCase):
         for minute in range(0, 30, 5):
             store.seen([found(A)], T + minute * 60, NET)
         self.assertEqual(store.devices[A]["sessions"], [[T, T + 25 * 60]])
-        store.seen([found(A)], T + 25 * 60 + SESSION_GAP + 60, NET)            # after a gap: a new stay
+        store.seen([found(A)], T + 25 * 60 + store.grace() + 60, NET)          # after a gap: a new stay
         self.assertEqual(len(store.devices[A]["sessions"]), 2)
         store.seen([found(A)], T + 9 * DAY, NET)                               # kept for the keep time (30 days)
         self.assertEqual(len(store.devices[A]["sessions"]), 3)
@@ -74,10 +76,11 @@ class Scans(unittest.TestCase):
     def test_activity_log_is_capped(self):
         store = Store(None)
         store.seen([found(A)], T, NET)
-        for i in range(1, EVENTS * 2):                                       # one "left" or "back" per scan
-            store.seen([] if i % 2 else [found(A)], T + i * 60, NET)
+        step = 2 * GONE + 1                                                  # far apart: one missed scan is enough
+        for i in range(1, EVENTS * 2 + 1):                                   # one "left" or "back" per scan
+            store.seen([] if i % 2 else [found(A)], T + i * step, NET)
         self.assertEqual(len(store.events), EVENTS)
-        self.assertEqual(store.events[-1][0], T + (EVENTS * 2 - 1) * 60)       # the newest are kept
+        self.assertEqual(store.events[-1][0], T + EVENTS * 2 * step)           # the newest are kept
 
     def test_networks_with_the_same_range_stay_apart(self):
         store = Store(None)
@@ -184,6 +187,102 @@ class Scans(unittest.TestCase):
         self.assertEqual(store.away({A}, T + 180), [])
 
 
+class SleepingPhones(unittest.TestCase):
+    """A device missing from a scan is not gone at once: phones sleep and skip scans."""
+
+    def store(self, every=300, gone=10):
+        store = Store(None)
+        store.configure({"every": every, "gone": gone})
+        return store
+
+    def test_grace_is_the_setting_but_at_least_two_scans(self):
+        for every, gone, grace in ((0, 10, 600), (60, 10, 600), (300, 5, 600), (900, 10, 1800), (900, 30, 1800), (300, 20, 1200)):
+            self.assertEqual(self.store(every, gone).grace(), grace, (every, gone))
+
+    def test_one_missed_scan_is_not_gone(self):
+        store = self.store()
+        store.seen([found(A), found(PHONE, watch=True)], T, NET)
+        self.assertEqual(store.seen([found(A)], T + 300, NET), [])
+        rec = store.get(PHONE)
+        self.assertEqual((rec["present"], rec["missed"], rec["last_seen"]), (True, 1, T))
+        self.assertEqual([key for key, _ in store.away({A}, T + 300)], [PHONE])     # listed by the scanner as missing
+        self.assertIsNone(rec["history"][-1][1])                                     # a gap in the answer times
+
+    def test_gone_after_grace_and_two_scans_at_the_time_last_seen(self):
+        store = self.store()
+        store.seen([found(A), found(PHONE)], T, NET)
+        store.seen([found(A)], T + 300, NET)
+        self.assertEqual(store.seen([found(A)], T + 600, NET), [[T, PHONE, "left"]])
+        self.assertEqual((store.get(PHONE)["present"], "missed" in store.get(PHONE)), (False, False))
+        self.assertEqual(store.seen([found(A)], T + 900, NET), [])                    # once
+        self.assertEqual(whats(store.seen([found(A), found(PHONE)], T + 1200, NET)), ["back"])
+        self.assertEqual(store.get(PHONE)["sessions"], [[T, T], [T + 1200, T + 1200]])
+
+    def test_back_within_grace_is_one_unbroken_stay(self):
+        store = self.store()
+        store.seen([found(A), found(PHONE)], T, NET)
+        store.seen([found(A)], T + 300, NET)
+        self.assertEqual(store.seen([found(A), found(PHONE)], T + 600, NET), [])
+        self.assertEqual(store.get(PHONE)["sessions"], [[T, T + 600]])
+        self.assertNotIn("missed", store.get(PHONE))
+
+    def test_fifteen_minute_scans_wait_thirty_minutes(self):
+        store = self.store(every=900)
+        store.seen([found(A), found(PHONE)], T, NET)
+        self.assertEqual(store.seen([found(A)], T + 915, NET), [])
+        self.assertEqual(store.seen([found(A), found(PHONE)], T + 1830, NET), [])    # back after two late scans: still one stay
+        self.assertEqual(store.get(PHONE)["sessions"], [[T, T + 1830]])
+        self.assertEqual(store.seen([found(A)], T + 2745, NET), [])                   # 15 min: not yet
+        self.assertEqual(store.seen([found(A)], T + 3660, NET), [[T + 1830, PHONE, "left"]])   # 30 min and 2 scans
+
+    def test_after_a_long_time_without_scans_one_missed_scan_is_enough(self):
+        store = self.store()
+        store.seen([found(A), found(PHONE)], T, NET)
+        self.assertEqual(store.seen([found(A)], T + 3 * 3600, NET), [[T, PHONE, "left"]])   # the laptop slept
+
+    def test_missing_then_back_after_a_long_time_left_meanwhile(self):
+        store = self.store()
+        store.seen([found(A), found(PHONE)], T, NET)
+        store.seen([found(A)], T + 300, NET)
+        fresh = store.seen([found(A), found(PHONE)], T + 3 * 3600, NET)
+        self.assertEqual(fresh, [[T, PHONE, "left"], [T + 3 * 3600, PHONE, "back"]])
+        self.assertEqual(store.get(PHONE)["sessions"], [[T, T], [T + 3 * 3600, T + 3 * 3600]])
+
+    def test_left_is_kept_in_time_order(self):
+        store = self.store()
+        store.seen([found(A), found(PHONE)], T, NET)
+        store.seen([found(A)], T + 300, NET)
+        store.seen([found(A), found(B)], T + 600, NET)                              # B joins as the phone leaves
+        self.assertEqual([(at, what) for at, _, what in store.events], [(T, "left"), (T + 600, "joined")])
+
+    def test_a_day_of_a_phone_that_skips_every_third_scan(self):
+        """Presence and events agree: one stay while it sleeps, and a real trip out from 12:00 to 14:00 shows
+        as "left" at the last scan that saw it and "back" at the first scan after."""
+        store, scan = self.store(), 300
+        store.seen([found(A), found(PHONE)], T, NET)
+        times = [T + n * scan for n in range(1, 24 * 12)]
+        for n, now in enumerate(times, 1):
+            out = T + 12 * 3600 <= now < T + 14 * 3600
+            store.seen([found(A)] if out or n % 3 == 0 else [found(A), found(PHONE)], now, NET)
+        seen_at = [T] + [now for n, now in enumerate(times, 1) if not (T + 12 * 3600 <= now < T + 14 * 3600) and n % 3]
+        before = max(at for at in seen_at if at < T + 12 * 3600)
+        after = min(at for at in seen_at if at >= T + 14 * 3600)
+        self.assertEqual([(at, what) for at, key, what in store.events if key == PHONE], [(before, "left"), (after, "back")])
+        self.assertEqual(store.get(PHONE)["sessions"], [[T, before], [after, seen_at[-1]]])
+
+    def test_old_and_hand_edited_files(self):
+        path = support.SANDBOX / f"store-{self.id()}.json"
+        for value, gone in ((20, 20), (7, 10), ("30", 10), (10.0, 10)):
+            path.write_text(json.dumps({"settings": {"gone": value}}), encoding="utf-8")
+            self.assertEqual(Store(path).load().settings["gone"], gone, value)
+
+    def test_devices_in_grace_are_not_dropped(self):
+        store = self.store()
+        store.seen([found(A), found(PHONE)], T, NET)
+        store.seen([found(A)], T + 300, NET)
+        self.assertFalse(Store._expired(store.get(PHONE), T + 2 * DAY, 30 * DAY))
+
+
 class Pruning(unittest.TestCase):
     def scan_days(self, store, macs, days, start=T):
         """One scan a day, `days` days in a row, with these devices present."""
@@ -244,7 +343,7 @@ class Changes(unittest.TestCase):
         store.seen([found(A), found(PHONE)], T + 60, NET)
         self.assertEqual(store.devices[PHONE]["dhcp"], "Sams-Pixel")
         store.seen([found(A)], T + 120, NET)
-        self.assertFalse(store.heard(PHONE, "Sams-Pixel", ""))   # it left: coming back is news
+        self.assertFalse(store.heard(PHONE, "Sams-Pixel", ""))   # missing from the last scan: coming back is news
         self.assertNotIn("os", store.devices[PHONE])
         for n in range(70):                                            # strangers that never show up are not kept forever
             store.heard(f"02:00:00:00:00:{n:02x}", "x", "")
@@ -261,12 +360,14 @@ class Changes(unittest.TestCase):
 
     def test_configure_accepts_only_the_offered_choices(self):
         store = Store(None)
-        for bad in ({"every": 7}, {"every": "60"}, {"every": True}, {"keep": 99}, {"keep": 7.0}, {"new_net": True}, {"new_net": ["on"]}):
+        for bad in ({"every": 7}, {"every": "60"}, {"every": True}, {"keep": 99}, {"keep": 7.0}, {"new_net": True}, {"new_net": ["on"]},
+                    {"gone": 7}, {"gone": "10"}, {"gone": 20.0}):
             store.configure(bad)
-        self.assertEqual(store.settings, {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask", **UPDATES})
-        store.configure({"every": 300, "notify": 1, "keep": 7})
+        self.assertEqual(store.settings, {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask",
+                                          "gone": 10, **UPDATES})
+        store.configure({"every": 300, "notify": 1, "keep": 7, "gone": 20})
         self.assertEqual(store.settings, {"every": 300, "notify": True, "keep": 7, "asked": True, "new_net": "ask",   # a choice answers the offer
-                                          "internet": "", **UPDATES})
+                                          "internet": "", "gone": 20, **UPDATES})
 
     def test_internet_target(self):
         for value, target in (("", ""), ("off", ""), (" Cloudflare ", "1.1.1.1"), ("google", "8.8.8.8"), ("9.9.9.9", "9.9.9.9")):
@@ -303,6 +404,7 @@ class Changes(unittest.TestCase):
         store.seen([found(A)], T, NET)
         store.seen([found(A), found(B, host="tv.lan")], T + 60, NET)
         store.seen([found(A)], T + 120, NET)
+        store.seen([found(A)], T + 60 + GONE, NET)
         self.assertEqual([(e["what"], e["name"]) for e in store.recent()], [("left", "tv"), ("joined", "tv")])
 
     def test_get_is_a_copy(self):
@@ -318,6 +420,7 @@ class Clearing(unittest.TestCase):
         store.seen([found(A), found(B)], T, NET)
         store.seen([found(A), found(B), found(PHONE)], T + 60, NET)
         store.seen([found(A)], T + 120, NET)
+        store.seen([found(A)], T + 60 + GONE, NET)                           # B and the phone left
         store.update(A, {"label": "NAS"})
         store.configure({"keep": 7})
         return store
@@ -366,7 +469,8 @@ class File(unittest.TestCase):
         store.configure({"every": 300, "keep": 99, "theme": "dark", "new_net": "off"})
         again = Store(self.path).load()
         self.assertEqual(again.devices["k"]["label"], "NAS")
-        self.assertEqual(again.settings, {"every": 300, "notify": False, "keep": 30, "asked": True, "internet": "", "new_net": "off", **UPDATES})
+        self.assertEqual(again.settings, {"every": 300, "notify": False, "keep": 30, "asked": True, "internet": "", "new_net": "off",
+                                          "gone": 10, **UPDATES})
         self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["version"], 2)
         again.seen([found(A)], T, NET)                                       # the first scan takes them in
         self.assertEqual(again.devices["k"]["label"], "NAS")

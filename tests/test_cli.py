@@ -1,18 +1,21 @@
 # ClarityNet by LucidaraSoft (https://lucidarasoft.com)
 # Author: Oshan Pitigala
 # SPDX-License-Identifier: Apache-2.0
-"""cli.py: options, --startup, --save, one copy at a time, ports, and a full start and stop."""
+"""cli.py: options, --startup, --save, one copy at a time, ports, server mode, and a full start and stop."""
 
 import argparse
 import contextlib
 import io
 import json
+import os
+import signal
 import socket
 import subprocess
 import sys
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest import mock
@@ -157,7 +160,7 @@ class Ports(unittest.TestCase):
         port, nobody = self.serve(), support.free_port()
         self.assertEqual(cli.find_running(port), port)
         self.assertIsNone(cli.find_running(nobody))                   # nothing there, nothing written down
-        cli.remember_port(port)                                         # it moved: the usual port was busy
+        cli.remember_port(port, "key")                                  # it moved: the usual port was busy
         self.assertEqual(cli.find_running(nobody), port)
 
     def test_demo_copy_does_not_count(self):
@@ -173,7 +176,7 @@ class StartAndStop(unittest.TestCase):
         out = io.StringIO()
 
         def main():
-            with args_for(*argv, "--no-browser"), contextlib.redirect_stdout(out):
+            with args_for(*argv), contextlib.redirect_stdout(out):
                 cli.main()
         thread = threading.Thread(target=main, daemon=True)
         thread.start()
@@ -193,24 +196,102 @@ class StartAndStop(unittest.TestCase):
 
     def setUp(self):
         self.running = running_file(self)
+        self.store_file = support.SANDBOX / f"devices-{self.id()}.json"
+        self.tray, self.browser = mock.Mock(), mock.Mock()
+        self.signals = {}
         for patch in (mock.patch.object(cli, "find_running", return_value=None), mock.patch.object(Scanner, "start"),
                       mock.patch.object(Scanner, "schedule"), mock.patch.object(Scanner, "listen"),   # no real port 67
-                      mock.patch.object(cli.Tray, "start"), mock.patch.object(cli.Tray, "stop")):        # no real icon
+                      mock.patch.object(cli, "Tray", self.tray), mock.patch.object(cli.webbrowser, "open", self.browser),
+                      mock.patch.object(cli, "STORE_FILE", self.store_file),
+                      mock.patch.object(cli.signal, "signal", side_effect=self.signals.__setitem__)):   # the main thread's only
             patch.start()
             self.addCleanup(patch.stop)
 
+    def state(self, port):
+        return cli.call(port, "/api/state")
+
+    def stop_with(self, name, thread):
+        """Send a signal the way the system would: through the handler cli.main installed (after "Dashboard:")."""
+        for _ in range(100):
+            if self.signals:
+                break
+            time.sleep(0.02)
+        number = getattr(signal, name)
+        self.signals[number](number, None)
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+
     def test_no_update_check_reaches_the_updater(self):
         with mock.patch.dict(cli.os.environ, {"CLARITYNET_UPDATES": "off"}), mock.patch.object(cli, "Updater", wraps=cli.Updater) as made:
-            port, _, thread = self.run_main("--no-update-check", "--port", str(support.free_port()))
+            port, _, thread = self.run_main("--no-update-check", "--no-browser", "--port", str(support.free_port()))
             self.quit(port, thread)
         self.assertEqual(made.call_args[1]["checks"], False)
         self.assertEqual(made.call_args[1]["locked"], False)
 
     def test_serves_writes_down_its_port_and_cleans_up(self):
-        port, _, thread = self.run_main("--port", str(support.free_port()))
-        self.assertEqual(json.loads(self.running.read_text(encoding="utf-8")), {"port": port})
+        port, _, thread = self.run_main("--no-browser", "--port", str(support.free_port()))
+        written = json.loads(self.running.read_text(encoding="utf-8"))
+        self.assertEqual((written["port"], len(written["key"]) >= 40), (port, True))
+        if os.name == "posix":
+            self.assertEqual(self.running.stat().st_mode & 0o777, 0o600)          # only this user reads the key
         self.quit(port, thread)
         self.assertFalse(self.running.exists())
+
+    def test_desktop_start_is_unchanged(self):
+        port, _, thread = self.run_main("--port", str(support.free_port()))
+        self.tray.return_value.start.assert_called_once_with()                    # the tray icon
+        for _ in range(40):                                                       # and the page, half a second later
+            if self.browser.called:
+                break
+            time.sleep(0.05)
+        self.browser.assert_called_once_with(f"http://127.0.0.1:{port}/")
+        self.assertEqual(self.signals, {})                                        # Ctrl+C works as it always did
+        state = self.state(port)
+        self.assertEqual((state["server"], "listen" in state, state["settings"]["every"]), (False, False, 0))
+        self.quit(port, thread)
+        self.tray.return_value.stop.assert_called_once_with()
+
+    def test_server_has_no_tray_or_browser_and_scans_every_5_minutes(self):
+        port, out, thread = self.run_main("--server", "--port", str(support.free_port()))
+        self.tray.assert_not_called()
+        time.sleep(0.6)
+        self.browser.assert_not_called()
+        state = self.state(port)
+        self.assertEqual((state["server"], state["listen"], state["startup"]), (True, f"http://127.0.0.1:{port}/", None))
+        self.assertEqual(state["settings"]["every"], 300)
+        self.assertEqual(json.loads(self.store_file.read_text(encoding="utf-8"))["settings"]["every"], 300)   # remembered
+        self.assertIn("Server mode: a scan every 5 min", out.getvalue())
+        refused = urllib.request.Request(f"http://127.0.0.1:{port}/api/quit", data=b"{}",
+                                         headers={"X-ClarityNet": "1", "Content-Type": "application/json"})
+        with self.assertRaises(urllib.error.HTTPError) as answer:                 # the page can't stop a server
+            urllib.request.urlopen(refused, timeout=5)
+        self.assertEqual(answer.exception.code, 403)
+        answer.exception.close()
+        self.assertIsNotNone(cli.call(port, "/api/quit", {}))                     # the command line on this computer can
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertFalse(self.running.exists())
+        self.assertIn("Stopped, data saved.", out.getvalue())
+
+    def test_server_keeps_a_chosen_interval(self):
+        self.store_file.write_text(json.dumps({"settings": {"every": 900}}), encoding="utf-8")
+        port, _, thread = self.run_main("--server", "--port", str(support.free_port()))
+        self.assertEqual(self.state(port)["settings"]["every"], 900)
+        cli.call(port, "/api/quit", {})
+        thread.join(10)
+
+    def test_server_stops_cleanly_on_a_signal(self):
+        port, out, thread = self.run_main("--server", "--demo", "--port", str(support.free_port()))
+        self.stop_with("SIGTERM", thread)                                       # what Docker and systemd send
+        self.assertEqual(set(self.signals), {getattr(signal, name) for name in ("SIGTERM", "SIGINT", "SIGBREAK") if hasattr(signal, name)})
+        self.assertFalse(port_open(port))
+        self.assertIn("Stopped, data saved.", out.getvalue())
+
+    def test_server_demo_works(self):
+        port, _, thread = self.run_main("--server", "--demo", "--port", str(support.free_port()))
+        state = self.state(port)
+        self.assertEqual((state["server"], state["demo"], state["settings"]["every"]), (True, True, 300))
+        self.stop_with("SIGINT", thread)                                        # Ctrl+C
 
     def test_busy_port_moves_and_says_so(self):
         other = socket.socket()
@@ -228,6 +309,70 @@ class StartAndStop(unittest.TestCase):
         self.assertFalse(self.running.exists())
         self.quit(port, thread)
 
+
+
+def port_open(port):
+    with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), timeout=0.5):
+        return True
+    return False
+
+
+class ServerOptions(unittest.TestCase):
+    def test_options_that_dont_go_with_server_exit_2(self):
+        for argv, message in ((("--every", "0"), "Pick 1, 5 or 15 in server mode."), (("--save", "x.html"), "--save doesn't work with --server."),
+                              (("--startup", "on"), "--startup doesn't work"), (("--update",), "--update doesn't work")):
+            with args_for("--server", *argv), contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stop:
+                cli.main()
+            self.assertEqual(stop.exception.code, 2, argv)
+            self.assertIn(message, err.getvalue())
+
+    def test_second_server_prints_the_running_address(self):
+        with args_for("--server"), mock.patch.object(cli, "find_running", return_value=8765), \
+                mock.patch.object(cli.webbrowser, "open") as browser, contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.main()                                                          # returns: exit code 0
+        browser.assert_not_called()
+        self.assertIn("already running: http://127.0.0.1:8765/", out.getvalue())
+
+    def test_the_key_goes_only_to_the_copy_that_wrote_it(self):
+        running_file(self)
+        cli.remember_port(8765, "secret")
+        sent = []
+        with mock.patch.object(cli.urllib.request, "urlopen", side_effect=lambda request, timeout: sent.append(request) or io.BytesIO(b"{}")):
+            cli.call(8765, "/api/quit", {})
+            cli.call(9000, "/api/state")
+        self.assertEqual([request.get_header("X-claritynet-key") for request in sent], ["secret", None])
+
+    @unittest.skipUnless(os.name == "posix", "SIGTERM is how Docker and systemd stop a program on Linux and macOS")
+    def test_sigterm_saves_and_exits_0(self):
+        """A real child process: a server (scans faked) gets SIGTERM, writes devices.json and running.json goes."""
+        home = support.SANDBOX / f"child-{self.id()}"
+        env = dict(os.environ, **{name: str(home / name.lower()) for name in ("LOCALAPPDATA", "XDG_CACHE_HOME", "HOME", "USERPROFILE")})
+        code = (f"import sys; sys.path.insert(0, {str(Path(cli.__file__).parents[1])!r})\n"
+                "from unittest import mock\n"
+                "from claritynet import cli, scanner\n"
+                "def scan(self):\n"
+                "    self.network = {'cidr': '192.168.1.0/24', 'id': '00:04:0e:5a:1c:90', 'router': '00:04:0e:5a:1c:90'}\n"
+                "    return [{'ip': '192.168.1.9', 'mac': '00:11:32:d4:90:6a', 'host': 'nas.lan', 'vendor': '', 'ms': 1.0, 'ttl': 64,\n"
+                "             'via': 'ping', 'responding': True, 'ports': [], 'self': False, 'gateway': False, 'link': ''}]\n"
+                "mock.patch.object(scanner.Scanner, '_scan', scan).start()\n"
+                "mock.patch.object(scanner.Scanner, 'listen').start()\n"
+                "mock.patch.object(scanner.Scanner, 'plan_checks').start()\n"
+                f"sys.argv = ['claritynet', '--server', '--no-update-check', '--port', '{support.free_port()}']\n"
+                "cli.main()\n")
+        child = subprocess.Popen([sys.executable, "-c", code], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(child.kill)
+        lines = []
+        for line in child.stdout:
+            lines.append(line)
+            if "Scan done:" in line:
+                break
+        self.assertIn("Scan done: 1 device, 0 new", "".join(lines))
+        data = home / ("xdg_cache_home" if sys.platform != "darwin" else "home/Library/Caches") / "claritynet"
+        self.assertTrue((data / "running.json").exists())
+        child.send_signal(signal.SIGTERM)
+        self.assertEqual(child.wait(5), 0)
+        self.assertIn("00:11:32:d4:90:6a", (data / "devices.json").read_text(encoding="utf-8"))
+        self.assertFalse((data / "running.json").exists())
 
 
 class UpdateCommands(unittest.TestCase):

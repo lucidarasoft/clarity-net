@@ -74,7 +74,7 @@ def describe(device, rec=None):
                 kind=chosen or guess, kind_auto=guess, kind_user=chosen,
                 link=link_user or link_auto, link_auto=link_auto, link_user=link_user,
                 name=name, named=bool(label or host), known=known, new=bool(rec.get("new")) and not known,
-                joined=bool(device.get("joined")), away=bool(device.get("away")),
+                joined=bool(device.get("joined")), away=bool(device.get("away")), missing=bool(device.get("missing")),
                 note=rec.get("note", ""), watch=bool(rec.get("watch")), group=rec.get("group", ""),
                 sessions=rec.get("sessions", []),
                 first_seen=rec.get("first_seen"), last_seen=rec.get("last_seen"), history=rec.get("history", []),
@@ -83,8 +83,9 @@ def describe(device, rec=None):
                 web=next((url.format(device["ip"]) for port, url in WEB_PAGES if port in ports), ""))
 
 
-def away_device(rec):
-    """A device from the store that wasn't found this time, shaped like a scan result."""
+def away_device(rec, missing=False):
+    """A device from the store that wasn't found this time, shaped like a scan result. `missing`: not gone yet,
+    only missing from the last scans (see Store.seen), so it is listed with the devices that are here."""
     return {"ip": rec.get("ip", ""), "mac": rec.get("mac", ""), "host": rec.get("host", ""), "vendor": rec.get("vendor", ""),
-            "model": rec.get("model", ""),
-            "ms": None, "ttl": 0, "via": "", "responding": False, "ports": [], "self": False, "gateway": False, "away": True}
+            "model": rec.get("model", ""), "ms": None, "ttl": 0, "via": "", "responding": False, "ports": [],
+            "self": False, "gateway": False, "away": not missing, "missing": missing}

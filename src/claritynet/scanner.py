@@ -76,8 +76,9 @@ def find_network(chosen=None):
 class Scanner:
     """Runs scans in the background and keeps the latest result for the dashboard."""
 
-    def __init__(self, subnet=None, demo=False, on_done=None, store=None, updater=None):
+    def __init__(self, subnet=None, demo=False, on_done=None, store=None, updater=None, server=False):
         self.subnet, self.demo, self.on_done, self.updater = subnet, demo, on_done, updater
+        self.server, self.address = server, ""                    # server mode (--server), and the address it listens on
         self.store = store or Store(None)
         self.lock = threading.Lock()
         self.workers = worker_count()
@@ -247,8 +248,8 @@ class Scanner:
                 self.checking.pop(key, None)
 
     def _alert(self, fresh):
-        """Desktop notifications for new devices and for devices someone chose to watch."""
-        if self.demo or not self.store.settings.get("notify") or not self.store.alerts_on():
+        """Desktop notifications for new devices and for devices someone chose to watch (never on a server)."""
+        if self.demo or self.server or not self.store.settings.get("notify") or not self.store.alerts_on():
             return
         joined = [self.store.name(key) for _, key, what in fresh if what == "joined"]
         if joined:
@@ -285,7 +286,7 @@ class Scanner:
                                 checking=self.checking.get(device["mac"] or device["ip"])) for device in self.devices]
                 if self.finished:
                     present = {device["key"] for device in devices}
-                    devices += [describe(away_device(rec), rec) for _, rec in store.away(present, time.time())]
+                    devices += [describe(away_device(rec, bool(rec.get("missed"))), rec) for _, rec in store.away(present, time.time())]
             internet, target = dict(self.internet), store.settings["internet"]
             if internet["target"] != target:      # the check was turned off or changed since the last scan
                 internet.update(target=target, ms=None)
@@ -293,11 +294,12 @@ class Scanner:
                 "scanning": self.scanning, "progress": round(self.progress, 3), "phase": self.phase,
                 "scan": self.scans, "finished": self.finished, "error": self.error,
                 "network": dict(self.network), "internet": internet, "vendors": bool(VENDORS) or self.demo, "demo": self.demo, "hearing": self.hearing, "started": self.started,
+                "server": self.server, **({"listen": self.address} if self.server else {}),
                 "find": None if self.finding is None else {k: list(v) if isinstance(v, list) else v for k, v in self.finding.items()},
                 "kinds": list(KIND_NAMES), "devices": devices, "events": store.recent() if viewing == here else [],
                 "networks": store.networks_list(), "viewing": viewing, "watched": store.watched(viewing),
                 "settings": dict(store.settings), "platform": SYSTEM,
-                "startup": None if self.demo else startup_enabled(), "data": store.facts(),
+                "startup": None if self.demo or self.server else startup_enabled(), "data": store.facts(),
                 "version": self.updater.shown_version if self.updater else __version__,
                 "build": __build__,                                   # saved reports record which build made them
                 **({"update": self.updater.state()} if self.updater else {}),
