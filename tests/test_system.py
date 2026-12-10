@@ -44,6 +44,15 @@ class Addresses(unittest.TestCase):
         self.assertEqual(system.mask_to_prefix("255.255.252.0"), 22)
         self.assertEqual(system.mask_to_prefix("255.255.255.0"), 24)
 
+    def test_local_addresses(self):
+        """Private IPv4 addresses only, the one in use first; no loopback (a Raspberry Pi's name gives 127.0.1.1),
+        link-local or VPN range."""
+        found = [(socket.AF_INET, 1, 6, "", (ip, 0)) for ip in ("172.17.0.1", "127.0.1.1", "169.254.3.4", "100.101.102.103", "10.0.0.9", "8.8.4.4")]
+        with mock.patch.object(system.socket, "getaddrinfo", return_value=found), mock.patch.object(system, "local_ip", return_value="192.168.1.20"):
+            self.assertEqual(system.local_addresses(), ["192.168.1.20", "10.0.0.9", "172.17.0.1"])
+        with mock.patch.object(system.socket, "getaddrinfo", side_effect=socket.gaierror), mock.patch.object(system, "local_ip", return_value=None):
+            self.assertEqual(system.local_addresses(), [])                       # offline, and the name doesn't resolve
+
 
 class Online(unittest.TestCase):
     def test_parse_online(self):

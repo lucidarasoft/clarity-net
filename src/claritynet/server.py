@@ -14,8 +14,10 @@ import random
 import re
 import secrets
 import socket
+import socketserver
 import threading
 import time
+from collections import OrderedDict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -25,7 +27,7 @@ from . import auth as signin
 from .actions import desktop_notify, open_on_computer, probe, set_startup, wake
 from .log import log, plain
 from .store import CLEAN
-from .system import ScanError
+from .system import ScanError, local_addresses
 from .vendors import download_vendors
 
 WEB = Path(__file__).with_name("web")
@@ -34,15 +36,25 @@ JS_FILES = ("signin.js", "core.js", "bar.js", "list.js", "views.js", "detail.js"
 AUTH_CSS, AUTH_JS = ("base.css", "auth.css"), ("signin.js", "auth.js")         # the setup and sign-in page (server mode)
 PAGES = ("/", "/index.html")
 OPEN = ("/api/setup", "/api/login", "/api/logout")  # server mode: the only routes that need no session
+OWNER = OPEN + ("/api/password", "/api/passphrase", "/api/sessions", "/api/sessions/end")   # server mode only
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 MAX_BODY = 16 * 1024                              # the biggest request the dashboard sends is far smaller
 MAX_READ = 1024 * 1024                            # bigger bodies are still read (and refused with 413), up to this
-LIVE_ONLY = ("update", "server", "listen", "env")   # state a saved report leaves out
+LIVE_ONLY = ("update", "server", "listen", "addresses", "env")   # state a saved report leaves out
+HOME = tuple(ipaddress.ip_network(net) for net in (          # server mode answers these sources (--allow-from replaces it)
+    "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10",
+    "::1/128", "fc00::/7", "fe80::/10"))
+LOCAL_NAMES = frozenset(("localhost", "127.0.0.1", "::1"))
+UNKNOWN_HOST = "Unknown address. Start ClarityNet with --host-name <name> to allow it."
+NOT_ALLOWED = "Not allowed. ClarityNet answers only devices on your home network."
+REFUSED_LOG_EVERY, MOST_REFUSED = 3600, 1000      # a refused address is logged once an hour; this many are remembered
 
 
-def security_headers(nonce=None):
+def security_headers(nonce=None, trusted=True):
     """Headers on every answer. The CSP lets only scripts with this page's nonce run (none on other answers), so a
-    device name that holds code can never run it; styles may be inline (the page sets some in style attributes)."""
+    device name that holds code can never run it; styles may be inline (the page sets some in style attributes).
+    `trusted`: the page is opened as localhost (or over HTTPS later). Elsewhere browsers ignore the opener policy
+    and print an error about it, so it is left out there."""
     script = f"'nonce-{nonce}'" if nonce else "'none'"
     return (
         ("Content-Security-Policy", f"default-src 'none'; script-src {script}; style-src 'self' 'unsafe-inline'; "
@@ -51,7 +63,7 @@ def security_headers(nonce=None):
         ("X-Content-Type-Options", "nosniff"),
         ("Referrer-Policy", "no-referrer"),
         ("X-Frame-Options", "DENY"),
-        ("Cross-Origin-Opener-Policy", "same-origin"),
+        *((("Cross-Origin-Opener-Policy", "same-origin"),) if trusted else ()),
         ("Cross-Origin-Resource-Policy", "same-origin"),
         ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
         ("Cache-Control", "no-store"),
@@ -118,6 +130,28 @@ def valid_key(key):
     return isinstance(key, str) and 0 < len(key) <= 64
 
 
+def plain_ip(text):
+    """An address as it is compared and shown: no zone (%eth0), and an IPv4 address that came over IPv6
+    (::ffff:192.168.1.5, when listening on ::) as IPv4. None when the text is no address."""
+    try:
+        ip = ipaddress.ip_address(str(text).split("%", 1)[0])
+    except ValueError:
+        return None
+    return (ip.ipv4_mapped or ip) if ip.version == 6 else ip
+
+
+def host_name(header):
+    """The name or address in a Host header: lower case, without the port, brackets, zone or final dot."""
+    host = (header or "").strip().lower()
+    if host.startswith("["):
+        host = host[1:].split("]", 1)[0]
+    elif host.count(":") == 1:
+        host = host.split(":", 1)[0]
+    host = host.rstrip(".")
+    ip = plain_ip(host)
+    return str(ip) if ip else host
+
+
 class Handler(BaseHTTPRequestHandler):
     """The dashboard's API. The running Scanner is `server.scanner` (see DashboardServer)."""
     server_version = "claritynet"
@@ -173,12 +207,36 @@ class Handler(BaseHTTPRequestHandler):
         net = self.headers.get("X-ClarityNet-Net") or ""
         return net if valid_key(net) else ""
 
-    def local_only(self, api=False):
-        """Only this computer's own browser may talk to the scanner: the page must be opened as
-        127.0.0.1 or localhost, and data requests must carry the header the dashboard sends
-        (which other websites cannot add) and come from this page (same_origin)."""
-        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
-        return host in ("127.0.0.1", "localhost") and (not api or self.headers.get("X-ClarityNet") == "1" and self.same_origin())
+    def parse_request(self):
+        """Before any route, on every path: the source address (server mode: home networks or --allow-from, this
+        computer always; desktop mode: this computer only), then the Host header (host_ok). Refused: a short plain
+        text answer (403 or 400), and the connection closes."""
+        if not super().parse_request():
+            return False
+        self.cookies, self.nonce = [], None       # this request's own (a connection can carry several)
+        allowed = self.server.allowed(self.client_ip())
+        if allowed and self.host_ok():
+            return True
+        self.read_body()
+        self.close_connection = True
+        if allowed:
+            self.reply(400, UNKNOWN_HOST + "\n", "text/plain")
+        else:
+            self.server.refused(self.client_ip())
+            self.reply(403, NOT_ALLOWED + "\n", "text/plain")
+        return False
+
+    def host_ok(self):
+        """The page was opened by a name this server knows (an exact list, so another website's name that points
+        here, DNS rebinding, gets nothing): localhost, the server's names and --host-name names, or the very address
+        the browser connected to."""
+        host = host_name(self.headers.get("Host"))
+        return host in self.server.names or host == str(plain_ip(self.connection.getsockname()[0]))
+
+    def api_ok(self):
+        """A data request carries the header the dashboard sends (which other websites cannot add) and comes from
+        this page (same_origin)."""
+        return self.headers.get("X-ClarityNet") == "1" and self.same_origin()
 
     def same_origin(self):
         """The page that sent this request, when the browser names it (Origin, else Referer), is this server, by the
@@ -225,9 +283,14 @@ class Handler(BaseHTTPRequestHandler):
         rec = {} if found or not valid_key(key) else self.scanner.store.get(key)
         return found or (rec.get("ip", "") if rec.get("missed") else "")
 
+    def client_ip(self):
+        """Where the request comes from (see plain_ip)."""
+        return plain_ip(self.client_address[0])
+
     def loopback(self):
         """The request comes from this computer itself."""
-        return ipaddress.ip_address(self.client_address[0]).is_loopback
+        ip = self.client_ip()
+        return bool(ip) and ip.is_loopback
 
     def from_command_line(self):
         """The request comes from the command line on this computer (`claritynet --quit`, a second start): a
@@ -242,17 +305,22 @@ class Handler(BaseHTTPRequestHandler):
         auth = self.server.auth
         if not auth or self.from_command_line():
             return True
-        token = signin.cookie_value(self.headers.get("Cookie"))
-        session = auth.sessions.check(token)
+        token = self.token()
+        session = auth.check(token)
         if session and session["renew"]:
             self.send_cookie(token, session["max_age"])
         return bool(session)
+
+    def token(self):
+        """This browser's session ID (the cookie value), or ''."""
+        return signin.cookie_value(self.headers.get("Cookie"))
 
     def send_cookie(self, token, max_age=None):
         self.cookies.append(signin.cookie(token, max_age))
 
     def end_headers(self):
-        for name, value in security_headers(self.nonce):
+        trusted = not hasattr(self, "headers") or host_name(self.headers.get("Host")) in LOCAL_NAMES
+        for name, value in security_headers(self.nonce, trusted):
             self.send_header(name, value)
         for value in self.cookies:
             self.send_header("Set-Cookie", value)
@@ -291,11 +359,10 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(405, json.dumps({"error": "Not allowed"}), headers=[("Allow", "GET, HEAD, POST")])
 
     def do_GET(self):
-        self.cookies = []
         api = self.path in ("/api/state", "/api/export")
         if self.path.split("?", 1)[0] == "/healthz":
             self.health()
-        elif not (self.path in PAGES and self.local_only() or api and self.local_only(api=True)):
+        elif not (self.path in PAGES or api and self.api_ok()):
             self.send_json(404, {"error": "Not found"})
         elif not self.signed_in():
             if api:
@@ -313,14 +380,13 @@ class Handler(BaseHTTPRequestHandler):
         """Run the action for the path. It returns the answer, or None to answer with the new state.
         ValueError means a bad request (400); ScanError and OSError carry a message for the person (500)."""
         self.read_body()
-        self.cookies = []
-        if not self.local_only(api=True):
+        if not self.api_ok():
             self.send_json(403, {"error": "Not allowed"})
             return
         if self.too_big:
             self.send_json(413, {"error": "That request is too big."})
             return
-        if self.path in OPEN and not self.server.auth:          # desktop mode has no sign-in
+        if self.path in OWNER and not self.server.auth:         # desktop mode has no sign-in
             self.send_json(404, {"error": "Not found"})
             return
         if self.path not in OPEN and not self.signed_in():
@@ -476,24 +542,60 @@ class Handler(BaseHTTPRequestHandler):
         code = data.get("code", "")
         if not isinstance(code, str):
             raise ValueError
-        token = self.server.auth.setup(self.password_in(data), code, self.client_address[0], self.loopback())
+        token = self.server.auth.setup(self.password_in(data), code, str(self.client_ip()), self.loopback(), self.device())
         self.send_cookie(token, signin.KEEP_IDLE)
         return {"ok": True}
+
+    def device(self):
+        return signin.device_name(self.headers.get("User-Agent"))
 
     def sign_in(self):
         """{"password", "keep"}: a new session (a new ID every time; the one this browser had ends)."""
         data = self.body()
         keep = data.get("keep", True) is not False
-        token = self.server.auth.login(self.password_in(data), keep, self.client_address[0])
-        self.server.auth.sessions.end(signin.cookie_value(self.headers.get("Cookie")))
+        token = self.server.auth.login(self.password_in(data), keep, str(self.client_ip()), self.device())
+        self.server.auth.sessions.end(self.token())
         self.send_cookie(token, signin.KEEP_IDLE if keep else None)
         return {"ok": True}
 
     def sign_out(self):
         """This browser only: its session ends and its cookie is deleted."""
-        self.server.auth.sessions.end(signin.cookie_value(self.headers.get("Cookie")))
+        self.server.auth.sessions.end(self.token())
         self.send_cookie("", 0)
         return {"ok": True}
+
+    def change_password(self):
+        """Settings > Security: {"current", "new"}. Every other device is signed out; this one gets a new session."""
+        data = self.body()
+        current, new = data.get("current"), data.get("new")
+        if not (isinstance(current, str) and current and isinstance(new, str) and new):
+            raise ValueError
+        token, keep = self.server.auth.change(current, new, self.token(), str(self.client_ip()))
+        self.send_cookie(token, signin.KEEP_IDLE if keep else None)
+        return {"ok": True}
+
+    def passphrase(self):
+        """Four random words for a new password (the page has no word list of its own)."""
+        return {"passphrase": "-".join(secrets.choice(words()) for _ in range(4))}
+
+    def sessions(self):
+        """Settings > Security: where the owner is signed in (public ids only, never a session ID)."""
+        return {"sessions": self.server.auth.sessions.public(self.token())}
+
+    def end_sessions(self):
+        """{"id"}: sign out that session; {"others": true}: every one but this. Ending its own, this browser's
+        cookie goes too (the page then shows the sign-in card). Returns the sessions left."""
+        data, sessions = self.body(), self.server.auth.sessions
+        if data.get("others") is True:
+            sessions.end_others(self.token())
+        elif valid_key(data.get("id")):
+            sessions.end_id(data["id"])
+        else:
+            raise ValueError
+        left = sessions.public(self.token())
+        if not any(row["current"] for row in left):
+            self.send_cookie("", 0)
+        return {"sessions": left}
 
     UNREADABLE = "That request could not be read."
     def update(self):
@@ -521,6 +623,10 @@ class Handler(BaseHTTPRequestHandler):
         "/api/setup": (owner_setup, UNREADABLE),
         "/api/login": (sign_in, "Type your password."),
         "/api/logout": (sign_out, UNREADABLE),
+        "/api/password": (change_password, "Type your current password and a new one."),
+        "/api/passphrase": (passphrase, UNREADABLE),
+        "/api/sessions": (sessions, UNREADABLE),
+        "/api/sessions/end": (end_sessions, UNREADABLE),
     }
 
 
@@ -534,10 +640,12 @@ def port_answers(port):
 
 
 class DashboardServer(ThreadingHTTPServer):
-    """The dashboard's web server, for this computer only. `scanner` is the running Scanner;
-    `asked_port` is the port the person chose (--port), even when another program had it; `key` the secret
-    the command line on this computer sends (running.json); `auth` the owner password and sessions (server
-    mode), or None (desktop mode: no sign-in).
+    """The dashboard's web server. `scanner` is the running Scanner; `asked_port` is the port the person chose
+    (--port), even when another program had it; `key` the secret the command line on this computer sends
+    (running.json); `auth` the owner password and sessions (server mode), or None (desktop mode: no sign-in).
+    `listen`: the address to listen on; anything but this computer's own needs `auth` (never on the network
+    without sign-in). `allow`: the networks it answers (None: home networks in server mode, else this computer
+    only; this computer always); `names`: more names it may be opened by (--host-name).
     Raises OSError when another program has the port. Binding alone can't tell: Windows (and macOS
     with SO_REUSEADDR) let 127.0.0.1:port bind next to a program listening on 0.0.0.0:port, and
     would then take its traffic. So first knock on the port; on Windows also hold it exclusively,
@@ -546,11 +654,49 @@ class DashboardServer(ThreadingHTTPServer):
     MOST_OPEN, SLOT_WAIT = 64, 5                  # connections at once (a thread each); one more waits this long
     request_queue_size = 16                       # connections the system holds while all slots are taken
 
-    def __init__(self, port, scanner, asked_port=None, key="", auth=None):
+    def __init__(self, port, scanner, asked_port=None, key="", auth=None, listen="127.0.0.1", allow=None, names=()):
+        where = ipaddress.ip_address(listen)
+        if not (where.is_loopback or auth):
+            raise ValueError("ClarityNet never listens on the network without sign-in.")
         self.scanner, self.asked_port, self.key, self.auth = scanner, asked_port or port, key, auth
+        self.listen, self.host_names = listen, tuple(names)
+        self.allow = HOME if allow is None and scanner.server else tuple(allow or ())
+        me = socket.gethostname().lower()
+        self.names = LOCAL_NAMES | (frozenset((me, me.split(".")[0], me.split(".")[0] + ".local", *names)) if scanner.server else frozenset())
         self.after_change = None                  # called after each change (cli: the tray icon's counts)
         self.slots = threading.BoundedSemaphore(self.MOST_OPEN)
-        super().__init__(("127.0.0.1", port), Handler)
+        self.refused_at, self.refused_lock = OrderedDict(), threading.Lock()    # address -> when it was last logged
+        self.address_family = socket.AF_INET6 if where.version == 6 else socket.AF_INET
+        super().__init__((listen, port), Handler)
+
+    def allowed(self, ip):
+        """True when this source may be answered: this computer, or one of the allowed networks."""
+        return bool(ip) and (ip.is_loopback or any(ip in net for net in self.allow))
+
+    def refused(self, ip):
+        """Log a refused source, at most once an hour for each address."""
+        now = time.monotonic()
+        with self.refused_lock:
+            last = self.refused_at.pop(ip, None)
+            self.refused_at[ip] = now if last is None or now - last >= REFUSED_LOG_EVERY else last
+            while len(self.refused_at) > MOST_REFUSED:
+                self.refused_at.popitem(last=False)
+            if self.refused_at[ip] != now:
+                return
+        log("WARN", f"Refused {ip}: not on your home network. Start ClarityNet with --allow-from to allow it.")
+
+    def urls(self):
+        """Where to open the dashboard: the --host-name names, then (listening on every address) each private IPv4
+        address of this computer and its name.local, else the one address it listens on. Looks the addresses up
+        each time (they change with DHCP), so call it now and then, not per request."""
+        where, port = ipaddress.ip_address(self.listen), self.server_address[1]
+        hosts = list(self.host_names)
+        if where.is_unspecified:
+            hosts += local_addresses()
+            hosts.append(socket.gethostname().lower().split(".")[0] + ".local")
+        else:
+            hosts.append(str(where))
+        return [f"http://[{host}]:{port}" if ":" in host else f"http://{host}:{port}" for host in dict.fromkeys(hosts)]
 
     def process_request(self, request, client_address):
         """A thread for this connection when a slot is free (within SLOT_WAIT); else it is closed. Slow or broken
@@ -575,7 +721,13 @@ class DashboardServer(ThreadingHTTPServer):
             raise OSError(errno.EADDRINUSE, f"port {port} is in use")
         if self.exclusive:
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        super().server_bind()
+        if self.address_family == socket.AF_INET6 and self.listen == "::":
+            try:                                  # IPv4 too, where the system allows both on one socket
+                self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+            except (AttributeError, OSError):
+                pass
+        socketserver.TCPServer.server_bind(self)  # not HTTPServer's: its getfqdn() can take many seconds (macOS)
+        self.server_name, self.server_port = self.listen, self.server_address[1]
 
 
 def scan_line(scanner):

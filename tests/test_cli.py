@@ -173,8 +173,11 @@ class StartAndStop(unittest.TestCase):
     """cli.main serving for real (scans faked), then Quit from the dashboard."""
 
     def run_main(self, *argv):
-        """Start cli.main in the background; return (its port, the output so far, its thread)."""
+        """Start cli.main in the background; return (its port, the output so far, its thread). A server listens on
+        this computer only (the default, every address, would make Windows ask about its firewall)."""
         out = io.StringIO()
+        if "--server" in argv and "--listen" not in argv:
+            argv += ("--listen", "127.0.0.1")
 
         def main():
             with args_for(*argv), contextlib.redirect_stdout(out):
@@ -203,26 +206,25 @@ class StartAndStop(unittest.TestCase):
         self.running = running_file(self)
         self.store_file = support.SANDBOX / f"devices-{self.id()}.json"
         self.tray, self.browser = mock.Mock(), mock.Mock()
-        self.signals = {}
+        self.stops = []                                                         # what a signal would call
         for patch in (mock.patch.object(cli, "find_running", return_value=None), mock.patch.object(Scanner, "start"),
                       mock.patch.object(Scanner, "schedule"), mock.patch.object(Scanner, "listen"),   # no real port 67
                       mock.patch.object(cli, "Tray", self.tray), mock.patch.object(cli.webbrowser, "open", self.browser),
                       mock.patch.object(cli, "store_file", return_value=self.store_file),
-                      mock.patch.object(cli.signal, "signal", side_effect=self.signals.__setitem__)):   # the main thread's only
+                      mock.patch.object(cli, "stop_on_signals", side_effect=self.stops.append)):   # signals reach the main thread only
             patch.start()
             self.addCleanup(patch.stop)
 
     def state(self, port):
         return cli.call(port, "/api/state")
 
-    def stop_with(self, name, thread):
-        """Send a signal the way the system would: through the handler cli.main installed (after "Dashboard:")."""
+    def stop_with_a_signal(self, thread):
+        """Stop the way a signal would: through the stop cli.main gave stop_on_signals (after "Dashboard:")."""
         for _ in range(100):
-            if self.signals:
+            if self.stops:
                 break
             time.sleep(0.02)
-        number = getattr(signal, name)
-        self.signals[number](number, None)
+        self.stops[0]()
         thread.join(5)
         self.assertFalse(thread.is_alive())
 
@@ -250,7 +252,7 @@ class StartAndStop(unittest.TestCase):
                 break
             time.sleep(0.05)
         self.browser.assert_called_once_with(f"http://127.0.0.1:{port}/")
-        self.assertEqual(self.signals, {})                                        # Ctrl+C works as it always did
+        self.assertEqual(self.stops, [])                                          # Ctrl+C works as it always did
         state = self.state(port)
         self.assertEqual((state["server"], "listen" in state, state["settings"]["every"]), (False, False, 0))
         self.quit(port, thread)
@@ -287,8 +289,7 @@ class StartAndStop(unittest.TestCase):
 
     def test_server_stops_cleanly_on_a_signal(self):
         port, out, thread = self.run_main("--server", "--demo", "--port", str(support.free_port()))
-        self.stop_with("SIGTERM", thread)                                       # what Docker and systemd send
-        self.assertEqual(set(self.signals), {getattr(signal, name) for name in ("SIGTERM", "SIGINT", "SIGBREAK") if hasattr(signal, name)})
+        self.stop_with_a_signal(thread)                                         # SIGTERM from Docker and systemd
         self.assertFalse(port_open(port))
         self.assertIn("Stopped, data saved.", out.getvalue())
 
@@ -297,7 +298,7 @@ class StartAndStop(unittest.TestCase):
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as page:
             self.assertIn(b'"kind": "setup"', page.read())                       # its password lives in memory only
         self.assertIn("WARN  First start: open http://127.0.0.1:", out.getvalue())
-        self.stop_with("SIGINT", thread)                                        # Ctrl+C
+        self.stop_with_a_signal(thread)                                         # Ctrl+C
         self.assertFalse((self.data / "auth.json").exists())
 
     def test_busy_port_moves_and_says_so(self):
@@ -333,7 +334,7 @@ class StartAndStop(unittest.TestCase):
             auth.write_password(self.data / "auth.json", "plum-vivid-otter-canal")   # set up before: no setup code to show
 
         def main():
-            with args_for("--server", "--quiet", "--port", str(port)), contextlib.redirect_stdout(out):
+            with args_for("--server", "--quiet", "--listen", "127.0.0.1", "--port", str(port)), contextlib.redirect_stdout(out):
                 cli.main()
         thread = threading.Thread(target=main, daemon=True)
         thread.start()
@@ -378,15 +379,19 @@ class StartAndStop(unittest.TestCase):
         self.assertEqual([call.args[0].name for call in write.call_args_list], ["sessions.json"])   # last-used times, once at stop
 
     def test_server_log_lines(self):
-        port, out, thread = self.run_main("--server", "--port", str(support.free_port()))
+        port = support.free_port()
+        _, out, thread = self.run_main("--server", "--host-name", "nas.home", "--port", str(port))
+        state = self.state(port)
         cli.call(port, "/api/quit", {})
         thread.join(10)
         lines = out.getvalue().splitlines()
         for line in lines:
             self.assertRegex(line, r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  (INFO|WARN|ERROR)  \S")
         text = "\n".join(lines)
-        for part in (f"ClarityNet {claritynet.version_text()} started in server mode", "Data folder: ", "Dashboard: http://127.0.0.1:", "Stopped, data saved."):
-            self.assertIn(part, text)
+        for part in (f"ClarityNet {claritynet.version_text()} started in server mode", "Data folder: ",
+                     f"INFO  Dashboard: http://nas.home:{port}\n", f"INFO  Dashboard: http://127.0.0.1:{port}\n", "Stopped, data saved."):
+            self.assertIn(part, text + "\n")
+        self.assertEqual(state["addresses"], [f"http://nas.home:{port}", f"http://127.0.0.1:{port}"])     # Settings > About
 
 
 def port_open(port):
@@ -418,6 +423,16 @@ class Passwords(unittest.TestCase):
         stored = (self.data / "auth.json").read_text(encoding="utf-8")
         self.assertNotIn("plum", stored)
         self.assertTrue(auth.Auth(self.data).login("plum-vivid-otter-canal", True, "127.0.0.1"))
+
+    def test_set_password_signs_every_device_out(self):
+        owner = auth.Auth(self.data)
+        owner.set("plum-vivid-otter-canal")
+        token = owner.sessions.start(True)
+        time.sleep(0.01)
+        code, out = self.set_password("a brand new pass phrase", "a brand new pass phrase")
+        self.assertEqual(code, 0)
+        self.assertIn("Every device is signed out", out)
+        self.assertIsNone(auth.Auth(self.data).check(token))                     # at the next start, or within seconds
 
     def test_set_password_refusals_change_nothing(self):
         for typed, said in ((("plum-vivid-otter-canal", "plum-vivid-otter-cana1"), "not the same"),
@@ -506,7 +521,7 @@ class ServerOptions(unittest.TestCase):
                 "mock.patch.object(scanner.Scanner, '_scan', scan).start()\n"
                 "mock.patch.object(scanner.Scanner, 'listen').start()\n"
                 "mock.patch.object(scanner.Scanner, 'plan_checks').start()\n"
-                f"sys.argv = ['claritynet', '--server', '--no-update-check', '--port', '{support.free_port()}']\n"
+                f"sys.argv = ['claritynet', '--server', '--listen', '127.0.0.1', '--no-update-check', '--port', '{support.free_port()}']\n"
                 "cli.main()\n")
         child = subprocess.Popen([sys.executable, "-c", code], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.addCleanup(child.kill)
@@ -522,6 +537,83 @@ class ServerOptions(unittest.TestCase):
         self.assertEqual(child.wait(5), 0)
         self.assertIn("00:11:32:d4:90:6a", (data / "devices.json").read_text(encoding="utf-8"))
         self.assertFalse((data / "running.json").exists())
+
+
+class Signals(unittest.TestCase):
+    def test_handlers_are_set_only_from_the_main_thread(self):
+        """Python refuses signal handlers outside the main thread (macOS CI ran cli.main in a test thread)."""
+        stop, problems = mock.Mock(), []
+
+        def elsewhere():
+            try:
+                cli.stop_on_signals(stop)
+            except ValueError as problem:
+                problems.append(problem)
+        before = signal.getsignal(signal.SIGINT)
+        thread = threading.Thread(target=elsewhere)
+        thread.start()
+        thread.join(5)
+        self.assertEqual((problems, signal.getsignal(signal.SIGINT)), ([], before))
+        with mock.patch.object(cli.signal, "signal") as set_signal:
+            cli.stop_on_signals(stop)
+        names = [name for name in ("SIGTERM", "SIGINT", "SIGBREAK") if hasattr(signal, name)]
+        self.assertEqual([call.args[0] for call in set_signal.call_args_list], [getattr(signal, name) for name in names])
+        set_signal.call_args_list[0].args[1](signal.SIGTERM, None)
+        stop.assert_called_once_with()
+
+
+class NetworkOptions(unittest.TestCase):
+    """--listen, --allow-from and --host-name (#28), and a busy port in server mode."""
+
+    def test_types(self):
+        self.assertEqual([cli.listen_type(text) for text in ("0.0.0.0", "::", "[::1]", " 127.0.0.1 ")], ["0.0.0.0", "::", "::1", "127.0.0.1"])
+        self.assertEqual([str(net) for net in cli.ranges_type("192.168.1.7/24, 10.0.0.5,fd00::/8")], ["192.168.1.0/24", "10.0.0.5/32", "fd00::/8"])
+        self.assertEqual(cli.names_type("NAS.home., pi.local,[fe80::1],192.168.1.20"), ["nas.home", "pi.local", "fe80::1", "192.168.1.20"])
+        for kind, bad, said in ((cli.listen_type, "my-nas", "isn't an address"), (cli.ranges_type, "192.168.1.0/24,home", "'home' isn't a network range"),
+                                (cli.ranges_type, " , ", "at least one"), (cli.names_type, "http://nas.home", "Give the name only"),
+                                (cli.names_type, "nas.home:8765", "Give the name only"), (cli.names_type, "-bad-.home", "isn't a name")):
+            with self.assertRaisesRegex(argparse.ArgumentTypeError, said):
+                kind(bad)
+
+    def test_variables(self):
+        args, used = options(LISTEN="::", ALLOW_FROM="192.168.1.0/24", HOST_NAME="nas.home")
+        self.assertEqual((args.listen, [str(n) for n in args.allow_from], args.host_name, used),
+                         ("::", ["192.168.1.0/24"], ["nas.home"], ["LISTEN", "ALLOW_FROM", "HOST_NAME"]))
+
+    def test_network_options_need_server(self):
+        for argv in (("--listen", "0.0.0.0"), ("--allow-from", "192.168.1.0/24"), ("--host-name", "nas.home")):
+            with args_for(*argv), contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stop:
+                cli.main()
+            self.assertEqual(stop.exception.code, 2, argv)
+            self.assertIn(f"{argv[0]} works only with --server.", err.getvalue())
+
+    def test_server_listens_on_every_address_by_default(self):
+        args = argparse.Namespace(server=True, listen=None, allow_from=None, host_name=None, port=8765)
+        with mock.patch.object(cli, "DashboardServer") as made:
+            cli.start_server(args, "scanner", "key", "auth")
+        made.assert_called_once_with(8765, "scanner", key="key", auth="auth", listen="0.0.0.0", allow=None, names=())
+        with mock.patch.object(cli, "DashboardServer") as made:
+            cli.start_server(argparse.Namespace(server=False, port=8765), "scanner", "key", "auth")
+        made.assert_called_once_with(8765, "scanner", key="key")                  # desktop: this computer only, no sign-in
+
+    def test_busy_port_in_server_mode_exits_1(self):
+        other = socket.socket()
+        self.addCleanup(other.close)
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        busy = other.getsockname()[1]
+        args = argparse.Namespace(server=True, listen="127.0.0.1", allow_from=None, host_name=None, port=busy)
+        with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as stop:
+            cli.start_server(args, Scanner(store=Store(None), server=True), "key", auth.Auth(None))
+        self.assertEqual(stop.exception.code, 1)
+        self.assertIn(f"ERROR  Port {busy} is in use by another program. Pick another with --port.", out.getvalue())
+
+    def test_an_address_this_computer_does_not_have(self):
+        args = argparse.Namespace(server=True, listen="192.0.2.1", allow_from=None, host_name=None, port=support.free_port())
+        with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as stop:
+            cli.start_server(args, Scanner(store=Store(None), server=True), "key", auth.Auth(None))
+        self.assertEqual(stop.exception.code, 1)
+        self.assertIn("ERROR  This computer has no address 192.0.2.1. Pick another with --listen.", out.getvalue())
 
 
 def options(*argv, **env):
@@ -570,7 +662,8 @@ class Variables(unittest.TestCase):
 
     def test_help_names_every_variable(self):
         text = cli.make_parser()[0].format_help()
-        for name in ("SERVER=1", "PORT", "EVERY", "SUBNET", "INTERNET", "DATA", "UPDATES", "UPDATE_CHECK=off", "QUIET=1"):
+        for name in ("SERVER=1", "PORT", "EVERY", "SUBNET", "INTERNET", "DATA", "UPDATES", "UPDATE_CHECK=off", "QUIET=1",
+                     "LISTEN", "ALLOW_FROM", "HOST_NAME"):
             self.assertIn(f"[CLARITYNET_{name}]", text)
 
     def test_updates_variable_is_for_this_run_only(self):
@@ -597,24 +690,25 @@ class DataFolder(unittest.TestCase):
         return sorted(p.name for p in folder.rglob("*")) if folder.exists() else []
 
     def test_everything_goes_to_the_data_folder(self):
+        """Also: cli.main in a thread (not the main one) sets no signal handler, which Python would refuse."""
         before = self.files(self.usual)
         for patch in (mock.patch.object(cli, "find_running", return_value=None), mock.patch.object(Scanner, "start"),
-                      mock.patch.object(Scanner, "schedule"), mock.patch.object(Scanner, "listen"),
-                      mock.patch.object(cli.signal, "signal")):
+                      mock.patch.object(Scanner, "schedule"), mock.patch.object(Scanner, "listen")):
             patch.start()
             self.addCleanup(patch.stop)
         out = io.StringIO()
 
         def main():
-            with args_for("--server", "--data", str(self.folder), "--port", str(support.free_port())), contextlib.redirect_stdout(out):
+            with args_for("--server", "--listen", "127.0.0.1", "--data", str(self.folder), "--port", str(support.free_port())), \
+                    contextlib.redirect_stdout(out):
                 cli.main()
         thread = threading.Thread(target=main, daemon=True)
         thread.start()
-        for _ in range(100):
+        for _ in range(400):                                                      # slow machines: up to 20 s
             if "Dashboard:" in out.getvalue():
                 break
             time.sleep(0.05)
-        self.assertEqual(self.files(self.folder), ["devices.json", "running.json"])
+        self.assertEqual(self.files(self.folder), ["devices.json", "running.json"], out.getvalue())
         if os.name == "posix":
             self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
         self.assertIn(f"Data folder: {self.folder.resolve()}", out.getvalue())

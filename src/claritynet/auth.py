@@ -47,9 +47,16 @@ BRIEF_IDLE, BRIEF_MOST = 12 * HOUR, 24 * HOUR     # not kept
 SAVE_EVERY = 120                                  # last-used times reach sessions.json at most this often (seconds)
 RENEW_AFTER = DAY                                 # a kept session's cookie is sent again (30 more days) after this
 MOST_SESSIONS = 100                               # the least recently used go first
+RELOAD_EVERY = 10                                 # auth.json is looked at again at most this often (seconds)
 COOKIE = "claritynet_sid"
 WRONG = "That password is not right."
 TOO_MANY = "Too many tries."
+UNKNOWN_DEVICE = "Browser on unknown system"
+BROWSERS = (("Edge", ("Edg/", "EdgA/", "EdgiOS/", "Edge/")), ("Opera", ("OPR/", "Opera")),     # first match wins:
+            ("Samsung Internet", ("SamsungBrowser/",)), ("Firefox", ("Firefox/", "FxiOS/")),  # most browsers also say
+            ("Chrome", ("Chrome/", "CriOS/")), ("Safari", ("Safari/",)))                      # "Chrome" and "Safari"
+SYSTEMS = (("iPhone", ("iPhone",)), ("iPad", ("iPad",)), ("Android", ("Android",)), ("ChromeOS", ("CrOS",)),
+           ("Windows", ("Windows",)), ("macOS", ("Macintosh", "Mac OS X")), ("Linux", ("Linux",)))
 
 
 class Refused(Exception):
@@ -141,18 +148,20 @@ def verify(password, stored, before=None):
     return right, right and (kind, params) != best()
 
 
-def write_password(path, password):
-    """Check the rules, hash and save. Refused (400) with the reason. Returns the stored hash."""
+def write_password(path, password, since=0, field="password"):
+    """Check the rules, hash and save. Refused (400) with the reason, about `field`. Returns the stored hash.
+    `since`: see save_hash."""
     reason = check_rules(password)
     if reason:
-        raise Refused(400, reason, "password")
-    return save_hash(path, hash_password(password))
+        raise Refused(400, reason, field)
+    return save_hash(path, hash_password(password), since)
 
 
-def save_hash(path, stored):
-    """Write auth.json (path None: nothing to write). Returns `stored`."""
+def save_hash(path, stored, since=0):
+    """Write auth.json (path None: nothing to write). Returns `stored`. `since` (wall-clock seconds): sessions that
+    started before it are ended, also by a server that runs in another process (--set-password)."""
     if path:
-        private_write(path, json.dumps({"version": 1, "password": stored}))
+        private_write(path, json.dumps({"version": 1, "password": stored, "since": since}))
     return stored
 
 
@@ -279,8 +288,16 @@ def ended(item, now):
     return now - item["used"] > idle or now - item["start"] > most
 
 
+def device_name(agent):
+    """A short name for the browser that signs in, from its User-Agent: "Chrome on Android"."""
+    agent = (agent or "")[:512]
+    found = [next((name for name, marks in table if any(mark in agent for mark in marks)), "") for table in (BROWSERS, SYSTEMS)]
+    return f"{found[0] or 'Browser'} on {found[1]}" if found[1] else UNKNOWN_DEVICE
+
+
 class Sessions:
-    """Who is signed in: SHA-256 of each session ID -> {"keep", "start", "used", "sent"} (wall-clock seconds).
+    """Who is signed in: SHA-256 of each session ID -> {"keep", "start", "used", "sent"} (wall-clock seconds), plus
+    what Settings > Security shows: "id" (a random public id, never the session ID), "device" and "address" at sign-in.
     `path` None: in memory only (the demo). New and ended sessions are written at once; last-used times at most
     every SAVE_EVERY and at stop (flush), so idle polls never write the file."""
 
@@ -305,17 +322,61 @@ class Sessions:
         for key, item in items.items():
             if (isinstance(item, dict) and isinstance(item.get("keep"), bool)
                     and all(isinstance(item.get(k), (int, float)) for k in ("start", "used", "sent")) and not ended(item, now)):
+                item = dict(item, id=item.get("id") or secrets.token_urlsafe(9))   # sign-ins from before Settings > Security
+                for name, empty in (("device", UNKNOWN_DEVICE), ("address", "")):
+                    item[name] = str(item.get(name) or empty)[:64]
                 self.items[str(key)] = item
 
-    def start(self, keep):
+    def start(self, keep, device="", address=""):
         """A new session; returns its ID (the cookie value), which is never stored."""
         token, now = secrets.token_urlsafe(32), time.time()
         with self.lock:
-            self.items[digest(token)] = {"keep": bool(keep), "start": now, "used": now, "sent": now}
+            self.items[digest(token)] = {"keep": bool(keep), "start": now, "used": now, "sent": now,
+                                         "id": secrets.token_urlsafe(9), "device": device or UNKNOWN_DEVICE, "address": address}
             for key in sorted(self.items, key=lambda k: self.items[k]["used"])[:-MOST_SESSIONS]:
                 del self.items[key]
             self._save()
         return token
+
+    def public(self, token):
+        """Every live session for Settings > Security, this one first, then the most recently used: public id,
+        device, address, last use and whether it is this browser's. Never a session ID or its hash."""
+        mine, now = digest(token or ""), time.time()
+        with self.lock:
+            rows = [{"id": item["id"], "device": item["device"], "address": item["address"], "last": item["used"],
+                     "current": key == mine} for key, item in self.items.items() if not ended(item, now)]
+        return sorted(rows, key=lambda row: (not row["current"], -row["last"]))
+
+    def _drop(self, keys):
+        """Holding the lock: end these sessions and write the file when there were any."""
+        for key in keys:
+            del self.items[key]
+        if keys:
+            self._save()
+
+    def end_id(self, public_id):
+        """Sign out the session with this public id (Settings > Security)."""
+        with self.lock:
+            self._drop([key for key, item in self.items.items() if item["id"] == public_id])
+
+    def end_others(self, token):
+        """"Sign out everywhere else": every session but this browser's."""
+        mine = digest(token or "")
+        with self.lock:
+            self._drop([key for key in self.items if key != mine])
+
+    def end_before(self, since):
+        """A new password from the command line: sessions that started before it end."""
+        with self.lock:
+            self._drop([key for key, item in self.items.items() if item["start"] < since])
+
+    def restart(self, token):
+        """A new password from the page: every session ends, and this browser gets a new one like the one it had
+        (kept or not, same device). Returns (its ID, kept)."""
+        with self.lock:
+            item = self.items.get(digest(token or "")) or {"keep": True, "device": "", "address": ""}
+            self.items.clear()
+        return self.start(item["keep"], item["device"], item["address"]), item["keep"]
 
     def check(self, token):
         """The session for this cookie value, or None. A kept session also says when to send its cookie again
@@ -372,7 +433,8 @@ class Auth:
 
     def __init__(self, folder):
         self.path = folder / "auth.json" if folder else None
-        self.lock, self.stored, self.code, self._seen = threading.Lock(), "", None, None
+        self.lock, self.stored, self.since, self.code, self._seen = threading.Lock(), "", 0, None, None
+        self._looked = time.monotonic()
         self.throttle = Throttle()
         self.sessions = Sessions(folder / "sessions.json" if folder else None)
         self._read(strict=True)
@@ -387,7 +449,8 @@ class Auth:
             stat = self.path.stat()
             if (stat.st_mtime_ns, stat.st_size) == self._seen:
                 return
-            stored = json.loads(self.path.read_text(encoding="utf-8"))["password"]
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            stored, since = data["password"], float(data.get("since") or 0)
             parse(stored)
         except FileNotFoundError:
             return
@@ -399,7 +462,23 @@ class Auth:
             return
         if self.stored and stored != self.stored:  # --set-password: the owner gets in at once, whatever the waits
             self.throttle.clear()
-        self.stored, self._seen = stored, (stat.st_mtime_ns, stat.st_size)
+        if since > self.since:                     # and every device signs in again
+            self.sessions.end_before(since)
+        self.stored, self.since, self._seen = stored, since, (stat.st_mtime_ns, stat.st_size)
+
+    def reload_if_changed(self):
+        """Look at auth.json again (at most every RELOAD_EVERY seconds), so a password set on the command line
+        ends the sessions of a server that runs, even while nobody signs in."""
+        now = time.monotonic()
+        if now - self._looked >= RELOAD_EVERY:
+            self._looked = now
+            with self.lock:
+                self._read()
+
+    def check(self, token):
+        """The session for this cookie value (see Sessions.check), or None."""
+        self.reload_if_changed()
+        return self.sessions.check(token)
 
     def needed(self):
         """True while no password is set: the setup page shows."""
@@ -415,7 +494,7 @@ class Auth:
     def set(self, password):
         """Set the password (setup, --password-file). Refused (400) with the reason."""
         with self.lock:
-            self._keep(write_password(self.path, password))
+            self._keep(write_password(self.path, password, self.since))
 
     def _keep(self, stored):
         """Holding the lock: use this hash from now on (already in auth.json)."""
@@ -424,10 +503,10 @@ class Auth:
             stat = self.path.stat()
             self._seen = (stat.st_mtime_ns, stat.st_size)
 
-    def setup(self, password, code, addr, local):
+    def setup(self, password, code, addr, local, device=""):
         """The setup page: the code (not from the server itself), then the password. Returns a kept session's ID.
-        `addr`: where the request comes from (for the throttle). The lock makes a second browser finishing at the
-        same time fail with "Already set up"."""
+        `addr`: where the request comes from (for the throttle); `device`: see device_name. The lock makes a second
+        browser finishing at the same time fail with "Already set up"."""
         with self.lock:
             self._read()
             if self.stored:
@@ -440,28 +519,51 @@ class Auth:
                     self.throttle.failed(addr)
                     raise Refused(400, "That setup code is not right.", "code")
                 self.throttle.passed(addr)
-            self._keep(write_password(self.path, password))
+            self._keep(write_password(self.path, password, self.since))
             self.code = None
         log("INFO", "Owner password set. Setup is closed.")
-        return self.sessions.start(keep=True)
+        return self.sessions.start(True, device, addr)
 
-    def login(self, password, keep, addr):
-        """The sign-in page: a new session's ID for the right password, else Refused (401), or (429) while `addr`
-        must wait after wrong tries; no hash is made then. A hash made with old values is made again now."""
+    def _verify(self, password, addr, field):
+        """The password against the stored hash, behind the throttle: (right, redo, the hash it was checked
+        against), or Refused (429) while `addr` must wait after wrong tries; no hash is made then. A wrong password
+        counts as a wrong try."""
         with self.lock:
             self._read()
             stored = self.stored
         if not stored:
             raise Refused(400, "Set up first.")
-        gate = functools.partial(self.throttle.gate, addr, "password")
+        gate = functools.partial(self.throttle.gate, addr, field)
         gate()                                    # checked again once a hashing slot is free
         right, redo = verify(password, stored, gate)
-        if not right:
+        if right:
+            self.throttle.passed(addr)
+        else:
             self.throttle.failed(addr)
+        return right, redo, stored
+
+    def login(self, password, keep, addr, device=""):
+        """The sign-in page: a new session's ID for the right password, else Refused (401), or (429) while `addr`
+        must wait. A hash made with old values is made again now."""
+        right, redo, stored = self._verify(password, addr, "password")
+        if not right:
             raise Refused(401, WRONG, "password")
-        self.throttle.passed(addr)
         if redo:
             with self.lock:
                 if self.stored == stored:
-                    self._keep(save_hash(self.path, hash_password(password)))
-        return self.sessions.start(keep)
+                    self._keep(save_hash(self.path, hash_password(password), self.since))
+        return self.sessions.start(keep, device, addr)
+
+    def change(self, current, new, token, addr):
+        """Settings > Security: the current password (a wrong one counts like a wrong sign-in, 400 so the page
+        stays signed in), then the new one. Every other device is signed out; this browser gets a new session.
+        Returns (its ID, kept)."""
+        reason = check_rules(new)                 # before any hash: a refused new password costs nothing
+        if reason:
+            raise Refused(400, reason, "new")
+        if not self._verify(current, addr, "current")[0]:
+            raise Refused(400, "Your current password is not right.", "current")
+        with self.lock:
+            self._keep(write_password(self.path, new, self.since, "new"))
+        log("INFO", "Password changed in Settings. Every other device is signed out.")
+        return self.sessions.restart(token)

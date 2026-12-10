@@ -6,6 +6,7 @@
 import contextlib
 import http.client
 import io
+import ipaddress
 import json
 import re
 import socket
@@ -85,11 +86,13 @@ class Api(unittest.TestCase):
         self.assertTrue(b'"demo": true' in report)
 
     def test_only_this_computer_may_ask(self):
-        self.assertEqual(self.client.call("GET", "/", api=False, headers={"Host": "evil.example"})[0], 404)
+        status, headers, raw = self.client.call("GET", "/", api=False, headers={"Host": "evil.example"})    # DNS rebinding
+        self.assertEqual((status, headers["Content-Type"], raw), (400, "text/plain; charset=utf-8", (server.UNKNOWN_HOST + "\n").encode()))
         self.assertEqual(self.client.call("GET", "/", api=False, headers={"Host": "localhost:1"})[0], 200)
         self.assertEqual(self.client.call("GET", "/api/state", api=False)[0], 404)       # no dashboard header
         self.assertEqual(self.client.call("POST", "/api/scan", {}, api=False)[0], 403)
-        self.assertEqual(self.client.call("GET", "/api/state", headers={"Host": "192.168.1.23"})[0], 404)
+        self.assertEqual(self.client.call("GET", "/api/state", headers={"Host": "192.168.1.23"})[0], 400)
+        self.assertEqual(self.client.call("GET", "/healthz", api=False, headers={"Host": socket.gethostname()})[0], 400)   # desktop: no names
 
     def test_state_is_sent_only_when_it_changed(self):
         status, headers, raw = self.client.call("GET", "/api/state")
@@ -465,7 +468,7 @@ class ServerMode(unittest.TestCase):
 
 
 class Health(unittest.TestCase):
-    """/healthz answers anyone (no header, any Host), says only ok and why, and HEAD has no body."""
+    """/healthz needs no header or sign-in, says only ok and why, and HEAD has no body."""
 
     def setUp(self):
         self.scanner = Scanner(store=Store(None), server=True)
@@ -475,7 +478,7 @@ class Health(unittest.TestCase):
         self.client = Client(port)
 
     def test_ok_and_not_ok(self):
-        status, headers, raw = self.client.call("GET", "/healthz", api=False, headers={"Host": "nas.local:8765"})
+        status, headers, raw = self.client.call("GET", "/healthz", api=False, headers={"Host": "localhost:8765"})
         self.assertEqual((status, json.loads(raw), headers["Cache-Control"]), (200, {"ok": True}, "no-store"))
         self.scanner.devices, self.scanner.error, self.scanner.scans = [raw_device()], "No network at 192.168.1.2.", 1
         status, _, raw = self.client.call("GET", "/healthz?from=kuma", api=False)
@@ -666,13 +669,186 @@ class SignIn(unittest.TestCase):
         self.assertEqual(self.client.call("POST", "/api/quit", {}, headers=key)[0], 401)
         self.assertTrue(self.thread.is_alive())
 
+    def login(self, agent=""):
+        status, headers, _ = self.client.call("POST", "/api/login", {"password": GOOD}, headers={"User-Agent": agent} if agent else None)
+        self.assertEqual(status, 200)
+        return {"Cookie": headers["Set-Cookie"].split(";")[0]}
+
+    def listed(self, cookie):
+        status, _, raw = self.client.call("POST", "/api/sessions", {}, headers=cookie)
+        self.assertEqual(status, 200)
+        return json.loads(raw)["sessions"]
+
+    PHONE = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
+
+    def test_sessions_list_shows_devices_never_secrets(self):
+        self.auth.set(GOOD)
+        laptop, phone = self.login(), self.login(self.PHONE)
+        rows = self.listed(laptop)
+        self.assertEqual([(r["device"], r["address"], r["current"]) for r in rows],
+                         [("Browser on unknown system", "127.0.0.1", True), ("Chrome on Android", "127.0.0.1", False)])
+        self.assertEqual(set(rows[0]), {"id", "device", "address", "last", "current"})
+        raw = self.client.call("POST", "/api/sessions", {}, headers=laptop)[2].decode()
+        for cookie in (laptop, phone):
+            token = cookie["Cookie"].split("=", 1)[1]
+            self.assertNotIn(token, raw)
+            self.assertNotIn(auth.digest(token), raw)
+
+    def test_sign_out_one_others_or_this_device(self):
+        self.auth.set(GOOD)
+        laptop, phone, tablet = self.login(), self.login(self.PHONE), self.login()
+        phone_id = self.listed(phone)[0]["id"]
+        status, _, raw = self.client.call("POST", "/api/sessions/end", {"id": phone_id}, headers=laptop)
+        self.assertEqual((status, len(json.loads(raw)["sessions"])), (200, 2))
+        self.assertEqual(self.client.call("GET", "/api/state", headers=phone)[0], 401)          # at once
+        status, headers, raw = self.client.call("POST", "/api/sessions/end", {"others": True}, headers=laptop)
+        self.assertEqual((status, [r["current"] for r in json.loads(raw)["sessions"]], "Set-Cookie" in headers), (200, [True], False))
+        self.assertEqual(self.client.call("GET", "/api/state", headers=tablet)[0], 401)
+        mine = self.listed(laptop)[0]["id"]
+        status, headers, raw = self.client.call("POST", "/api/sessions/end", {"id": mine}, headers=laptop)
+        self.assertEqual((status, json.loads(raw), headers["Set-Cookie"]), (200, {"sessions": []}, auth.cookie("", 0)))
+        self.assertEqual(self.client.call("GET", "/api/state", headers=laptop)[0], 401)
+        for body in ({}, {"id": 5}, {"others": "yes"}):
+            self.assertEqual(self.client.call("POST", "/api/sessions/end", body, headers=self.login())[0], 400, body)
+
+    def test_change_password(self):
+        self.auth.set(GOOD)
+        here, other = self.login(), self.login(self.PHONE)
+        status, _, raw = self.client.call("POST", "/api/password", {"current": "not the right one at all", "new": "a brand new pass phrase"}, headers=here)
+        self.assertEqual((status, json.loads(raw)), (400, {"error": "Your current password is not right.", "field": "current"}))
+        status, _, raw = self.client.call("POST", "/api/password", {"current": GOOD, "new": "short"}, headers=here)
+        self.assertEqual((status, json.loads(raw)["field"]), (400, "new"))
+        status, headers, raw = self.client.call("POST", "/api/password", {"current": GOOD, "new": "a brand new pass phrase"}, headers=here)
+        self.assertEqual((status, json.loads(raw)), (200, {"ok": True}))
+        renewed = {"Cookie": headers["Set-Cookie"].split(";")[0]}
+        self.assertTrue(headers["Set-Cookie"].endswith("Max-Age=2592000"))                    # still kept
+        self.assertEqual([self.client.call("GET", "/api/state", headers=c)[0] for c in (here, other, renewed)], [401, 401, 200])
+        self.assertEqual(self.client.call("POST", "/api/login", {"password": GOOD})[0], 401)
+        self.assertEqual(self.client.call("POST", "/api/login", {"password": "a brand new pass phrase"})[0], 200)
+
+    def test_wrong_current_passwords_wait(self):
+        self.auth.set(GOOD)
+        here = self.login()
+        for _ in range(5):
+            self.assertEqual(self.client.call("POST", "/api/password", {"current": "not the right one at all", "new": "a brand new pass phrase"}, headers=here)[0], 400)
+        status, headers, raw = self.client.call("POST", "/api/password", {"current": GOOD, "new": "a brand new pass phrase"}, headers=here)
+        self.assertEqual((status, headers["Retry-After"], json.loads(raw)["field"]), (429, "30", "current"))
+        self.assertEqual(self.client.call("GET", "/api/state", headers=here)[0], 200)          # still signed in
+
+    def test_passphrase(self):
+        cookie = self.signed_in()
+        words = json.loads(self.client.call("POST", "/api/passphrase", {}, headers=cookie)[2])["passphrase"].split("-")
+        self.assertEqual(len(words), 4)
+        self.assertTrue(set(words) <= set(server.words()))
+
+
+class NetworkAccess(unittest.TestCase):
+    """#28: who may connect (source address) and by which name (Host), in server mode and desktop mode."""
+
+    def start(self, server_mode=True, **options):
+        scanner = Scanner(store=Store(None), server=server_mode)
+        dashboard = DashboardServer(0, scanner, auth=Auth(None) if server_mode else None, **options)
+        threading.Thread(target=dashboard.serve_forever, daemon=True).start()
+        self.addCleanup(dashboard.server_close)
+        self.addCleanup(dashboard.shutdown)
+        return dashboard, Client(dashboard.server_address[1])
+
+    def source(self, address):
+        """Requests as if from this address (the test client is on 127.0.0.1)."""
+        patcher = mock.patch.object(server.Handler, "client_ip", return_value=server.plain_ip(address))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_home_networks_are_answered_others_refused(self):
+        dashboard, client = self.start()
+        for address in ("192.168.1.23", "10.1.2.3", "172.20.0.5", "100.101.102.103", "fe80::1", "fd12::5", "::ffff:192.168.1.9"):
+            self.assertTrue(dashboard.allowed(server.plain_ip(address)), address)
+        for address in ("8.8.8.8", "2001:db8::1", "172.32.0.1", "::ffff:8.8.8.8"):
+            self.assertFalse(dashboard.allowed(server.plain_ip(address)), address)
+        self.source("8.8.8.8")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            for path in ("/", "/healthz", "/api/state"):
+                status, headers, raw = client.call("GET", path)
+                self.assertEqual((status, headers["Content-Type"], raw), (403, "text/plain; charset=utf-8", (server.NOT_ALLOWED + "\n").encode()), path)
+            self.assertEqual(client.call("POST", "/api/login", {"password": GOOD})[0], 403)
+        self.assertEqual(out.getvalue().count("WARN  Refused 8.8.8.8: not on your home network. Start ClarityNet with --allow-from to allow it."), 1)
+
+    def test_a_refused_address_is_logged_once_an_hour(self):
+        dashboard, _ = self.start()
+        clock = [5000.0]
+        with mock.patch.object(server.time, "monotonic", side_effect=lambda: clock[0]), contextlib.redirect_stdout(io.StringIO()) as out:
+            for step in (0, 10, 3000, 600, 1):
+                clock[0] += step
+                dashboard.refused(server.plain_ip("8.8.8.8"))
+            dashboard.refused(server.plain_ip("1.1.1.1"))
+        self.assertEqual((out.getvalue().count("Refused 8.8.8.8"), out.getvalue().count("Refused 1.1.1.1")), (2, 1))
+
+    def test_allow_from_replaces_the_list_and_loopback_always_works(self):
+        dashboard, client = self.start(allow=[ipaddress.ip_network("192.168.1.0/24")])
+        self.assertEqual([dashboard.allowed(server.plain_ip(a)) for a in ("192.168.1.9", "192.168.2.9", "10.0.0.1", "127.0.0.1", "::1")],
+                         [True, False, False, True, True])
+        self.assertEqual(client.call("GET", "/healthz", api=False)[0], 200)                    # local checks still work
+
+    def test_host_names(self):
+        dashboard, client = self.start(names=("nas.home",))
+        me = socket.gethostname().lower()
+        for host in ("localhost", "LOCALHOST:8765", "127.0.0.1:1", "[::1]:8765", "nas.home", "nas.home.:8765", me, me.split(".")[0] + ".local"):
+            self.assertEqual(client.call("GET", "/", api=False, headers={"Host": host})[0], 200, host)
+        for host in ("evil.example", "nas.home.evil.example", "192.168.1.23", "", "[fe80::1%25eth0]"):
+            status, _, raw = client.call("GET", "/", api=False, headers={"Host": host})
+            self.assertEqual((status, raw.decode().strip()), (400, server.UNKNOWN_HOST), host)
+
+    def test_the_address_the_browser_used_is_known(self):
+        dashboard, client = self.start()
+        with mock.patch.object(socket.socket, "getsockname", return_value=("::ffff:192.168.1.20", 8765, 0, 0)):
+            status, headers, _ = client.call("GET", "/healthz", api=False, headers={"Host": "192.168.1.20:8765"})
+        self.assertEqual(status, 200)
+        self.assertNotIn("Cross-Origin-Opener-Policy", headers)                 # browsers ignore it on plain http there, with an error
+        self.assertIn("Cross-Origin-Opener-Policy", client.call("GET", "/healthz", api=False)[1])
+
+    def test_parsing(self):
+        self.assertEqual([str(server.plain_ip(a)) for a in ("::ffff:10.0.0.2", "fe80::1%eth0", "192.168.1.5")], ["10.0.0.2", "fe80::1", "192.168.1.5"])
+        self.assertIsNone(server.plain_ip("nas"))
+        self.assertEqual([server.host_name(h) for h in ("NAS.Home.:8765", "[FE80::1%25eth0]:80", "[::ffff:192.168.1.2]", "pi", None)],
+                         ["nas.home", "fe80::1", "192.168.1.2", "pi", ""])
+
+    def test_never_on_the_network_without_sign_in(self):
+        with self.assertRaisesRegex(ValueError, "without sign-in"):
+            DashboardServer(0, Scanner(store=Store(None), server=True), listen="0.0.0.0")
+
+    def test_addresses_to_open(self):
+        dashboard, _ = self.start(names=("nas.home",))
+        port = dashboard.server_address[1]
+        self.assertEqual(dashboard.urls(), [f"http://nas.home:{port}", f"http://127.0.0.1:{port}"])
+        dashboard.listen = "0.0.0.0"                                            # as if on every address (no firewall question here)
+        with mock.patch.object(server, "local_addresses", return_value=["192.168.1.20", "172.17.0.1"]), \
+                mock.patch.object(server.socket, "gethostname", return_value="RaspberryPi.lan"):
+            self.assertEqual(dashboard.urls(), [f"http://nas.home:{port}", f"http://192.168.1.20:{port}", f"http://172.17.0.1:{port}", f"http://raspberrypi.local:{port}"])
+
+    def test_ipv6(self):
+        try:
+            dashboard, client = self.start(listen="::1")
+        except OSError:
+            self.skipTest("no IPv6 here")
+        conn = http.client.HTTPConnection("::1", dashboard.server_address[1], timeout=10)
+        self.addCleanup(conn.close)
+        conn.request("GET", "/healthz")
+        self.assertEqual(conn.getresponse().status, 200)                        # Host: [::1]:port
+
+    def test_desktop_mode_answers_only_this_computer(self):
+        dashboard, client = self.start(server_mode=False)
+        self.assertEqual(dashboard.allow, ())
+        self.source("192.168.1.23")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(client.call("GET", "/", api=False)[0], 403)
+
 
 class DesktopHasNoSignIn(unittest.TestCase):
     def test_sign_in_routes_are_not_there(self):
         dashboard, port, _ = serve(Scanner(store=Store(None)))
         self.addCleanup(dashboard.server_close)
         self.addCleanup(dashboard.shutdown)
-        for path in server.OPEN:
+        for path in server.OWNER:
             self.assertEqual(Client(port).call("POST", path, {"password": GOOD})[0], 404, path)
         self.assertIn(b"const SNAPSHOT = null;", Client(port).call("GET", "/", api=False)[2])
 

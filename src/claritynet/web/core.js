@@ -133,7 +133,10 @@ const TIPS = {
   quit: "Stops the ClarityNet program. Scanning, the activity log and alerts stop until you start it again.",
   envvars: "Some settings were given when ClarityNet started (environment variables). Change them where ClarityNet is started, for example in your Docker compose file.",
   server: "ClarityNet runs on this computer all day and you open it from other devices. Programs that act on this computer's own screen are hidden.",
-  signout: "Signs out this device only.",
+  addresses: "Open one of these on any phone or computer at home. They work only on your home network.",
+  security: "Who can open this dashboard, and how. A new password signs out every other device.",
+  sessions: "Each phone or browser that is signed in. Sign out any you don't know.",
+  forgot: "Run this on the server: claritynet --set-password. Docker: docker exec -it claritynet claritynet --set-password. Linux service: sudo claritynet --set-password. Every device is then signed out.",
   serverstop: "To stop it, use the server itself: press Ctrl+C where it runs, run claritynet --quit, or stop its Docker container or service. It saves your data first.",
   reset: "Deletes every remembered device, name, group, note and all history. Settings stay.",
   keys: () => "<kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>Devices, Insights, Activity\n<kbd>/</kbd>Search\n"

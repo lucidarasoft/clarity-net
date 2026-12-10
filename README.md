@@ -78,10 +78,19 @@ it left, at the time it was last seen.
 
 `claritynet --server` runs ClarityNet all day on a Raspberry Pi, NAS or always-on computer: no browser window, no
 tray icon and no desktop notices. It scans every 5 minutes (1, 5 or 15; scans can't be turned off) and writes one
-log line per scan, for example `2026-12-02 14:05:11  INFO  Scan done: 23 devices, 1 new (Galaxy-Tab)`. Open the address it
-prints in a browser; Settings > About says "Running as a server". Buttons that act on the server's own screen
-(Remote desktop, Files, Start at sign-in, Quit) are hidden. For now the dashboard opens only on the server itself
-(`http://127.0.0.1:8765/`).
+log line per scan, for example `2026-12-02 14:05:11  INFO  Scan done: 23 devices, 1 new (Galaxy-Tab)`. Buttons that
+act on the server's own screen (Remote desktop, Files, Start at sign-in, Quit) are hidden.
+
+**Open it from your phone or laptop.** At start the log lists the addresses to use, for example
+`Dashboard: http://192.168.1.20:8765` and `Dashboard: http://raspberrypi.local:8765`; Settings > About lists them
+too, each with a Copy button. Only devices on your home network get an answer (private ranges, link-local and the
+100.64/10 range of VPNs like Tailscale); others get "Not allowed" and one log line an hour. `--allow-from
+192.168.1.0/24` answers only that range (a comma between several; the server itself always works). The page opens
+only by a name ClarityNet knows (this blocks a web attack called DNS rebinding): add your own with `--host-name
+nas.home`. `--listen 127.0.0.1` keeps it on the server only (behind a reverse proxy); `--listen ::` adds IPv6. In
+server mode a busy port stops the start with a message (pick another with `--port`), so bookmarks and Docker port
+maps keep working. Never forward the port on your router: from outside your home, use a VPN like Tailscale or
+WireGuard. On Windows, allow Python through the firewall for private networks when Windows asks.
 
 Stop it with Ctrl+C, `claritynet --quit`, or your system's normal stop (Docker, systemd send SIGTERM). It saves
 your data first. Try it with made-up devices: `claritynet --server --demo`.
@@ -91,8 +100,10 @@ one-time setup code (`First start: open http://... and enter the setup code K7QD
 for a new one). Open the address, enter the code and choose a password of at least 15 characters ("Suggest a
 passphrase" gives four easy words). A browser on the server itself doesn't need the code. After that, each phone or
 computer signs in once: "Keep me signed in" lasts 30 days from the last visit (90 at most), otherwise 12 hours.
-Sign out in Settings > About. Forgot the password? Run `claritynet --set-password` on the server (Docker:
-`docker exec -it claritynet claritynet --set-password`). For Docker secrets, `--password-file FILE` (or
+Settings > Security changes the password (other devices are then signed out) and lists every signed-in device with
+its address and last use: sign out any you don't know, or all but this one. Forgot the password? Run
+`claritynet --set-password` on the server (Docker: `docker exec -it claritynet claritynet --set-password`; a Linux
+service: `sudo claritynet --set-password`); every device is then signed out, also while ClarityNet runs. For Docker secrets, `--password-file FILE` (or
 `CLARITYNET_PASSWORD_FILE`) sets the password when none is set yet. Only a hash of the password is kept
 (`auth.json` in the data folder, scrypt), and the command line on the server (`--quit`, a second start) keeps working
 without a password. The desktop version never asks for one. After 5 wrong passwords (or setup codes) in 15 minutes,
@@ -102,7 +113,8 @@ and a device that names itself with code shows as plain text.
 
 **Settings without editing files.** Every option can also be set with a variable, handy in Docker or a service:
 `CLARITYNET_SERVER=1`, `CLARITYNET_PORT`, `CLARITYNET_EVERY`, `CLARITYNET_SUBNET`, `CLARITYNET_INTERNET`,
-`CLARITYNET_DATA`, `CLARITYNET_UPDATES`, `CLARITYNET_UPDATE_CHECK=off`, `CLARITYNET_QUIET=1` and `CLARITYNET_PASSWORD_FILE`
+`CLARITYNET_DATA`, `CLARITYNET_UPDATES`, `CLARITYNET_UPDATE_CHECK=off`, `CLARITYNET_QUIET=1`, `CLARITYNET_PASSWORD_FILE`,
+`CLARITYNET_LISTEN`, `CLARITYNET_ALLOW_FROM` and `CLARITYNET_HOST_NAME`
 (`claritynet --help` names the variable next to each option). An option on the command line wins over its
 variable, and a wrong value stops ClarityNet at once with the reason. Settings > Data shows the data folder and which
 settings came from variables (names only, never values). `--data DIR` (or `CLARITYNET_DATA`) keeps every

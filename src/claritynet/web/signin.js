@@ -6,7 +6,13 @@ const SIGN_TIPS = {
   keepsigned: "Stays signed in on this device for 30 days after your last visit. Untick it on a shared computer: you are then signed out after 12 hours.",
   throttle: "ClarityNet waits a little after many wrong passwords, so nobody can guess yours. If you forgot it, see Forgot password.",
   throttlecode: "ClarityNet waits a little after many wrong codes, so nobody can guess the code. The code is in the server's log.",
+  passphrase: "Four random words are easy to remember and hard to guess. Write them down or keep them in a password manager.",
 };
+const AUTH_SHORT = 15, AUTH_LONG = 128;                       // the password rules' lengths (auth.py)
+const authChars = text => [...text.normalize("NFKC")].length;  // each character once, as the server counts
+/* How to set a new password on the server itself, for "Forgot password?". */
+const AUTH_FORGOT = "Run this on the server: <code>claritynet --set-password</code><br>Docker: <code>docker exec -it claritynet claritynet --set-password</code>"
+  + "<br>Linux service: <code>sudo claritynet --set-password</code><br>Every device is then signed out.";
 const AUTH_STAR = `<svg class="star" viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0,-11 L2.6,-2.6 L11,0 L2.6,2.6 L0,11 L-2.6,2.6 L-11,0 L-2.6,-2.6 Z"/><circle r="2"/></svg>`;
 const authInfo = key => `<button class="info" type="button" data-tip="${key}" aria-label="More information" aria-expanded="false">i</button>`;
 
@@ -30,8 +36,35 @@ function signinHTML(note) {
     <label class="a-check"><input type="checkbox" id="a-keep" checked><span>Keep me signed in on this device</span>${authInfo("keepsigned")}</label>
     <button class="btn solid a-go" type="submit">Sign in</button>
     <div class="a-foot"><button class="a-link" type="button" data-forgot aria-expanded="false" aria-controls="a-forgot">Forgot password?</button></div>
-    <p class="a-help" id="a-forgot" hidden>Run this on the server: <code>claritynet --set-password</code><br>Docker: <code>docker exec -it claritynet claritynet --set-password</code></p>
+    <p class="a-help" id="a-forgot" hidden>${AUTH_FORGOT}</p>
   </form>`;
+}
+
+/* "12 of 15 characters" under a new password while too short, then a quiet check. */
+function authLength(input) {
+  const n = authChars(input.value), line = document.getElementById(input.id + "-hint");
+  line.textContent = !n ? `At least ${AUTH_SHORT} characters` : n < AUTH_SHORT ? `${n} of ${AUTH_SHORT} characters` : n > AUTH_LONG ? `${n} characters, ${AUTH_LONG} at most` : `${n} characters`;
+  line.classList.toggle("ok", n >= AUTH_SHORT && n <= AUTH_LONG);
+}
+
+/* What is wrong with a new password and its second copy, before it is sent: [field, message], or null. */
+function authNewProblem(pass, again) {
+  const n = authChars(pass.value);
+  return n < AUTH_SHORT ? [pass, `Use at least ${AUTH_SHORT} characters.`] : n > AUTH_LONG ? [pass, `Use at most ${AUTH_LONG} characters.`]
+    : again.value !== pass.value ? [again, "The two passwords are not the same."] : null;
+}
+
+/* "Suggest a passphrase": the words go in both boxes, shown, with the note to write them down. */
+function authFill(pass, again, words, note) {
+  for (const input of [pass, again]) { input.value = words; input.type = "text"; authSay(input, ""); }
+  for (const input of [pass, again]) {
+    const show = input.parentNode.querySelector("[data-show]");
+    show.textContent = "Hide"; show.setAttribute("aria-pressed", "true"); show.setAttribute("aria-label", "Hide password");
+  }
+  authLength(pass);
+  note.hidden = false;
+  pass.focus();
+  pass.select();
 }
 
 /* POST to a sign-in route. {ok} or {error, field, status, wait}; a dropped connection says so in plain words.

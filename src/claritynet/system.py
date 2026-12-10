@@ -69,6 +69,19 @@ def local_ip():
     return None
 
 
+def local_addresses():
+    """Every private IPv4 address of this computer (home network ranges; not loopback, link-local or the 100.64/10
+    range VPNs like Tailscale use): what other devices at home can open. The one this computer uses on the local
+    network comes first (others may be virtual machines' networks), then the rest in order. No subprocess."""
+    try:
+        found = {info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)}
+    except (OSError, UnicodeError):
+        found = set()
+    main = local_ip()
+    usable = [ip for ip in map(ipaddress.ip_address, found | {main or "127.0.0.1"}) if ip.is_private and not (ip.is_loopback or ip.is_link_local)]
+    return [str(ip) for ip in sorted(usable, key=lambda ip: (str(ip) != main, ip))]
+
+
 def linux_routes():
     """Rows of /proc/net/route as (interface, destination, gateway, netmask)."""
     def address(hexed):
