@@ -438,6 +438,101 @@ class SessionWrites(unittest.TestCase):
         self.assertRegex(out.getvalue(), r"WARN  Sign-ins in sessions\.json could not be read")
 
 
+class SessionManagement(unittest.TestCase):
+    """#34: the list in Settings > Security, signing out others, a new password from the page or the command line."""
+
+    def setUp(self):
+        fast(self)
+        self.clock = Clock(self)
+        self.folder = folder_for(self)
+        self.owner = Auth(self.folder)
+        self.owner.set(GOOD)
+        self.sessions = self.owner.sessions
+
+    def test_device_names(self):
+        for agent, name in (("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0", "Edge on Windows"),
+                            ("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36", "Chrome on Android"),
+                            ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1", "Safari on iPhone"),
+                            ("Mozilla/5.0 (Macintosh; Intel Mac OS X 14.7; rv:133.0) Gecko/20100101 Firefox/133.0", "Firefox on macOS"),
+                            ("Mozilla/5.0 (Linux; Android 14; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0 Mobile Safari/537.36", "Samsung Internet on Android"),
+                            ("Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0", "Firefox on Linux"),
+                            ("curl/8.5.0", "Browser on unknown system"), ("", "Browser on unknown system"), (None, "Browser on unknown system")):
+            self.assertEqual(auth.device_name(agent), name, agent)
+
+    def test_list_shows_this_device_first_and_no_secrets(self):
+        laptop = self.sessions.start(True, "Edge on Windows", "192.168.1.20")
+        self.clock.move(60)
+        phone = self.sessions.start(False, "Chrome on Android", "192.168.1.31")
+        rows = self.sessions.public(laptop)
+        self.assertEqual([(r["device"], r["address"], r["current"], r["last"]) for r in rows],
+                         [("Edge on Windows", "192.168.1.20", True, self.clock.now - 60), ("Chrome on Android", "192.168.1.31", False, self.clock.now)])
+        text = json.dumps(rows)
+        for token in (laptop, phone):
+            self.assertNotIn(token, text)
+            self.assertNotIn(auth.digest(token), text)
+        self.assertEqual(len({r["id"] for r in rows}), 2)
+
+    def test_end_one_others_or_before_a_time(self):
+        first, second, third = (self.sessions.start(True) for _ in range(3))
+        self.sessions.end_id(self.sessions.public(second)[0]["id"])
+        self.assertEqual([self.sessions.check(t) is not None for t in (first, second, third)], [True, False, True])
+        self.sessions.end_others(first)
+        self.assertEqual([self.sessions.check(t) is not None for t in (first, third)], [True, False])
+        self.clock.move(5)
+        later = self.sessions.start(True)
+        self.sessions.end_before(self.clock.now)
+        self.assertEqual([self.sessions.check(t) is not None for t in (first, later)], [False, True])
+        self.assertNotIn(auth.digest(first), (self.folder / "sessions.json").read_text(encoding="utf-8"))
+
+    def test_change_keeps_this_device_with_a_new_id_and_ends_the_others(self):
+        here = self.sessions.start(False, "Edge on Windows", HOME)
+        other = self.sessions.start(True, "Chrome on Android", "192.168.1.31")
+        token, kept = self.owner.change(GOOD, "a brand new pass phrase", here, HOME)
+        self.assertNotEqual(token, here)
+        self.assertEqual([self.sessions.check(t) is not None for t in (here, other, token)], [False, False, True])
+        self.assertEqual((kept, [(r["device"], r["address"]) for r in self.sessions.public(token)]), (False, [("Edge on Windows", HOME)]))
+        self.assertTrue(Auth(self.folder).login("a brand new pass phrase", True, HOME))      # saved in auth.json
+
+    def test_change_refusals(self):
+        here = self.sessions.start(True)
+        with mock.patch.object(auth, "verify", wraps=auth.verify) as checked, self.assertRaises(Refused) as refused:
+            self.owner.change(GOOD, "short", here, HOME)
+        self.assertEqual((refused.exception.status, refused.exception.field, checked.call_count), (400, "new", 0))   # no hash
+        for _ in range(auth.FREE_TRIES):
+            with self.assertRaises(Refused) as refused:
+                self.owner.change("not the right one at all", "a brand new pass phrase", here, HOME)
+            self.assertEqual((refused.exception.status, str(refused.exception), refused.exception.field),
+                             (400, "Your current password is not right.", "current"))
+        with self.assertRaises(Refused) as refused:                              # counted like wrong sign-ins
+            self.owner.change(GOOD, "a brand new pass phrase", here, HOME)
+        self.assertEqual((refused.exception.status, refused.exception.wait), (429, 30))
+        self.assertIsNotNone(self.sessions.check(here))
+
+    def test_set_password_from_the_command_line_ends_every_session(self):
+        token = self.sessions.start(True)
+        self.clock.move(1)
+        auth.write_password(self.folder / "auth.json", "a brand new pass phrase", since=self.clock.now)   # claritynet --set-password
+        self.assertIsNotNone(self.owner.check(token))                           # looked at again every RELOAD_EVERY seconds
+        self.clock.move(auth.RELOAD_EVERY)
+        self.assertIsNone(self.owner.check(token))
+        again = Sessions(self.folder / "sessions.json")
+        self.assertEqual(again.items, {})
+        newer = self.owner.login("a brand new pass phrase", True, HOME)
+        self.assertIsNotNone(Auth(self.folder).check(newer))                    # a restart keeps sessions after the reset
+
+    def test_a_server_that_was_stopped_drops_old_sessions_at_start(self):
+        token = self.sessions.start(True)
+        self.clock.move(1)
+        auth.write_password(self.folder / "auth.json", "a brand new pass phrase", since=self.clock.now)
+        self.assertIsNone(Auth(self.folder).check(token))
+
+    def test_sign_ins_saved_before_the_list_still_load(self):
+        path = self.folder / "old-sessions.json"
+        path.write_text(json.dumps({"version": 1, "sessions": {"abc": {"keep": True, "start": self.clock.now, "used": self.clock.now, "sent": self.clock.now}}}), encoding="utf-8")
+        rows = Sessions(path).public("")
+        self.assertEqual([(r["device"], r["address"], len(r["id"])) for r in rows], [("Browser on unknown system", "", 12)])
+
+
 class Cookies(unittest.TestCase):
     def test_flags(self):
         self.assertEqual(auth.cookie("abc", 2592000), "claritynet_sid=abc; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000")

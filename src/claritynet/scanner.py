@@ -80,7 +80,8 @@ class Scanner:
 
     def __init__(self, subnet=None, demo=False, on_done=None, store=None, updater=None, server=False, env=()):
         self.subnet, self.demo, self.on_done, self.updater = subnet, demo, on_done, updater
-        self.server, self.address = server, ""                    # server mode (--server), and the address it listens on
+        self.server, self.address = server, ""                    # server mode (--server), and its address on this computer
+        self.addresses = []                                       # server mode: where other devices open it (DashboardServer.urls)
         self.env = list(env)                                      # options set by CLARITYNET_ variables: names only, never values
         self.store = store or Store(None)
         self.lock = threading.Lock()
@@ -313,7 +314,7 @@ class Scanner:
                 "scanning": self.scanning, "progress": round(self.progress, 3), "phase": self.phase,
                 "scan": self.scans, "finished": self.finished, "error": self.error,
                 "network": dict(self.network), "internet": internet, "vendors": bool(VENDORS) or self.demo, "demo": self.demo, "hearing": self.hearing, "started": self.started,
-                "server": self.server, **({"listen": self.address} if self.server else {}), "env": list(self.env),
+                "server": self.server, **({"listen": self.address, "addresses": list(self.addresses)} if self.server else {}), "env": list(self.env),
                 "find": None if self.finding is None else {k: list(v) if isinstance(v, list) else v for k, v in self.finding.items()},
                 "kinds": list(KIND_NAMES), "devices": devices, "events": store.recent() if viewing == here else [],
                 "networks": store.networks_list(), "viewing": viewing, "watched": store.watched(viewing),

@@ -2,13 +2,10 @@
 /* ---------- server mode's own page: set up the owner password, or sign in ---------- */
 const AUTH = /*AUTH*/null;             // {"kind": "setup" | "signin", "code": the setup code is needed}
 const WORDS = /*WORDS*/[];             // passphrase words (web/words.txt), setup only
-const SHORT = 15, LONG = 128;          // the password rules' lengths (auth.py)
 const TIPS = Object.assign({
   setupcode: "The code is in the server's log. It stops working after 60 minutes; restart ClarityNet for a new one.",
-  passphrase: "Four random words are easy to remember and hard to guess. Write them down or keep them in a password manager.",
 }, SIGN_TIPS);
 const box = document.getElementById("auth"), pop = document.getElementById("pop");
-const chars = text => [...text.normalize("NFKC")].length;      // each character once, as the server counts
 
 function setupHTML() {
   return `<form class="a-card" id="a-form" method="post" action="/api/setup" novalidate aria-labelledby="a-title">
@@ -31,18 +28,11 @@ function passphrase() {
   return [...picks].map(n => WORDS[n % WORDS.length]).join("-");
 }
 
-/* "12 of 15 characters" while too short, then a quiet check. */
-function lengthHint(pass) {
-  const n = chars(pass.value), line = document.getElementById("a-pass-hint");
-  line.textContent = !n ? `At least ${SHORT} characters` : n < SHORT ? `${n} of ${SHORT} characters` : n > LONG ? `${n} characters, ${LONG} at most` : `${n} characters`;
-  line.classList.toggle("ok", n >= SHORT && n <= LONG);
-}
-
 function wireSetup(form) {
   authClicks(form);
   const code = form.querySelector("#a-code"), pass = form.querySelector("#a-pass"), again = form.querySelector("#a-again"), go = form.querySelector(".a-go");
-  lengthHint(pass);
-  pass.addEventListener("input", () => { authSay(pass, ""); lengthHint(pass); document.getElementById("a-written").hidden = true; });
+  authLength(pass);
+  pass.addEventListener("input", () => { authSay(pass, ""); authLength(pass); document.getElementById("a-written").hidden = true; });
   again.addEventListener("input", () => authSay(again, ""));
   if (code) code.addEventListener("input", () => {             // K7QD3MZP -> K7QD-3MZP as it is typed
     const raw = code.value.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 8);
@@ -50,22 +40,11 @@ function wireSetup(form) {
     if (code.value !== shown) code.value = shown;
     authSay(code, "");
   });
-  form.querySelector("[data-suggest]").addEventListener("click", () => {
-    const words = passphrase();
-    for (const input of [pass, again]) { input.value = words; input.type = "text"; authSay(input, ""); }
-    form.querySelectorAll("[data-show]").forEach(show => { show.textContent = "Hide"; show.setAttribute("aria-pressed", "true"); show.setAttribute("aria-label", "Hide password"); });
-    lengthHint(pass);
-    document.getElementById("a-written").hidden = false;
-    pass.focus();
-    pass.select();
-  });
+  form.querySelector("[data-suggest]").addEventListener("click", () => authFill(pass, again, passphrase(), document.getElementById("a-written")));
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (go.disabled) return;
-    const n = chars(pass.value);
-    const problem = code && code.value.replace(/-/g, "").length !== 8 ? [code, "Type the 8 letters of the setup code."]
-      : n < SHORT ? [pass, `Use at least ${SHORT} characters.`] : n > LONG ? [pass, `Use at most ${LONG} characters.`]
-      : again.value !== pass.value ? [again, "The two passwords are not the same."] : null;
+    const problem = code && code.value.replace(/-/g, "").length !== 8 ? [code, "Type the 8 letters of the setup code."] : authNewProblem(pass, again);
     if (problem) { authSay(...problem); return problem[0].focus(); }
     authBusy(go, "Saving…");
     const answer = await authPost("/api/setup", {code: code ? code.value : "", password: pass.value});

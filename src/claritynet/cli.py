@@ -4,11 +4,13 @@
 """The command line: python run.py [options], or python -m claritynet when installed."""
 
 import argparse
+import errno
 import functools
 import getpass
 import ipaddress
 import json
 import os
+import re
 import secrets
 import signal
 import sys
@@ -32,8 +34,10 @@ from .update import UpdateError, Updater, self_test
 from .vendors import cache_dir, load_vendors, set_data_dir
 
 SERVER_EVERY = 300                                # server mode scans this often when no interval was chosen (seconds)
+SERVER_LISTEN = "0.0.0.0"                         # server mode listens on every IPv4 address unless --listen says
 ENV = "CLARITYNET_"                               # every option can also be set with CLARITYNET_<NAME> (see make_parser)
 ON, OFF = ("on", "1", "yes", "true"), ("off", "0", "no", "false")   # words for on/off variables
+HOST_NAME = re.compile(r"(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*")
 
 
 def running_file():
@@ -60,6 +64,45 @@ def port_type(text):
     if not 1 <= port <= 65535:
         raise argparse.ArgumentTypeError("pick a port from 1 to 65535.")
     return port
+
+
+def listen_type(text):
+    try:
+        return str(ipaddress.ip_address(text.strip().strip("[]")))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} isn't an address to listen on. "
+                                         "Try 0.0.0.0 (every address), :: (IPv6 too) or 127.0.0.1 (this computer only).") from None
+
+
+def parts(text):
+    """The items of a comma-separated option, without spaces; ArgumentTypeError when there are none."""
+    items = [part.strip() for part in text.split(",") if part.strip()]
+    if not items:
+        raise argparse.ArgumentTypeError("give at least one.")
+    return items
+
+
+def ranges_type(text):
+    nets = []
+    for part in parts(text):
+        try:
+            nets.append(ipaddress.ip_network(part, strict=False))
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{part!r} isn't a network range. Try something like 192.168.1.0/24.") from None
+    return nets
+
+
+def names_type(text):
+    names = []
+    for part in parts(text.lower()):
+        name = part.strip("[]").rstrip(".")
+        try:
+            names.append(str(ipaddress.ip_address(name)))
+        except ValueError:
+            if not HOST_NAME.fullmatch(name):
+                raise argparse.ArgumentTypeError(f"{part!r} isn't a name. Give the name only, like nas.home (no http:// and no port).") from None
+            names.append(name)
+    return names
 
 
 def on_off(text):
@@ -246,14 +289,14 @@ def set_password():
         print("\n  The two passwords are not the same. Nothing changed.\n")
         return 1
     try:
-        write_password(cache_dir() / "auth.json", first)
+        write_password(cache_dir() / "auth.json", first, since=time.time())    # every session from before ends
     except Refused as problem:
         print(f"\n  {problem} Nothing changed.\n")
         return 1
     except OSError as problem:
         print(f"\n  Couldn't save it in {cache_dir()} ({problem.strerror}).\n")
         return 1
-    print("\n  Password saved. Sign in with it on the dashboard.\n")
+    print("\n  Password saved. Every device is signed out: sign in again with the new password.\n")
     return 0
 
 
@@ -299,6 +342,38 @@ def start_auth(args):
     return auth
 
 
+def start_server(args, scanner, key, auth):
+    """The dashboard's web server. Desktop mode: on this computer only, and on any free port when another program
+    has the one asked for. Server mode: on --listen (every address by default, always with sign-in), and a busy
+    port stops the start (exit code 1): a moving port would break bookmarks and Docker port maps."""
+    if not args.server:
+        try:
+            return DashboardServer(args.port, scanner, key=key)
+        except OSError:                           # another program has the port: take any free one
+            return DashboardServer(0, scanner, asked_port=args.port, key=key)
+    listen = args.listen or SERVER_LISTEN
+    try:
+        return DashboardServer(args.port, scanner, key=key, auth=auth, listen=listen, allow=args.allow_from, names=args.host_name or ())
+    except OSError as problem:
+        if problem.errno in (errno.EADDRNOTAVAIL, getattr(errno, "WSAEADDRNOTAVAIL", None)):
+            log("ERROR", f"This computer has no address {listen}. Pick another with --listen.")
+        elif problem.errno == errno.EACCES and args.port < 1024 and os.name == "posix":
+            log("ERROR", f"Port {args.port} needs root rights. Pick a port above 1023 with --port.")
+        else:
+            log("ERROR", f"Port {args.port} is in use by another program. Pick another with --port.")
+        sys.exit(1)
+
+
+def stop_on_signals(stop):
+    """Server mode: stop cleanly on SIGTERM (Docker, systemd), SIGINT (Ctrl+C) and SIGBREAK (Ctrl+Break in a Windows
+    console). Python lets only the main thread set these; elsewhere (cli.main run in a thread) nothing is set."""
+    if threading.current_thread() is not threading.main_thread():
+        return
+    for name in ("SIGTERM", "SIGINT", "SIGBREAK"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: stop())
+
+
 def show_setup(auth, url):
     """At a first start: where to go and the setup code, in the log (at WARN, so --quiet shows it too)."""
     if auth and auth.needed():
@@ -328,6 +403,14 @@ def make_parser():
     add("--demo", action="store_true", help="show made-up devices instead of scanning")
     add("--server", action="store_true", env="SERVER=1",
         help="run all day with no browser or tray; open the dashboard from other devices")
+    add("--listen", type=listen_type, metavar="ADDRESS", env="LISTEN",
+        help=f"server mode: the address to listen on: {SERVER_LISTEN} (the default, every IPv4 address), "
+             ":: (IPv6 too) or 127.0.0.1 (this computer only, behind a reverse proxy)")
+    add("--allow-from", type=ranges_type, metavar="RANGES", env="ALLOW_FROM",
+        help="server mode: answer only these network ranges, e.g. 192.168.1.0/24 (a comma between several; "
+             "this computer always). The default is every home network range")
+    add("--host-name", type=names_type, metavar="NAMES", env="HOST_NAME",
+        help="server mode: also open the dashboard by this name, e.g. nas.home (a comma between several)")
     add("--data", metavar="DIR", env="DATA",
         help="keep ClarityNet's data in this folder (made when missing) instead of the usual one; "
              "copies with their own folder and port can run side by side")
@@ -419,8 +502,10 @@ def main():
     problem = server_problem(args) if args.server else ""
     if problem:
         parser.error(problem)                     # exit code 2, like any wrong option
-    if args.password_file and not args.server and not (args.quit or args.update):
-        parser.error("--password-file works only with --server.")
+    server_only = next((flag for flag, given in (("--password-file", args.password_file), ("--listen", args.listen),
+                                                 ("--allow-from", args.allow_from), ("--host-name", args.host_name)) if given), "")
+    if server_only and not args.server and not (args.quit or args.update):     # variables in a container may be set for both
+        parser.error(f"{server_only} works only with --server.")
     if args.startup:
         try:
             print(f"\n  {set_startup(args.startup == 'on', args.port)}\n")
@@ -459,6 +544,7 @@ def main():
 
     def scan_done(sweep):
         if args.server:
+            sweep.addresses = server.urls()       # after each scan: an address from DHCP may have changed
             log("ERROR" if sweep.error else "INFO", scan_line(sweep))
         else:
             print_devices(sweep)
@@ -481,31 +567,27 @@ def main():
 
     auth = start_auth(args)
     key = secrets.token_urlsafe(32)               # lets the command line on this computer talk to a server (running.json)
-    try:
-        server = DashboardServer(args.port, scanner, key=key, auth=auth)
-    except OSError:                               # another program has the port: take any free one
-        server = DashboardServer(0, scanner, asked_port=args.port, key=key, auth=auth)
+    server = start_server(args, scanner, key, auth)
     port = server.server_address[1]
     url = scanner.address = f"http://127.0.0.1:{port}/"
-    moved = f"Port {args.port} is used by another program, so the dashboard uses port {port} this time."
     mac_note = "If macOS asks whether your terminal may find devices on your local network, choose Allow."
     if not args.demo:
         remember_port(port, key)
     if args.server:
+        scanner.addresses = server.urls()
         log("INFO", f"ClarityNet {version_text()} started in server mode" + (" with made-up devices" if args.demo else ""))
         log("INFO", f"Data folder: {cache_dir()}")
         if used:
             log("INFO", f"Settings from the environment: {', '.join(used)}")
-        if port != args.port:
-            log("WARN", moved)
-        log("INFO", f"Dashboard: {url}")
+        for address in scanner.addresses:
+            log("INFO", f"Dashboard: {address}")
         log("INFO", f"A scan every {store.settings['every'] // 60} min, one line each. Stop it with Ctrl+C or claritynet --quit.")
-        show_setup(auth, url)
+        show_setup(auth, scanner.addresses[0])
         if SYSTEM == "Darwin":
             log("INFO", mac_note)
     else:
         if port != args.port:
-            print(f"\n  {moved}")
+            print(f"\n  Port {args.port} is used by another program, so the dashboard uses port {port} this time.")
         print(f"\n  Dashboard: {url}")
         print("  Scanning now. Leave this running; press Ctrl+C here (or Quit in Settings) to stop.")
         if SYSTEM == "Darwin":
@@ -525,10 +607,8 @@ def main():
             pass
     updater.busy, updater.on_install = scanner.busy, stop_for_update
     updater.start()
-    if args.server:                               # Docker and systemd stop with SIGTERM; Windows consoles send Ctrl+Break
-        for name in ("SIGTERM", "SIGINT", "SIGBREAK"):
-            if hasattr(signal, name):
-                signal.signal(getattr(signal, name), lambda *_: stop_server())
+    if args.server:
+        stop_on_signals(stop_server)
     else:
         tray = Tray({"open": functools.partial(webbrowser.open, url), "scan": scanner.start, "quit": stop_server,
                      "update": update_from_tray}, scanner.started)

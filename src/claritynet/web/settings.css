@@ -13,7 +13,7 @@
 .dr-back{margin-left:-8px;animation:pop-in .3s var(--ease)}
 .dr-body{overflow-y:auto;padding:4px 20px 28px;overscroll-behavior:contain}
 /* two pages side by side: Settings, and Networks sliding in from the right (transform only, so it stays smooth) */
-.dr-pages{display:grid;flex:1;grid-template:minmax(0,1fr)/minmax(0,1fr);min-height:0;overflow:hidden}
+.dr-pages{display:grid;flex:1;grid-template:minmax(0,1fr)/minmax(0,1fr);min-height:0;overflow:hidden;overflow:clip}   /* clip: focus can't scroll it sideways */
 .dr-pages>.dr-body{grid-area:1/1;transition:transform .45s var(--ease),opacity .3s,visibility 0s .45s}
 #nets-body{transform:translateX(100%);visibility:hidden}
 .drawer.on-nets #set-body{transform:translateX(-22%);opacity:0;visibility:hidden}
@@ -53,10 +53,36 @@
 .ab-server{padding-right:8px}                      /* the copy button lines up with the version's */
 .ab-server > div{min-width:0}
 .ab-server small{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.ab-addrs{margin:-4px 0 0;padding:0 8px 8px 14px;list-style:none}    /* server mode: where to open it, one tap to copy each */
+.ab-addrs li{display:flex;align-items:center;gap:8px;min-height:34px;font-size:13px;font-variant-numeric:tabular-nums}
+.ab-addrs span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ab-by{margin:8px 0 10px 2px;color:var(--muted);font-size:12.5px}
 .ab-by .brandlink{color:inherit;font-weight:500}
 .ab-by .brandlink:hover{color:var(--ink)}
 .ab-by .star{width:12px;height:12px;margin-right:4px}
+/* Settings > Security (server mode): the password form in place, and one compact row per signed-in device */
+.pw-form{margin:0 0 12px;padding:2px 14px 14px;border-radius:12px;background:var(--bg);animation:rise .35s var(--ease)}
+.pw-form .a-label{margin-top:12px;font-size:13.5px}
+.pw-form .a-field input{height:42px;background:var(--panel)}
+.pw-form .a-show{top:5px}
+.pw-form .a-suggest{margin-top:12px}
+.pw-form .a-note{margin-top:10px}
+.pw-acts{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+.pw-go:disabled{opacity:.7;cursor:progress}
+.pw-go.waiting:disabled{opacity:.5;cursor:not-allowed}
+.set-row.ss-head{min-height:40px}
+.ss-list{margin:0;padding:0;list-style:none}
+.ss-row{display:flex;align-items:center;gap:12px;min-height:52px;padding:7px 0;border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
+.ss-row>div{flex:1;min-width:0}
+.ss-row b{display:flex;align-items:center;gap:8px;min-width:0;font-weight:500;font-size:14px}
+.ss-row b span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ss-row small{display:block;margin-top:2px;overflow:hidden;color:var(--muted);font-size:12.5px;font-variant-numeric:tabular-nums;text-overflow:ellipsis;white-space:nowrap}
+.ss-row .btn{flex:none}
+.ss-ico{display:grid;flex:none;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--bg);color:var(--muted)}
+.ss-row.me .ss-ico,.ss-this{background:color-mix(in srgb,var(--c-you) 14%,transparent);color:var(--c-you)}
+.ss-this{flex:none;padding:2px 8px;border-radius:999px;font:600 11px/1.45 var(--sans);font-style:normal}
+.ss-more{margin:4px 0 6px}
+.ss-acts{display:flex;padding:6px 0 14px}
 /* Settings > Networks */
 .nets{padding-top:0}
 .nets-top{position:sticky;top:0;z-index:2;display:grid;gap:10px;margin:0 -20px;padding:14px 20px 10px;background:var(--panel)}

@@ -1,6 +1,9 @@
 /* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
 /* ---------- settings panel (the gear) ---------- */
 let settingsOpen = false, beforeSettings = null;
+/* Settings > Security (server mode): where the owner is signed in (fetched when Settings opens), and the password form. */
+let sessionRows = null, sessionsAll = false, pwOpen = false, securityFrozen = "";
+const SESSIONS_SHOWN = 5;
 
 /* `nets`: open straight on Settings > Networks (from the network menu), searching for `query`. */
 function openSettings(nets, query) {
@@ -8,6 +11,7 @@ function openSettings(nets, query) {
   beforeSettings = document.activeElement;
   if (nets) { netQuery = query || ""; netFilter = "all"; }
   showNetsPage(!!nets, true);
+  if (S && S.server && !SNAPSHOT) loadSessions();
   if (!calm && !nets) {                    // sections rise in once, on opening; refreshes don't replay it
     $("settings").classList.add("anim");
     setTimeout(() => $("settings").classList.remove("anim"), 1200);
@@ -22,6 +26,8 @@ function openSettings(nets, query) {
 function closeSettings() {
   if (!settingsOpen) return;
   settingsOpen = false;
+  pwOpen = false;                          // a half-typed password doesn't wait in the closed panel
+  securityFrozen = "";
   $("settings").classList.remove("open");
   $("scrim").classList.remove("open");
   $("settings").setAttribute("aria-hidden", "true");
@@ -49,10 +55,11 @@ function aboutCard() {
   const u = upd(), rows = u ? updateBlock(u) : "";
   const built = S.build ? "Build " + esc(S.build) : u && u.how === "home-assistant" ? "Updated by Home Assistant"
     : "Built from source" + (u && u.how === "source" ? " · update with git pull" : "");
-  const server = S.server && !SNAPSHOT ? `<div class="ab-row ab-server"><div><b>Running as a server${info("server")}</b><small>${esc(S.listen || "")}</small></div>`
-    + `<button class="copy" type="button" data-copy="${esc(S.listen || "")}" aria-label="Copy address" title="Copy address">${I.copy}</button></div>`
-    + `<div class="ab-row"><div><b>Signed in as owner${info("signout")}</b><small>On this device</small></div>`
-    + `<button class="btn sm" type="button" data-set="signout">Sign out</button></div>` : "";
+  const urls = S.addresses || [];
+  const server = S.server && !SNAPSHOT ? `<div class="ab-row ab-server"><div><b>Running as a server${info("server")}</b>`
+    + `<small>Open it on other devices at home${info("addresses")}</small></div></div>`
+    + `<ul class="ab-addrs">${urls.map(url => `<li><span>${esc(url)}</span>`
+      + `<button class="copy" type="button" data-copy="${esc(url)}" aria-label="Copy ${esc(url)}" title="Copy address">${I.copy}</button></li>`).join("")}</ul>` : "";
   return `<div class="set-about"><div class="ab-top"><div class="ab-ver"><b>ClarityNet ${esc(version)}</b><small>${built}</small></div>`
     + `<button class="copy" type="button" data-copy="${esc(full)}" aria-label="Copy version" title="Copy version">${I.copy}</button></div>${server}${rows}</div>`
     + `<p class="ab-by">by <a class="brandlink" href="https://lucidarasoft.com" target="_blank" rel="noopener">${I.star}LucidaraSoft</a> · `
@@ -80,6 +87,7 @@ function renderSettings() {
                `Running since ${day(S.started)}, ${clock(S.started)}`)
       + setRow("Maker names", "makers", S.vendors ? `<span class="ok">${I.check}Installed</span>` : '<button class="btn sm" type="button" data-set="makers">Download</button>',
                S.vendors ? "" : "About 1.4 MB, one time")],
+    !SNAPSHOT && S.server && ["Security", securityBody()],
     !SNAPSHOT && ["Data",
       setRow("Answer times", "trend", clear("history", "Clear"), `${data.answers || 0} saved`)
       + setRow("Online history and activity", "presence", clear("sessions", "Clear"), `${data.stays || 0} ${plural(data.stays || 0, "time", "times")} online, last ${Math.max(8, keepDays())} days`)
@@ -99,6 +107,128 @@ function renderSettings() {
 function goneNote(c) {
   return c.every * 2 > goneMin() * 60 ? `Waits ${c.every / 30} min: two scans` : "";
 }
+
+/* Security: the password (Change opens a form in place) and every signed-in device, this one first. While the form is
+   open the section is not redrawn, so what is typed, shown and said in it stays. */
+function securityBody() {
+  if (pwOpen && securityFrozen) return securityFrozen;
+  const rows = sessionRows || [], shown = sessionsAll ? rows : rows.slice(0, SESSIONS_SHOWN), more = rows.length - shown.length;
+  const html = setRow("Password", "security", pwOpen ? "" : '<button class="btn sm" type="button" data-sec="change">Change</button>',
+                      pwOpen ? "Type your current password, then the new one" : "Changing it signs out other devices")
+    + (pwOpen ? passwordForm() : "")
+    + setRow("Signed in", "sessions", "", sessionRows ? `${rows.length} ${plural(rows.length, "device", "devices")}` : "Looking…", "ss-head")
+    + (shown.length ? `<ul class="ss-list">${shown.map(sessionRow).join("")}</ul>` : "")
+    + (more > 0 ? `<button class="btn sm ss-more" type="button" data-sec="more">Show ${more} more</button>` : "")
+    + (rows.length > 1 ? '<div class="ss-acts"><button class="btn sm" type="button" data-sec="others">Sign out everywhere else</button></div>' : "");
+  return pwOpen ? (securityFrozen = html) : html;
+}
+
+const sessionIcon = device => glyph(KINDS[/Android|iPhone|iPad/.test(device) ? "phone" : "computer"][1], 18);
+function sessionRow(r) {
+  return `<li class="ss-row${r.current ? " me" : ""}"><span class="ss-ico">${sessionIcon(r.device)}</span>
+    <div><b><span>${esc(r.device)}</span>${r.current ? '<em class="ss-this">This device</em>' : ""}</b>
+      <small>${esc(r.address || "Address unknown")} · ${r.current ? "Now" : "Last used " + ago(r.last)}</small></div>
+    <button class="btn sm" type="button" data-end="${esc(r.id)}"${r.current ? ' data-me="1"' : ""} aria-label="Sign out ${esc(r.device)}${r.current ? " (this device)" : ""}">Sign out</button></li>`;
+}
+
+/* The same password boxes and rules as setup (signin.js). The hidden user name lets password managers update it. */
+function passwordForm() {
+  return `<form class="pw-form" id="pw-form" novalidate aria-label="Change password">
+    <input class="sr" type="text" name="username" value="owner" autocomplete="username" tabindex="-1" aria-hidden="true">
+    ${authPassword("pw-cur", `Current password${info("forgot")}`, "current-password")}
+    ${authPassword("pw-new", "New password", "new-password", true)}
+    ${authPassword("pw-again", "New password again", "new-password")}
+    <div class="a-suggest"><button class="a-link" type="button" data-sec="suggest">Suggest a passphrase</button>${info("passphrase")}</div>
+    <p class="a-note" id="pw-written" hidden aria-live="polite">Write it down or save it in your password manager before you save.</p>
+    <div class="pw-acts"><button class="btn sm" type="button" data-sec="cancel">Cancel</button><button class="btn sm solid pw-go" type="submit">Save password</button></div>
+  </form>`;
+}
+
+async function loadSessions() {
+  try {
+    sessionRows = (await api("/api/sessions", "POST", {})).sessions;
+    renderSettings();
+  } catch (err) { /* signed out: the sign-in card shows; offline: the list waits for the next opening */ }
+}
+
+async function securityAction(button) {
+  const what = button.dataset.sec;
+  if (what === "change" || what === "cancel") {
+    pwOpen = what === "change";
+    securityFrozen = "";
+    renderSettings();
+    if (pwOpen) authLength($("pw-new"));
+    const to = pwOpen ? $("pw-cur") : $("set-body").querySelector('[data-sec="change"]');
+    if (to) to.focus();
+  } else if (what === "more") {
+    sessionsAll = true;
+    renderSettings();
+  } else if (what === "suggest") {
+    try { authFill($("pw-new"), $("pw-again"), (await api("/api/passphrase", "POST", {})).passphrase, $("pw-written")); }
+    catch (err) { toast(err.fromScanner ? err.message : "ClarityNet doesn't answer"); }
+  } else if (what === "others") {
+    if (!button.dataset.sure) return sure(button, "Click again to sign out the others");
+    endSessions({others: true}, "Signed out everywhere else");
+  }
+}
+
+/* Sign out one row at once. This device's own row: the same as signing out (the page then shows the sign-in page). */
+function endSession(button) {
+  if (button.dataset.me) {
+    button.disabled = true;
+    return fetch("/api/logout", {method: "POST", headers: {"X-ClarityNet": "1"}, cache: "no-store"})
+      .catch(() => {}).finally(() => location.replace("/"));
+  }
+  const row = (sessionRows || []).find(r => r.id === button.dataset.end);
+  endSessions({id: button.dataset.end}, row ? `Signed out ${row.device}` : "Signed out");
+}
+
+async function endSessions(body, done) {
+  try {
+    sessionRows = (await api("/api/sessions/end", "POST", body)).sessions;
+    renderSettings();
+    toast(done, I.check);
+    const next = $("set-body").querySelector("[data-end]");    // the button pressed is gone: the focus moves on, not to the page
+    if (next && (!document.activeElement || document.activeElement === document.body)) next.focus();
+  } catch (err) { toast(err.fromScanner ? err.message : "ClarityNet doesn't answer"); }
+}
+
+async function savePassword(form) {
+  const cur = $("pw-cur"), pass = $("pw-new"), again = $("pw-again"), go = form.querySelector(".pw-go");
+  if (go.disabled) return;
+  const problem = !cur.value ? [cur, "Type your current password."] : authNewProblem(pass, again);
+  if (problem) { authSay(...problem); return problem[0].focus(); }
+  authBusy(go, "Saving…");
+  const answer = await authPost("/api/password", {current: cur.value, new: pass.value});
+  authBusy(go);
+  if (answer.status === 401) return signedOut();
+  if (answer.ok) {
+    pwOpen = false;
+    securityFrozen = "";
+    renderSettings();
+    toast("Password changed. Other devices are signed out", I.check, 3600);
+    loadSessions();
+    const change = $("set-body").querySelector('[data-sec="change"]');
+    return change && change.focus();
+  }
+  const field = answer.field === "new" ? pass : cur;
+  if (answer.wait) return authWait(field, go, answer.wait, "throttle");
+  authSay(field, answer.error);
+  field.focus();
+}
+
+$("settings").addEventListener("submit", event => {
+  if (event.target.id !== "pw-form") return;
+  event.preventDefault();
+  savePassword(event.target);
+});
+$("settings").addEventListener("input", event => {
+  const id = event.target.id;
+  if (id !== "pw-cur" && id !== "pw-new" && id !== "pw-again") return;
+  authSay(event.target, "");
+  if (id === "pw-new") { authLength(event.target); $("pw-written").hidden = true; }
+});
+authClicks($("set-body"));                 // Show / Hide on the password boxes
 
 /* First run only: one button to keep watching (a scan every 5 minutes, and start at sign-in), so alerts and
    history keep working with the page closed. Asked once: "Turn on", "Not now" or choosing a background scan in
@@ -162,12 +292,10 @@ $("settings").addEventListener("click", event => {
       return api("/api/quit", "POST", {}).catch(() => {}).finally(() => { closeSettings(); halted(); toast("ClarityNet stopped"); });
     }
     if (name === "makers") return $("get-makers").click();
-    if (name === "signout") {                // the server ends the session and deletes the cookie; the page goes with it
-      set.disabled = true;
-      return fetch("/api/logout", {method: "POST", headers: {"X-ClarityNet": "1"}, cache: "no-store"})
-        .catch(() => {}).finally(() => location.replace("/"));
-    }
   }
+  const sec = event.target.closest("[data-sec]"), end = event.target.closest("[data-end]");
+  if (sec) return securityAction(sec);
+  if (end) return endSession(end);
   const button = event.target.closest("[data-clear]");
   if (button) {
     if (button.dataset.sure) change("/api/clear", {what: button.dataset.clear}, CLEARED[button.dataset.clear]);
