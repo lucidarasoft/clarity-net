@@ -1,0 +1,94 @@
+/* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
+/* ---------- sign-in (server mode) ----------
+   The sign-in card, on its own page (auth.js) and in place of the dashboard when a session ends (core.js signedOut).
+   Loaded first in both, so it uses no dashboard helper; its names start with "auth" or "SIGN". */
+const SIGN_TIPS = {
+  keepsigned: "Stays signed in on this device for 30 days after your last visit. Untick it on a shared computer: you are then signed out after 12 hours.",
+};
+const AUTH_STAR = `<svg class="star" viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0,-11 L2.6,-2.6 L11,0 L2.6,2.6 L0,11 L-2.6,2.6 L-11,0 L-2.6,-2.6 Z"/><circle r="2"/></svg>`;
+const authInfo = key => `<button class="info" type="button" data-tip="${key}" aria-label="More information" aria-expanded="false">i</button>`;
+
+/* A password box with its Show button, label and error line. `hint`: a live line under it (setup). */
+function authPassword(id, label, complete, hint) {
+  return `<label class="a-label" for="${id}">${label}</label>
+    <div class="a-field"><input id="${id}" type="password" autocomplete="${complete}" spellcheck="false" autocapitalize="off" maxlength="512" aria-describedby="${id}-err${hint ? ` ${id}-hint` : ""}">
+      <button class="a-show" type="button" data-show="${id}" aria-pressed="false" aria-label="Show password">Show</button></div>
+    ${hint ? `<p class="a-hint" id="${id}-hint" aria-live="polite"></p>` : ""}<p class="a-err" id="${id}-err" aria-live="polite"></p>`;
+}
+
+/* The card's top: the brand, then the title. */
+const authHead = (title, sub) => `<div class="a-brand">${AUTH_STAR}<span>ClarityNet</span></div><h1 class="a-title" id="a-title">${title}</h1>${sub ? `<p class="a-sub">${sub}</p>` : ""}`;
+
+/* `note`: why the card shows (a session that ended). The hidden user name lets password managers save the password. */
+function signinHTML(note) {
+  return `<form class="a-card" id="a-form" method="post" action="/api/login" novalidate aria-labelledby="a-title">
+    ${authHead("Sign in to ClarityNet", note)}
+    <input class="sr" type="text" name="username" value="owner" autocomplete="username" tabindex="-1" aria-hidden="true">
+    ${authPassword("a-pass", "Password", "current-password")}
+    <label class="a-check"><input type="checkbox" id="a-keep" checked><span>Keep me signed in on this device</span>${authInfo("keepsigned")}</label>
+    <button class="btn solid a-go" type="submit">Sign in</button>
+    <div class="a-foot"><button class="a-link" type="button" data-forgot aria-expanded="false" aria-controls="a-forgot">Forgot password?</button></div>
+    <p class="a-help" id="a-forgot" hidden>Run this on the server: <code>claritynet --set-password</code><br>Docker: <code>docker exec -it claritynet claritynet --set-password</code></p>
+  </form>`;
+}
+
+/* POST to a sign-in route. {ok} or {error, field, wait}; a dropped connection says so in plain words. */
+async function authPost(path, data) {
+  try {
+    const res = await fetch(path, {method: "POST", headers: {"X-ClarityNet": "1", "Content-Type": "application/json"}, cache: "no-store", body: JSON.stringify(data)});
+    const body = await res.json().catch(() => ({}));
+    return res.ok ? {ok: true} : {error: body.error || "That didn't work. Try again.", field: body.field || "", status: res.status};
+  } catch (err) {
+    return {error: "ClarityNet doesn't answer. Check that it still runs, then try again.", field: ""};
+  }
+}
+
+/* Show a message under a field (empty clears it) and mark the field. */
+function authSay(input, text) {
+  const line = document.getElementById(input.id + "-err");
+  if (line.textContent !== text) line.textContent = text;
+  input.setAttribute("aria-invalid", String(!!text));
+}
+
+/* A button that waits for the server: its label says so, and a second press does nothing. */
+function authBusy(button, label) {
+  if (label) { button.dataset.label = button.textContent; button.textContent = label; button.disabled = true; }
+  else { button.textContent = button.dataset.label || button.textContent; button.disabled = false; }
+}
+
+/* Clicks every card shares: Show / Hide on a password box, "Forgot password?". */
+function authClicks(root) {
+  root.addEventListener("click", event => {
+    const show = event.target.closest("[data-show]"), forgot = event.target.closest("[data-forgot]");
+    if (show) {
+      const input = document.getElementById(show.dataset.show), shown = input.type === "password";
+      input.type = shown ? "text" : "password";
+      show.textContent = shown ? "Hide" : "Show";
+      show.setAttribute("aria-pressed", String(shown));
+      show.setAttribute("aria-label", shown ? "Hide password" : "Show password");
+    } else if (forgot) {
+      const help = document.getElementById("a-forgot");
+      help.hidden = !help.hidden;
+      forgot.setAttribute("aria-expanded", String(!help.hidden));
+    }
+  });
+}
+
+/* Make the sign-in form work; `done` runs once signed in (the cookie is set by then). */
+function wireSignin(form, done) {
+  authClicks(form);
+  const pass = form.querySelector("#a-pass"), go = form.querySelector(".a-go");
+  pass.addEventListener("input", () => authSay(pass, ""));
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (go.disabled) return;
+    if (!pass.value) { authSay(pass, "Type your password."); return pass.focus(); }
+    authBusy(go, "Signing in…");
+    const answer = await authPost("/api/login", {password: pass.value, keep: form.querySelector("#a-keep").checked});
+    if (answer.ok) return done();
+    authBusy(go);
+    authSay(pass, answer.error);
+    pass.focus();
+    pass.select();
+  });
+}

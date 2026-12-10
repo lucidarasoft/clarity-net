@@ -18,6 +18,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from . import auth as signin
 from .actions import desktop_notify, open_on_computer, probe, set_startup, wake
 from .log import log
 from .store import CLEAN
@@ -25,8 +26,11 @@ from .system import ScanError
 from .vendors import download_vendors
 
 WEB = Path(__file__).with_name("web")
-CSS_FILES = ("base.css", "hero.css", "list.css", "views.css", "settings.css", "updates.css", "who.css", "extras.css", "mobile.css")
-JS_FILES = ("core.js", "bar.js", "list.js", "views.js", "detail.js", "radar.js", "settings.js", "updates.js", "who.js", "controls.js")    # one scope, in this order
+CSS_FILES = ("base.css", "hero.css", "list.css", "views.css", "settings.css", "updates.css", "who.css", "auth.css", "extras.css", "mobile.css")
+JS_FILES = ("signin.js", "core.js", "bar.js", "list.js", "views.js", "detail.js", "radar.js", "settings.js", "updates.js", "who.js", "controls.js")    # one scope, in this order
+AUTH_CSS, AUTH_JS = ("base.css", "auth.css"), ("signin.js", "auth.js")         # the setup and sign-in page (server mode)
+PAGES = ("/", "/index.html")
+OPEN = ("/api/setup", "/api/login", "/api/logout")  # server mode: the only routes that need no session
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 MAX_BODY = 16 * 1024                              # the biggest request the dashboard sends is far smaller
 MAX_READ = 1024 * 1024                            # bigger bodies are still read (and refused), up to this
@@ -65,6 +69,23 @@ def page_for(snapshot=None):
     return page.replace("/*SNAPSHOT*/null", baked, 1)
 
 
+@functools.lru_cache(maxsize=1)
+def words():
+    """The passphrase words (web/words.txt): short, common English words, one per line, under a # header."""
+    return [line for line in read_web("words.txt").splitlines() if line and not line.startswith("#")]
+
+
+def page_for_auth(kind, code=False):
+    """Server mode's own small page, before the dashboard: "setup" (choose the owner password; `code`: ask for the
+    setup code) or "signin". It holds no device data, no snapshot and no app script."""
+    script = "\n".join(map(read_web, AUTH_JS)).replace("/*AUTH*/null", json.dumps({"kind": kind, "code": code}), 1)
+    if kind == "setup":
+        script = script.replace("/*WORDS*/[]", json.dumps(words()), 1)
+    return (read_web("auth.html")
+            .replace("/*AUTH_CSS*/", "\n".join([font_face(), *map(read_web, AUTH_CSS)]), 1)
+            .replace("/*AUTH_JS*/", script, 1))
+
+
 def valid_key(key):
     return isinstance(key, str) and 0 < len(key) <= 64
 
@@ -72,6 +93,7 @@ def valid_key(key):
 class Handler(BaseHTTPRequestHandler):
     """The dashboard's API. The running Scanner is `server.scanner` (see DashboardServer)."""
     server_version = "claritynet"
+    cookies = ()                                  # Set-Cookie values for this answer (a list per request)
 
     def log_message(self, *args):                 # keep the terminal for the device list
         pass
@@ -143,12 +165,46 @@ class Handler(BaseHTTPRequestHandler):
         rec = {} if found or not valid_key(key) else self.scanner.store.get(key)
         return found or (rec.get("ip", "") if rec.get("missed") else "")
 
+    def loopback(self):
+        """The request comes from this computer itself."""
+        return ipaddress.ip_address(self.client_address[0]).is_loopback
+
     def from_command_line(self):
-        """The request comes from `claritynet --quit` on this computer: a loopback address and the key the
-        running copy wrote in running.json (only this user can read it)."""
+        """The request comes from the command line on this computer (`claritynet --quit`, a second start): a
+        loopback address and the key the running copy wrote in running.json (only this user can read it)."""
         key = self.server.key
-        given = self.headers.get("X-ClarityNet-Key") or ""
-        return bool(key) and ipaddress.ip_address(self.client_address[0]).is_loopback and hmac.compare_digest(given, key)
+        given = (self.headers.get("X-ClarityNet-Key") or "").encode("utf-8")
+        return bool(key) and self.loopback() and hmac.compare_digest(given, key.encode("utf-8"))
+
+    def signed_in(self):
+        """Server mode: a valid session cookie, or the command line's key. Desktop mode needs neither (127.0.0.1
+        only). A kept session's cookie is sent again now and then, so it lasts 30 days from the last use."""
+        auth = self.server.auth
+        if not auth or self.from_command_line():
+            return True
+        token = signin.cookie_value(self.headers.get("Cookie"))
+        session = auth.sessions.check(token)
+        if session and session["renew"]:
+            self.send_cookie(token, session["max_age"])
+        return bool(session)
+
+    def send_cookie(self, token, max_age=None):
+        self.cookies.append(signin.cookie(token, max_age))
+
+    def end_headers(self):
+        for value in self.cookies:
+            self.send_header("Set-Cookie", value)
+        super().end_headers()
+
+    def not_signed_in(self):
+        """401 for an API call without a session."""
+        self.send_json(401, {"error": "Set up first." if self.server.auth.needed() else "Sign in first."})
+
+    def auth_page(self):
+        """The page for a browser without a session: setup while no password is set (the code field only for
+        browsers on other devices), else sign-in."""
+        setup = self.server.auth.needed()
+        self.reply(200, page_for_auth("setup" if setup else "signin", setup and not self.loopback()), "text/html")
 
     def health(self):
         """/healthz for Docker and monitors: 200 {"ok": true}, or 503 with a short reason. It says only whether
@@ -163,23 +219,37 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(404, {"error": "Not found"})
 
     def do_GET(self):
+        self.cookies = []
+        api = self.path in ("/api/state", "/api/export")
         if self.path.split("?", 1)[0] == "/healthz":
             self.health()
-        elif self.path in ("/", "/index.html") and self.local_only():
-            self.reply(200, page_for(), "text/html")
-        elif self.path == "/api/state" and self.local_only(api=True):
-            self.send_state()
-        elif self.path == "/api/export" and self.local_only(api=True):
-            self.reply(200, page_for(self.scanner.snapshot(self.shown())), "text/html")     # same file as --save
-        else:
+        elif not (self.path in PAGES and self.local_only() or api and self.local_only(api=True)):
             self.send_json(404, {"error": "Not found"})
+        elif not self.signed_in():
+            if api:
+                self.not_signed_in()
+            else:
+                self.auth_page()
+        elif self.path in PAGES:
+            self.reply(200, page_for(), "text/html")
+        elif self.path == "/api/state":
+            self.send_state()
+        else:
+            self.reply(200, page_for(self.scanner.snapshot(self.shown())), "text/html")     # same file as --save
 
     def do_POST(self):
         """Run the action for the path. It returns the answer, or None to answer with the new state.
         ValueError means a bad request (400); ScanError and OSError carry a message for the person (500)."""
         self.read_body()
+        self.cookies = []
         if not self.local_only(api=True):
             self.send_json(403, {"error": "Not allowed"})
+            return
+        if self.path in OPEN and not self.server.auth:          # desktop mode has no sign-in
+            self.send_json(404, {"error": "Not found"})
+            return
+        if self.path not in OPEN and not self.signed_in():
+            self.not_signed_in()
             return
         if self.path == "/api/quit":
             if self.scanner.server and not self.from_command_line():     # nobody stops a server from a phone by mistake
@@ -200,6 +270,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(400, {"error": unreadable})
         except Forbidden as problem:
             self.send_json(403, {"error": str(problem)})
+        except signin.Refused as problem:
+            self.reply(problem.status, json.dumps({"error": str(problem), "field": problem.field}),
+                       headers=[("Retry-After", str(problem.wait))] if problem.wait else ())
         except (ScanError, OSError) as problem:
             self.send_json(500, {"error": str(problem)})
         else:
@@ -315,6 +388,36 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError
         self.scanner.check_services([key])
 
+    def password_in(self, data):
+        password = data.get("password")
+        if not isinstance(password, str) or not password:
+            raise ValueError
+        return password
+
+    def owner_setup(self):
+        """The setup page: {"code" (not needed from the server itself), "password"}. Signs this browser in."""
+        data = self.body()
+        code = data.get("code", "")
+        if not isinstance(code, str):
+            raise ValueError
+        self.send_cookie(self.server.auth.setup(self.password_in(data), code, self.loopback()), signin.KEEP_IDLE)
+        return {"ok": True}
+
+    def sign_in(self):
+        """{"password", "keep"}: a new session (a new ID every time; the one this browser had ends)."""
+        data = self.body()
+        keep = data.get("keep", True) is not False
+        token = self.server.auth.login(self.password_in(data), keep)
+        self.server.auth.sessions.end(signin.cookie_value(self.headers.get("Cookie")))
+        self.send_cookie(token, signin.KEEP_IDLE if keep else None)
+        return {"ok": True}
+
+    def sign_out(self):
+        """This browser only: its session ends and its cookie is deleted."""
+        self.server.auth.sessions.end(signin.cookie_value(self.headers.get("Cookie")))
+        self.send_cookie("", 0)
+        return {"ok": True}
+
     UNREADABLE = "That request could not be read."
     def update(self):
         """Updates: {"action": "check" | "download" | "install" | "cancel" | "later" (with "for") | "seen"}."""
@@ -338,6 +441,9 @@ class Handler(BaseHTTPRequestHandler):
         "/api/network": (network, UNREADABLE),
         "/api/services": (services, "That device is not here right now."),
         "/api/update": (update, UNREADABLE),
+        "/api/setup": (owner_setup, UNREADABLE),
+        "/api/login": (sign_in, "Type your password."),
+        "/api/logout": (sign_out, UNREADABLE),
     }
 
 
@@ -353,14 +459,15 @@ def port_answers(port):
 class DashboardServer(ThreadingHTTPServer):
     """The dashboard's web server, for this computer only. `scanner` is the running Scanner;
     `asked_port` is the port the person chose (--port), even when another program had it; `key` the secret
-    the command line on this computer sends to stop a server (running.json).
+    the command line on this computer sends (running.json); `auth` the owner password and sessions (server
+    mode), or None (desktop mode: no sign-in).
     Raises OSError when another program has the port. Binding alone can't tell: Windows (and macOS
     with SO_REUSEADDR) let 127.0.0.1:port bind next to a program listening on 0.0.0.0:port, and
     would then take its traffic. So first knock on the port; on Windows also hold it exclusively,
     so no other program can bind next to the dashboard either."""
 
-    def __init__(self, port, scanner, asked_port=None, key=""):
-        self.scanner, self.asked_port, self.key = scanner, asked_port or port, key
+    def __init__(self, port, scanner, asked_port=None, key="", auth=None):
+        self.scanner, self.asked_port, self.key, self.auth = scanner, asked_port or port, key, auth
         self.after_change = None                  # called after each change (cli: the tray icon's counts)
         super().__init__(("127.0.0.1", port), Handler)
 

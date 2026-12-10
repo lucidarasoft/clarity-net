@@ -157,6 +157,7 @@ $("export-menu").addEventListener("click", async event => {
   } else {
     try {
       const res = await fetch("/api/export", {headers: Object.assign({"X-ClarityNet": "1"}, viewNet ? {"X-ClarityNet-Net": viewNet} : {}), cache: "no-store"});
+      if (res.status === 401) return signedOut();
       if (!res.ok) throw new Error("export failed");
       blob = new Blob([await res.text()], {type: "text/html"});
     } catch (err) { halted(); return toast("The scanner has stopped"); }
@@ -180,6 +181,7 @@ $("get-makers").addEventListener("click", async event => {
 });
 
 document.addEventListener("keydown", event => {
+  if (locked) return;                                           // the sign-in card: keys are for its form
   const typing = event.target.matches("input, textarea, select");
   if (event.key === "Escape") {
     hideTip();
@@ -262,8 +264,14 @@ $("set-close").innerHTML = I.close;
 $("settings").inert = true;
 if (!calm) startRadar();
 if (SNAPSHOT) { S = SNAPSHOT; draw(SNAPSHOT); } else { bar(); poll(); }
-/* The page reloaded itself on a new version (updates.js): say so once. */
+/* The page reloaded itself on a new version (updates.js), or after setup (auth.js): say so once. */
 try {
   const updated = sessionStorage.getItem("claritynet:updated");
   if (updated) { sessionStorage.removeItem("claritynet:updated"); toast(`Updated to ${updated}`, I.check); }
+  if (sessionStorage.getItem("claritynet:welcome")) {
+    sessionStorage.removeItem("claritynet:welcome");
+    toast("Bookmark this page, or add it to your home screen.", I.star, 7000);
+  }
 } catch (err) { /* private mode */ }
+/* Server mode, back to this page after signing out: never show a stale copy. */
+if (!SNAPSHOT) addEventListener("pageshow", event => { if (event.persisted) location.reload(); });

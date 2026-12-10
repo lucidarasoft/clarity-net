@@ -5,6 +5,7 @@
 
 import argparse
 import functools
+import getpass
 import ipaddress
 import json
 import os
@@ -20,6 +21,7 @@ from pathlib import Path
 
 from . import version_text
 from .actions import DEFAULT_PORT, set_startup
+from .auth import Auth, AuthError, Refused, private_write, write_password
 from .log import log, set_mode
 from .scanner import Scanner
 from .server import DashboardServer, page_for, port_answers, print_devices, scan_line
@@ -221,15 +223,57 @@ def update_here():
 
 def remember_port(port, key):
     """Write down where this copy runs, so the next start finds it whatever the port, and the key that lets the
-    command line stop a server (`--quit`). Only this user may read the file (0600 on Linux and macOS)."""
-    path = running_file()
+    command line talk to a server with sign-in on (`--quit`, a second start). Only this user may read the file."""
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.unlink(missing_ok=True)              # made again, so the mode below applies
-        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as file:
-            json.dump({"port": port, "key": key}, file)
+        private_write(running_file(), json.dumps({"port": port, "key": key}))
     except OSError:
         pass
+
+
+def set_password():
+    """--set-password: ask twice (hidden) and save, whether a server runs or not; a running one uses it at the next
+    sign-in. Exit code."""
+    if not sys.stdin.isatty():
+        print("\n  This needs a terminal to type in. Docker: docker exec -it claritynet claritynet --set-password\n")
+        return 1
+    try:
+        first = getpass.getpass("\n  New password (at least 15 characters): ")
+        again = getpass.getpass("  Password again: ")
+    except (EOFError, KeyboardInterrupt):
+        print("\n  Nothing changed.\n")
+        return 1
+    if first != again:
+        print("\n  The two passwords are not the same. Nothing changed.\n")
+        return 1
+    try:
+        write_password(cache_dir() / "auth.json", first)
+    except Refused as problem:
+        print(f"\n  {problem} Nothing changed.\n")
+        return 1
+    except OSError as problem:
+        print(f"\n  Couldn't save it in {cache_dir()} ({problem.strerror}).\n")
+        return 1
+    print("\n  Password saved. Sign in with it on the dashboard.\n")
+    return 0
+
+
+def password_from_file(auth, name):
+    """--password-file: set the password from a file (Docker secrets) when none is set yet; never replace one.
+    A file that can't be read or a password the rules refuse stops the start (exit code 2), like a wrong option."""
+    if not auth.needed():
+        log("WARN", "Password file ignored: a password is already set. Use --set-password to change it.")
+        return
+    try:
+        text = Path(name).expanduser().read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as problem:
+        log("ERROR", f"Can't read the password file {name} ({getattr(problem, 'strerror', None) or 'not UTF-8 text'}).")
+        sys.exit(2)
+    try:
+        auth.set(text[:-2] if text.endswith("\r\n") else text[:-1] if text.endswith("\n") else text)   # one newline only
+    except Refused as problem:
+        log("ERROR", f"The password in {name} can't be used: {problem}")
+        sys.exit(2)
+    log("INFO", "Owner password set from the password file.")
 
 
 def server_problem(args):
@@ -238,6 +282,28 @@ def server_problem(args):
         return "Pick 1, 5 or 15 in server mode."
     clash = next((name for name, given in (("--save", args.save), ("--startup", args.startup), ("--update", args.update)) if given), "")
     return f"{clash} doesn't work with --server." if clash else ""
+
+
+def start_auth(args):
+    """Server mode: the owner password and sessions (in memory for the demo), the password file, and at a first
+    start the setup code in the log. None in desktop mode. A broken auth.json stops the start (exit code 1)."""
+    if not args.server:
+        return None
+    try:
+        auth = Auth(None if args.demo else cache_dir())
+    except AuthError as problem:
+        log("ERROR", str(problem))
+        sys.exit(1)
+    if args.password_file:
+        password_from_file(auth, args.password_file)
+    return auth
+
+
+def show_setup(auth, url):
+    """At a first start: where to go and the setup code, in the log (at WARN, so --quiet shows it too)."""
+    if auth and auth.needed():
+        log("WARN", f"First start: open {url.rstrip('/')} and enter the setup code {auth.new_code()}")
+        log("WARN", "(Docker: docker logs claritynet)")
 
 
 def make_parser():
@@ -278,6 +344,9 @@ def make_parser():
     add("--quiet", action="store_true", env="QUIET=1", help="server mode: log only warnings and errors")
     add("--update", action="store_true", help="check for a newer version now and install it")
     add("--quit", action="store_true", help="stop the ClarityNet that runs, after it saves its data")
+    add("--set-password", action="store_true", help="server mode: set the owner password (asks twice), then exit")
+    add("--password-file", metavar="FILE", env="PASSWORD_FILE",
+        help="server mode: set the owner password from this file when none is set yet (for Docker secrets)")
     add("--self-test", action="store_true", help=argparse.SUPPRESS)   # the start-up test before an update
     add("--version", action="version", version=f"ClarityNet {version_text()}")
     return parser, variables
@@ -345,9 +414,13 @@ def main():
         use_data(args.data)
     if args.self_test:
         sys.exit(self_test())
+    if args.set_password:
+        sys.exit(set_password())
     problem = server_problem(args) if args.server else ""
     if problem:
         parser.error(problem)                     # exit code 2, like any wrong option
+    if args.password_file and not args.server and not (args.quit or args.update):
+        parser.error("--password-file works only with --server.")
     if args.startup:
         try:
             print(f"\n  {set_startup(args.startup == 'on', args.port)}\n")
@@ -406,11 +479,12 @@ def main():
             webbrowser.open(target.as_uri())
         return
 
-    key = secrets.token_urlsafe(32)               # lets `--quit` on this computer stop a server (running.json)
+    auth = start_auth(args)
+    key = secrets.token_urlsafe(32)               # lets the command line on this computer talk to a server (running.json)
     try:
-        server = DashboardServer(args.port, scanner, key=key)
+        server = DashboardServer(args.port, scanner, key=key, auth=auth)
     except OSError:                               # another program has the port: take any free one
-        server = DashboardServer(0, scanner, asked_port=args.port, key=key)
+        server = DashboardServer(0, scanner, asked_port=args.port, key=key, auth=auth)
     port = server.server_address[1]
     url = scanner.address = f"http://127.0.0.1:{port}/"
     moved = f"Port {args.port} is used by another program, so the dashboard uses port {port} this time."
@@ -426,6 +500,7 @@ def main():
             log("WARN", moved)
         log("INFO", f"Dashboard: {url}")
         log("INFO", f"A scan every {store.settings['every'] // 60} min, one line each. Stop it with Ctrl+C or claritynet --quit.")
+        show_setup(auth, url)
         if SYSTEM == "Darwin":
             log("INFO", mac_note)
     else:
@@ -473,6 +548,8 @@ def main():
         if tray:
             tray.stop()
         store.flush()                             # scan results not written yet (before the port closes: --quit waits for that)
+        if auth:
+            auth.sessions.flush()                 # last-used times of sign-ins
         server.server_close()
         if not args.demo and recorded_port() == port:
             running_file().unlink(missing_ok=True)

@@ -22,7 +22,7 @@ from unittest import mock
 
 import support
 import claritynet
-from claritynet import cli, log, vendors
+from claritynet import auth, cli, log, vendors
 from claritynet import scanner as scanner_mod
 from claritynet.scanner import Scanner
 from claritynet.server import DashboardServer
@@ -197,6 +197,9 @@ class StartAndStop(unittest.TestCase):
 
     def setUp(self):
         self.addCleanup(log.set_mode, False, False)
+        self.addCleanup(vendors.set_data_dir, vendors.cache_dir())
+        self.data = support.SANDBOX / f"data-{self.id()}"                       # its own auth.json and sessions.json
+        vendors.set_data_dir(self.data)
         self.running = running_file(self)
         self.store_file = support.SANDBOX / f"devices-{self.id()}.json"
         self.tray, self.browser = mock.Mock(), mock.Mock()
@@ -265,9 +268,9 @@ class StartAndStop(unittest.TestCase):
         self.assertIn("INFO  A scan every 5 min", out.getvalue())
         refused = urllib.request.Request(f"http://127.0.0.1:{port}/api/quit", data=b"{}",
                                          headers={"X-ClarityNet": "1", "Content-Type": "application/json"})
-        with self.assertRaises(urllib.error.HTTPError) as answer:                 # the page can't stop a server
+        with self.assertRaises(urllib.error.HTTPError) as answer:                 # a browser can't stop a server
             urllib.request.urlopen(refused, timeout=5)
-        self.assertEqual(answer.exception.code, 403)
+        self.assertEqual(answer.exception.code, 401)
         answer.exception.close()
         self.assertIsNotNone(cli.call(port, "/api/quit", {}))                     # the command line on this computer can
         thread.join(10)
@@ -290,10 +293,12 @@ class StartAndStop(unittest.TestCase):
         self.assertIn("Stopped, data saved.", out.getvalue())
 
     def test_server_demo_works(self):
-        port, _, thread = self.run_main("--server", "--demo", "--port", str(support.free_port()))
-        state = self.state(port)
-        self.assertEqual((state["server"], state["demo"], state["settings"]["every"]), (True, True, 300))
+        port, out, thread = self.run_main("--server", "--demo", "--port", str(support.free_port()))
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as page:
+            self.assertIn(b'"kind": "setup"', page.read())                       # its password lives in memory only
+        self.assertIn("WARN  First start: open http://127.0.0.1:", out.getvalue())
         self.stop_with("SIGINT", thread)                                        # Ctrl+C
+        self.assertFalse((self.data / "auth.json").exists())
 
     def test_busy_port_moves_and_says_so(self):
         other = socket.socket()
@@ -324,6 +329,8 @@ class StartAndStop(unittest.TestCase):
 
     def test_quiet_server_logs_only_problems(self):
         out, port = io.StringIO(), support.free_port()
+        with mock.patch.object(auth, "SCRYPT", (2 ** 10, 8, 1)):
+            auth.write_password(self.data / "auth.json", "plum-vivid-otter-canal")   # set up before: no setup code to show
 
         def main():
             with args_for("--server", "--quiet", "--port", str(port)), contextlib.redirect_stdout(out):
@@ -337,6 +344,38 @@ class StartAndStop(unittest.TestCase):
         self.assertIsNotNone(cli.call(port, "/api/quit", {}))
         thread.join(10)
         self.assertEqual(out.getvalue(), "")                                    # all went well: nothing to say
+
+    def test_first_start_shows_the_setup_code(self):
+        port, out, thread = self.run_main("--server", "--port", str(support.free_port()))
+        cli.call(port, "/api/quit", {})
+        thread.join(10)
+        self.assertRegex(out.getvalue(), rf"WARN  First start: open http://127\.0\.0\.1:{port} and enter the setup code [2-9A-HJ-NP-Z]{{4}}-[2-9A-HJ-NP-Z]{{4}}\n"
+                                         r".*WARN  \(Docker: docker logs claritynet\)")
+
+    def test_broken_password_file_stops_the_start(self):
+        self.data.mkdir(parents=True, exist_ok=True)
+        (self.data / "auth.json").write_text("{broken", encoding="utf-8")
+        with args_for("--server", "--port", str(support.free_port())), contextlib.redirect_stdout(io.StringIO()) as out, \
+                self.assertRaises(SystemExit) as stop:
+            cli.main()
+        self.assertEqual(stop.exception.code, 1)
+        self.assertIn("ERROR  Can't read the password file", out.getvalue())
+        self.assertIn("--set-password", out.getvalue())
+
+    def test_sessions_are_saved_at_stop(self):
+        with mock.patch.object(auth, "SCRYPT", (2 ** 10, 8, 1)):
+            auth.write_password(self.data / "auth.json", "plum-vivid-otter-canal")
+            port, _, thread = self.run_main("--server", "--port", str(support.free_port()))
+            login = urllib.request.Request(f"http://127.0.0.1:{port}/api/login", data=b'{"password": "plum-vivid-otter-canal"}',
+                                           headers={"X-ClarityNet": "1", "Content-Type": "application/json"})
+            with urllib.request.urlopen(login, timeout=5) as answer:
+                cookie = answer.headers["Set-Cookie"].split(";")[0]
+        with mock.patch.object(auth, "private_write", wraps=auth.private_write) as write:
+            poll = urllib.request.Request(f"http://127.0.0.1:{port}/api/state", headers={"X-ClarityNet": "1", "Cookie": cookie})
+            urllib.request.urlopen(poll, timeout=5).close()
+            cli.call(port, "/api/quit", {})
+            thread.join(10)
+        self.assertEqual([call.args[0].name for call in write.call_args_list], ["sessions.json"])   # last-used times, once at stop
 
     def test_server_log_lines(self):
         port, out, thread = self.run_main("--server", "--port", str(support.free_port()))
@@ -354,6 +393,77 @@ def port_open(port):
     with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), timeout=0.5):
         return True
     return False
+
+
+class Passwords(unittest.TestCase):
+    """--set-password and --password-file."""
+
+    def setUp(self):
+        for patcher in (mock.patch.object(auth, "SCRYPT", (2 ** 10, 8, 1)), mock.patch.object(cli.sys.stdin, "isatty", return_value=True)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(vendors.set_data_dir, vendors.cache_dir())
+        self.addCleanup(log.set_mode, False, False)
+        self.data = support.SANDBOX / f"data-{self.id()}"
+        vendors.set_data_dir(self.data)
+
+    def set_password(self, *typed):
+        with args_for("--set-password"), mock.patch.object(cli.getpass, "getpass", side_effect=typed), \
+                contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as stop:
+            cli.main()
+        return stop.exception.code, out.getvalue()
+
+    def test_set_password_asks_twice_and_saves_a_hash(self):
+        self.assertEqual(self.set_password("plum-vivid-otter-canal", "plum-vivid-otter-canal"), (0, mock.ANY))
+        stored = (self.data / "auth.json").read_text(encoding="utf-8")
+        self.assertNotIn("plum", stored)
+        self.assertTrue(auth.Auth(self.data).login("plum-vivid-otter-canal", True))
+
+    def test_set_password_refusals_change_nothing(self):
+        for typed, said in ((("plum-vivid-otter-canal", "plum-vivid-otter-cana1"), "not the same"),
+                            (("too short", "too short"), "at least 15")):
+            code, out = self.set_password(*typed)
+            self.assertEqual(code, 1)
+            self.assertIn(said, out)
+            self.assertIn("Nothing changed.", out)
+        self.assertFalse((self.data / "auth.json").exists())
+
+    def test_set_password_needs_a_terminal(self):
+        with mock.patch.object(cli.sys.stdin, "isatty", return_value=False), mock.patch.object(cli.getpass, "getpass") as asked:
+            code, out = self.set_password()
+        asked.assert_not_called()
+        self.assertEqual(code, 1)
+        self.assertIn("docker exec -it claritynet claritynet --set-password", out)
+
+    def test_password_file_sets_once_then_is_ignored(self):
+        secret = support.SANDBOX / f"secret-{self.id()}"
+        secret.write_text("plum-vivid-otter-canal\n", encoding="utf-8")         # Docker secrets often end with a newline
+        owner = auth.Auth(self.data)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.password_from_file(owner, str(secret))
+        self.assertTrue(owner.login("plum-vivid-otter-canal", True))
+        self.assertIn("INFO  Owner password set from the password file.", out.getvalue())
+        secret.write_text("another long pass phrase\n", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.password_from_file(auth.Auth(self.data), str(secret))
+        self.assertIn("WARN  Password file ignored: a password is already set. Use --set-password to change it.", out.getvalue())
+        self.assertTrue(auth.Auth(self.data).login("plum-vivid-otter-canal", True))
+
+    def test_bad_password_file_exits_2(self):
+        secret = support.SANDBOX / f"secret-{self.id()}"
+        secret.write_text("short\n", encoding="utf-8")
+        for name in (str(secret), str(support.SANDBOX / "no-such-file")):
+            with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as stop:
+                cli.password_from_file(auth.Auth(None), name)
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn("ERROR", out.getvalue())
+            self.assertNotIn("short\n", out.getvalue())
+
+    def test_password_file_needs_server(self):
+        with args_for("--password-file", "x"), contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stop:
+            cli.main()
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("--password-file works only with --server.", err.getvalue())
 
 
 class ServerOptions(unittest.TestCase):

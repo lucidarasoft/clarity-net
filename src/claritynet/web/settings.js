@@ -50,7 +50,9 @@ function aboutCard() {
   const built = S.build ? "Build " + esc(S.build) : u && u.how === "home-assistant" ? "Updated by Home Assistant"
     : "Built from source" + (u && u.how === "source" ? " · update with git pull" : "");
   const server = S.server && !SNAPSHOT ? `<div class="ab-row ab-server"><div><b>Running as a server${info("server")}</b><small>${esc(S.listen || "")}</small></div>`
-    + `<button class="copy" type="button" data-copy="${esc(S.listen || "")}" aria-label="Copy address" title="Copy address">${I.copy}</button></div>` : "";
+    + `<button class="copy" type="button" data-copy="${esc(S.listen || "")}" aria-label="Copy address" title="Copy address">${I.copy}</button></div>`
+    + `<div class="ab-row"><div><b>Signed in as owner${info("signout")}</b><small>On this device</small></div>`
+    + `<button class="btn sm" type="button" data-set="signout">Sign out</button></div>` : "";
   return `<div class="set-about"><div class="ab-top"><div class="ab-ver"><b>ClarityNet ${esc(version)}</b><small>${built}</small></div>`
     + `<button class="copy" type="button" data-copy="${esc(full)}" aria-label="Copy version" title="Copy version">${I.copy}</button></div>${server}${rows}</div>`
     + `<p class="ab-by">by <a class="brandlink" href="https://lucidarasoft.com" target="_blank" rel="noopener">${I.star}LucidaraSoft</a> · `
@@ -160,6 +162,11 @@ $("settings").addEventListener("click", event => {
       return api("/api/quit", "POST", {}).catch(() => {}).finally(() => { closeSettings(); halted(); toast("ClarityNet stopped"); });
     }
     if (name === "makers") return $("get-makers").click();
+    if (name === "signout") {                // the server ends the session and deletes the cookie; the page goes with it
+      set.disabled = true;
+      return fetch("/api/logout", {method: "POST", headers: {"X-ClarityNet": "1"}, cache: "no-store"})
+        .catch(() => {}).finally(() => location.replace("/"));
+    }
   }
   const button = event.target.closest("[data-clear]");
   if (button) {
