@@ -435,10 +435,6 @@ def main():
         print("  Scanning now. Leave this running; press Ctrl+C here (or Quit in Settings) to stop.")
         if SYSTEM == "Darwin":
             print(f"  {mac_note}")
-    scanner.start()
-    scanner.listen()
-    threading.Thread(target=scanner.schedule, daemon=True).start()
-
     def stop_server():
         threading.Thread(target=server.shutdown, daemon=True).start()
 
@@ -462,6 +458,9 @@ def main():
         tray = Tray({"open": functools.partial(webbrowser.open, url), "scan": scanner.start, "quit": stop_server,
                      "update": update_from_tray}, scanner.started)
         tray.start()                              # Windows: the icon in the taskbar's notification area
+    scanner.start()                               # after the signal handlers: a stop during the first scan still saves
+    scanner.listen()
+    threading.Thread(target=scanner.schedule, daemon=True).start()
     server.after_change = show_counts
     show_counts()
     if not args.no_browser and not args.server:
