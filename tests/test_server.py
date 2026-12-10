@@ -14,8 +14,10 @@ import unittest
 from unittest import mock
 
 import support
+from claritynet import auth
 from claritynet import scanner as scanner_mod
 from claritynet import server
+from claritynet.auth import Auth
 from claritynet.scanner import Scanner
 from claritynet.server import DashboardServer
 from claritynet.store import Store
@@ -23,6 +25,7 @@ from claritynet.system import ScanError
 from support import raw_device
 
 NAS = "00:11:32:d4:90:6a"           # a demo device at 192.168.1.50
+GOOD = "plum-vivid-otter-canal"
 
 
 def serve(scanner):
@@ -386,6 +389,155 @@ class Page(unittest.TestCase):
         for cls in widths:
             self.assertTrue("." + cls + "{grid-column:" in css, cls)
 
+
+
+class SignIn(unittest.TestCase):
+    """Server mode with sign-in: setup, then every route needs a session (or the command line's key)."""
+
+    def setUp(self):
+        for patcher in (mock.patch.object(auth, "SCRYPT", (2 ** 10, 8, 1)), mock.patch.object(auth, "log")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        folder = support.SANDBOX / f"signin-{self.id()}"
+        self.scanner = Scanner(store=Store(None), server=True)
+        self.scanner.devices = [raw_device(host="Living-Room-TV.lan")]
+        self.scanner.network = {"cidr": "192.168.1.0/24"}
+        self.auth = Auth(folder)
+        self.dashboard = DashboardServer(0, self.scanner, key="local-key", auth=self.auth)
+        self.thread = threading.Thread(target=self.dashboard.serve_forever, daemon=True)
+        self.thread.start()
+        self.client = Client(self.dashboard.server_address[1])
+        self.addCleanup(self.dashboard.server_close)
+        self.addCleanup(self.dashboard.shutdown)
+
+    def remote(self):
+        """Requests as if from another device at home (the server listens on 127.0.0.1 only until #28)."""
+        patcher = mock.patch.object(server.Handler, "loopback", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def setup(self, **body):
+        status, headers, raw = self.client.call("POST", "/api/setup", dict({"password": GOOD}, **body))
+        return status, headers, json.loads(raw)
+
+    def signed_in(self):
+        status, headers, _ = self.setup()
+        self.assertEqual(status, 200)
+        return {"Cookie": headers["Set-Cookie"].split(";")[0]}
+
+    def test_before_setup_only_the_setup_page(self):
+        status, headers, page = self.client.call("GET", "/", api=False)
+        self.assertEqual((status, headers["Cache-Control"]), (200, "no-store"))
+        self.assertIn(b'{"kind": "setup", "code": false}', page)               # from the server itself: no code
+        self.assertNotIn(b"SNAPSHOT", page)
+        self.assertNotIn(b"Living-Room", page)
+        self.assertEqual(self.client.call("GET", "/api/state"), (401, mock.ANY, b'{"error": "Set up first."}'))
+        self.remote()
+        self.assertIn(b'{"kind": "setup", "code": true}', self.client.call("GET", "/", api=False)[2])
+
+    def test_setup_signs_in_and_closes(self):
+        status, headers, answer = self.setup()
+        self.assertEqual((status, answer), (200, {"ok": True}))
+        self.assertRegex(headers["Set-Cookie"], r"^claritynet_sid=[\w-]{43}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000$")
+        cookie = {"Cookie": headers["Set-Cookie"].split(";")[0]}
+        self.assertEqual(self.client.call("GET", "/api/state", headers=cookie)[0], 200)
+        status, _, page = self.client.call("GET", "/", api=False, headers=cookie)
+        self.assertIn(b"const SNAPSHOT = null;", page)                          # the dashboard
+        self.assertEqual(self.setup()[0], 409)
+        auth.log.assert_called_once_with("INFO", "Owner password set. Setup is closed.")
+        self.assertIn(b'{"kind": "signin", "code": false}', self.client.call("GET", "/", api=False)[2])
+
+    def test_remote_setup_needs_the_code(self):
+        code = self.auth.new_code()
+        self.remote()
+        self.assertEqual(self.setup(), (400, mock.ANY, {"error": "That setup code is not right.", "field": "code"}))
+        self.assertEqual(self.setup(code="WRONG")[0], 400)
+        self.assertEqual(self.setup(code=code)[0], 200)
+        self.assertEqual(self.setup(code=code)[0], 409)                          # the code no longer works
+
+    def test_every_route_needs_a_session(self):
+        for path in [*server.Handler.POST, "/api/quit"]:
+            if path in server.OPEN:
+                continue
+            self.assertEqual(self.client.call("POST", path, {})[0], 401, path)
+        for path in ("/api/state", "/api/export"):
+            self.assertEqual(self.client.call("GET", path)[0], 401, path)
+        cookie = self.signed_in()
+        for path in server.Handler.POST:
+            if path not in server.OPEN:
+                with mock.patch.object(self.scanner, "start"), mock.patch.object(server, "download_vendors"):
+                    self.assertNotEqual(self.client.call("POST", path, {}, headers=cookie)[0], 401, path)
+        for path in ("/api/state", "/api/export"):
+            self.assertEqual(self.client.call("GET", path, headers=cookie)[0], 200, path)
+        self.assertEqual(self.client.call("POST", "/api/quit", {}, headers=cookie)[0], 403)     # a page never stops a server
+        self.assertEqual(self.client.call("GET", "/api/state", headers={"Cookie": "claritynet_sid=made-up"})[0], 401)
+
+    def test_sign_in_page_has_no_device_data(self):
+        self.auth.set(GOOD)
+        status, _, page = self.client.call("GET", "/", api=False)
+        self.assertEqual(status, 200)
+        self.assertIn(b'{"kind": "signin", "code": false}', page)
+        for secret in (b"SNAPSHOT", b"Living-Room", b"192.168.1.50", b"00:11:32", b"\"able\", \"ace\""):
+            self.assertNotIn(secret, page)
+
+    def test_sign_in_new_id_each_time_and_sign_out(self):
+        self.auth.set(GOOD)
+        status, headers, raw = self.client.call("POST", "/api/login", {"password": "not the right one at all", "keep": True})
+        self.assertEqual((status, json.loads(raw)["error"], "Set-Cookie" in headers), (401, "That password is not right.", False))
+        status, headers, _ = self.client.call("POST", "/api/login", {"password": GOOD, "keep": False})
+        self.assertEqual((status, headers["Set-Cookie"].endswith("Path=/")), (200, True))       # not kept: no Max-Age
+        first = {"Cookie": headers["Set-Cookie"].split(";")[0]}
+        status, headers, _ = self.client.call("POST", "/api/login", {"password": GOOD}, headers=first)
+        second = {"Cookie": headers["Set-Cookie"].split(";")[0]}
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.client.call("GET", "/api/state", headers=first)[0], 401)          # the old ID ended
+        self.assertEqual(self.client.call("GET", "/api/state", headers=second)[0], 200)
+        status, headers, _ = self.client.call("POST", "/api/logout", {}, headers=second)
+        self.assertEqual((status, headers["Set-Cookie"]), (200, "claritynet_sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"))
+        self.assertEqual(self.client.call("GET", "/api/state", headers=second)[0], 401)
+        self.assertEqual(self.client.call("POST", "/api/login", {"keep": True})[0], 400)
+
+    def test_cookie_needs_the_dashboard_header(self):
+        cookie = self.signed_in()
+        self.assertEqual(self.client.call("GET", "/api/state", api=False, headers=cookie)[0], 404)
+        self.assertEqual(self.client.call("POST", "/api/scan", {}, api=False, headers=cookie)[0], 403)
+
+    def test_command_line_key_only_from_this_computer(self):
+        key = {"X-ClarityNet-Key": "local-key"}
+        self.assertEqual(self.client.call("GET", "/api/state", headers=key)[0], 200)            # a second start finds it
+        self.assertEqual(self.client.call("GET", "/api/state", headers={"X-ClarityNet-Key": "nope"})[0], 401)
+        self.remote()
+        self.assertEqual(self.client.call("GET", "/api/state", headers=key)[0], 401)
+        self.assertEqual(self.client.call("POST", "/api/quit", {}, headers=key)[0], 401)
+        self.assertTrue(self.thread.is_alive())
+
+
+class DesktopHasNoSignIn(unittest.TestCase):
+    def test_sign_in_routes_are_not_there(self):
+        dashboard, port, _ = serve(Scanner(store=Store(None)))
+        self.addCleanup(dashboard.server_close)
+        self.addCleanup(dashboard.shutdown)
+        for path in server.OPEN:
+            self.assertEqual(Client(port).call("POST", path, {"password": GOOD})[0], 404, path)
+        self.assertIn(b"const SNAPSHOT = null;", Client(port).call("GET", "/", api=False)[2])
+
+
+class AuthPage(unittest.TestCase):
+    def test_setup_page_is_whole_and_offline(self):
+        page = server.page_for_auth("setup", True)
+        for left in ("/*AUTH_CSS*/", "/*AUTH_JS*/", "/*AUTH*/null", "/*WORDS*/[]", "googleapis"):
+            self.assertNotIn(left, page)
+        self.assertIn("font/woff2;base64,", page)
+        words = server.words()
+        self.assertGreaterEqual(len(words), 1296)                                # 4 words: over 41 bits
+        self.assertTrue(all(re.fullmatch(r"[a-z]{3,6}", w) for w in words))    # 4 words and 3 dashes: never under 15
+        self.assertEqual(len(set(words)), len(words))
+        for name in ("auth.html", "auth.css", "auth.js", "signin.js", "words.txt"):
+            self.assertIn("SPDX-License-Identifier: Apache-2.0", server.read_web(name), name)
+
+    def test_sign_in_page_has_no_words(self):
+        page = server.page_for_auth("signin")
+        self.assertIn("const WORDS = /*WORDS*/[];", page)
 
 
 class Updates(unittest.TestCase):

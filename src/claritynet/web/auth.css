@@ -1,0 +1,54 @@
+/* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
+/* ---------- setup and sign-in (server mode): its own page, and the card in place of the dashboard ---------- */
+.auth-page{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;min-height:100vh;min-height:100dvh;padding:28px 16px}
+.a-wrap{width:100%;max-width:404px}
+.a-card{display:flex;flex-direction:column;margin:0;padding:28px 28px 24px;border:1px solid var(--line);border-radius:18px;background:var(--panel);box-shadow:var(--shadow);animation:a-in .45s var(--ease) both}
+.a-brand{display:flex;align-items:center;gap:9px;font:600 12px/1 var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+.a-brand .star{width:16px;height:16px}
+.a-brand .star path{fill:var(--star-a)}
+.a-brand .star circle{fill:var(--star-b)}
+.a-title{margin:18px 0 0;font:600 22px/1.25 var(--sans);letter-spacing:-.01em;overflow-wrap:anywhere}
+.a-sub{margin:6px 0 0;color:var(--muted);font-size:14px}
+.a-label{display:flex;align-items:center;margin:18px 0 6px;font-weight:500;font-size:14px}
+.a-field{position:relative}
+.a-field input{width:100%;height:46px;padding:0 70px 0 14px;border:1px solid var(--line);border-radius:11px;background:var(--bg);font-size:16px;transition:border-color .2s,box-shadow .2s}  /* 16px: phones don't zoom in */
+.a-field input.a-code{padding-right:14px;font-weight:600;letter-spacing:.16em;font-variant-numeric:tabular-nums}
+.a-field input.a-code::placeholder{font-weight:400;letter-spacing:.16em;color:color-mix(in srgb,var(--muted) 60%,transparent)}
+.a-field input:focus{outline:none;border-color:var(--navy);box-shadow:0 0 0 3px color-mix(in srgb,var(--navy) 22%,transparent)}
+.a-field input[aria-invalid=true]{border-color:var(--bad)}
+.a-field input[aria-invalid=true]:focus{box-shadow:0 0 0 3px color-mix(in srgb,var(--bad) 20%,transparent)}
+.a-show{position:absolute;top:7px;right:7px;height:32px;padding:0 10px;border:0;border-radius:8px;background:none;color:var(--muted);font-weight:500;font-size:13px;cursor:pointer;transition:background-color .15s,color .15s}
+.a-show:hover{background:var(--card);color:var(--ink)}
+.a-hint{margin:6px 0 0;color:var(--muted);font-size:12.5px;font-variant-numeric:tabular-nums}
+.a-hint.ok{color:var(--c-you)}
+.a-hint:has(+.a-err:not(:empty)){display:none}     /* the error says it already */
+.a-hint.ok::before{content:"";display:inline-block;width:9px;height:5px;margin:0 7px 3px 1px;border:solid currentColor;border-width:0 0 2px 2px;transform:rotate(-45deg)}
+.a-err{margin:6px 0 0;color:var(--bad);font-size:13px;font-weight:500}
+.a-err:empty{display:none}
+.a-check{display:flex;align-items:center;gap:10px;margin:18px 0 0;font-size:14px;cursor:pointer}
+.a-check input{flex:none;width:18px;height:18px;margin:0;accent-color:var(--navy);cursor:pointer}
+.a-check .info{margin-left:0}
+.a-go{justify-content:center;width:100%;height:46px;margin-top:22px;font-size:15px}
+.a-go:disabled{opacity:.7;cursor:progress}
+.a-link{padding:0;border:0;background:none;color:var(--navy);font-weight:500;font-size:13.5px;text-decoration:underline;text-decoration-thickness:1px;text-decoration-color:color-mix(in srgb,var(--navy) 45%,transparent);text-underline-offset:3px;cursor:pointer}
+.a-link:hover{text-decoration-color:currentColor}
+.a-suggest{display:flex;align-items:center;margin-top:14px}
+.a-foot{display:flex;justify-content:center;margin-top:16px}
+.a-note{margin:14px 0 0;padding:9px 12px;border-radius:10px;background:color-mix(in srgb,var(--star-a) 12%,var(--panel));font-size:13px;line-height:1.45}
+.a-sub+.a-note,.a-title+.a-note{margin-top:12px}
+.a-help{margin:10px 0 0;padding:10px 12px;border-radius:10px;background:var(--card);font-size:13px;line-height:1.6;overflow-wrap:anywhere;animation:a-in .25s var(--ease)}
+.a-help code{font:500 12.5px ui-monospace,SFMono-Regular,Consolas,monospace}
+.a-by{margin:0;color:var(--muted);font-size:12px;text-align:center}
+.a-by a{color:inherit}
+/* the dashboard, signed out while open: the card covers it; the page under it is hidden and can't be reached */
+.auth-layer{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:28px 16px;overflow-y:auto;background:var(--bg);animation:a-fade .3s var(--ease)}
+.auth-layer .a-wrap{margin:auto}
+body.locked{overflow:hidden}
+body.locked .wrap>:not(.pop){visibility:hidden;opacity:0}     /* opacity too: an open panel may set its own visibility */
+@keyframes a-in{from{opacity:0;transform:translateY(10px)}}
+@keyframes a-fade{from{opacity:0}}
+@media (max-width:480px){
+  .a-card{padding:22px 18px 20px;border-radius:16px}
+  .a-title{font-size:20px}
+}
+@media (prefers-reduced-motion:reduce){.a-card,.a-help,.auth-layer{animation:none}}

@@ -86,9 +86,20 @@ prints in a browser; Settings > About says "Running as a server". Buttons that a
 Stop it with Ctrl+C, `claritynet --quit`, or your system's normal stop (Docker, systemd send SIGTERM). It saves
 your data first. Try it with made-up devices: `claritynet --server --demo`.
 
+**Owner password and sign-in.** Only the owner can open a server's dashboard. At the first start the log shows a
+one-time setup code (`First start: open http://... and enter the setup code K7QD-3MZP`, valid 60 minutes; restart
+for a new one). Open the address, enter the code and choose a password of at least 15 characters ("Suggest a
+passphrase" gives four easy words). A browser on the server itself doesn't need the code. After that, each phone or
+computer signs in once: "Keep me signed in" lasts 30 days from the last visit (90 at most), otherwise 12 hours.
+Sign out in Settings > About. Forgot the password? Run `claritynet --set-password` on the server (Docker:
+`docker exec -it claritynet claritynet --set-password`). For Docker secrets, `--password-file FILE` (or
+`CLARITYNET_PASSWORD_FILE`) sets the password when none is set yet. Only a hash of the password is kept
+(`auth.json` in the data folder, scrypt), and the command line on the server (`--quit`, a second start) keeps working
+without a password. The desktop version never asks for one.
+
 **Settings without editing files.** Every option can also be set with a variable, handy in Docker or a service:
 `CLARITYNET_SERVER=1`, `CLARITYNET_PORT`, `CLARITYNET_EVERY`, `CLARITYNET_SUBNET`, `CLARITYNET_INTERNET`,
-`CLARITYNET_DATA`, `CLARITYNET_UPDATES`, `CLARITYNET_UPDATE_CHECK=off` and `CLARITYNET_QUIET=1`
+`CLARITYNET_DATA`, `CLARITYNET_UPDATES`, `CLARITYNET_UPDATE_CHECK=off`, `CLARITYNET_QUIET=1` and `CLARITYNET_PASSWORD_FILE`
 (`claritynet --help` names the variable next to each option). An option on the command line wins over its
 variable, and a wrong value stops ClarityNet at once with the reason. Settings > Data shows the data folder and which
 settings came from variables (names only, never values). `--data DIR` (or `CLARITYNET_DATA`) keeps every

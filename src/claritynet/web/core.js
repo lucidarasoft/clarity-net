@@ -69,6 +69,7 @@ const I = {
 
 /* ---------- the explanations behind each "i" ---------- */
 const TIPS = {
+  ...SIGN_TIPS,
   net: () => {
     const n = (S && S.network) || {};
     return [n.cidr && `Range: ${n.cidr}`, n.self && `This computer: ${n.self}`, n.gateway && `Router: ${n.gateway}${n.router ? ` (${n.router})` : ""}`, n.hosts && `Addresses checked: ${n.hosts}`,
@@ -132,6 +133,7 @@ const TIPS = {
   quit: "Stops the ClarityNet program. Scanning, the activity log and alerts stop until you start it again.",
   envvars: "Some settings were given when ClarityNet started (environment variables). Change them where ClarityNet is started, for example in your Docker compose file.",
   server: "ClarityNet runs on this computer all day and you open it from other devices. Programs that act on this computer's own screen are hidden.",
+  signout: "Signs out this device only.",
   serverstop: "To stop it, use the server itself: press Ctrl+C where it runs, run claritynet --quit, or stop its Docker container or service. It saves your data first.",
   reset: "Deletes every remembered device, name, group, note and all history. Settings stay.",
   keys: () => "<kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>Devices, Insights, Activity\n<kbd>/</kbd>Search\n"
@@ -163,6 +165,7 @@ const announced = new Set();           // keys already announced as new on this 
 let hub = null, S = null, shownAt = null;
 let polling = false, wasScanning = false, stopped = false, starting = false, watched = false, doneAt = 0;
 let deferred = false;                  // a redraw waits while someone types in a row
+let locked = false;                    // server mode: the session ended and the sign-in card covers the page
 const cfg = () => (S && S.settings) || {every: 0, notify: false};      // background scans and desktop alerts live on the scanner
 let theme = keep.get("theme", "auto");
 let filter = "all", query = "", order = keep.get("sort", "status"), groupSel = "";
@@ -182,6 +185,10 @@ async function api(path, method, data) {
   if (data !== undefined) headers["Content-Type"] = "application/json";
   const res = await fetch(path, {method: method || "GET", headers, cache: "no-store", body: data === undefined ? undefined : JSON.stringify(data)});
   if (res.status === 204) return null;
+  if (res.status === 401 && !SNAPSHOT) {
+    signedOut();
+    throw Object.assign(new Error("Sign in first."), {fromScanner: true});
+  }
   const body = await res.json();
   if (!res.ok) throw Object.assign(new Error(body.error || "Request failed"), {fromScanner: true});
   stateTag = res.headers.get("X-ClarityNet-Tag") || stateTag;
@@ -191,7 +198,7 @@ async function api(path, method, data) {
 const watchingCheck = () => !document.hidden && (S.devices || []).some(d => d.checking && open.has(d.key));
 const updateBusy = () => !document.hidden && !!S.update && ["downloading", "verifying", "installing"].includes(S.update.status);
 async function poll() {
-  if (polling) return;
+  if (polling || locked) return;
   polling = true;
   try {
     do {
@@ -213,6 +220,7 @@ async function scan() {
 }
 
 function halted() {
+  if (locked) return;                  // signed out: not stopped
   lostDuringUpdate();                  // an update restarts the program: the page waits for it, quietly
   if (S) S.scanning = false;
   stateTag = "";                       // the next answer is drawn in full, so the page comes back to life
@@ -221,6 +229,35 @@ function halted() {
   scope.classList.remove("busy");
   scope.classList.add("off");
   bar();
+}
+
+/* Server mode: the session ended (signed out on another tab, or too old). The sign-in card covers the page in
+   place and polling pauses; nothing under it can be reached. Signed in again, the page goes on where it was:
+   the same view, the same open device. */
+function signedOut() {
+  if (locked) return;
+  locked = true;
+  closeSettings();
+  closeMenu();
+  closeWho();
+  hideTip();
+  document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
+  const wrap = document.querySelector(".wrap"), layer = document.createElement("div");
+  layer.className = "auth-layer";
+  layer.innerHTML = `<div class="a-wrap">${signinHTML("Your session ended. Sign in to go on.")}</div>`;
+  document.body.appendChild(layer);
+  document.body.classList.add("locked");
+  wrap.inert = true;
+  wireSignin(layer.querySelector("form"), () => {
+    layer.remove();
+    document.body.classList.remove("locked");
+    wrap.inert = false;
+    locked = false;
+    stateTag = "";                     // the next answer is drawn in full
+    poll();
+    toast("Signed in", I.check);
+  });
+  if (finePointer) layer.querySelector("#a-pass").focus();
 }
 
 /* Send a change (name, type, known, forget, wake, settings), then redraw with the answer. */
@@ -369,12 +406,13 @@ function saveFile(blob, what, ext) {
   toast("Saved " + link.download, I.check);
 }
 
-function toast(message, icon) {
+function toast(message, icon, ms) {
+  if (locked) return;                  // nobody sees it under the sign-in card
   const el = document.createElement("div");
   el.className = "toast";
   el.innerHTML = (icon || "") + `<span>${esc(message)}</span>`;
   $("toasts").appendChild(el);
-  setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 300); }, 2600);
+  setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 300); }, ms || 2600);
 }
 
 async function copy(text) {
