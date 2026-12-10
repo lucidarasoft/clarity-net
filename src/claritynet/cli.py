@@ -11,6 +11,7 @@ import os
 import secrets
 import signal
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -19,17 +20,24 @@ from pathlib import Path
 
 from . import version_text
 from .actions import DEFAULT_PORT, set_startup
+from .log import log, set_mode
 from .scanner import Scanner
 from .server import DashboardServer, page_for, port_answers, print_devices, scan_line
-from .store import STORE_FILE, Store, internet_target
+from .store import Store, internet_target, store_file
 from .system import MAX_ADDRESSES, SYSTEM, ScanError
 from .tray import Tray
 from .update import UpdateError, Updater, self_test
-from .vendors import cache_dir, load_vendors
+from .vendors import cache_dir, load_vendors, set_data_dir
 
-RUNNING_FILE = cache_dir() / "running.json"       # the port of the copy that runs now (it may not be --port), and its key
 SERVER_EVERY = 300                                # server mode scans this often when no interval was chosen (seconds)
-ON, OFF = ("on", "1", "yes", "true"), ("off", "0", "no", "false")   # words for CLARITYNET_UPDATES and CLARITYNET_UPDATE_CHECK
+ENV = "CLARITYNET_"                               # every option can also be set with CLARITYNET_<NAME> (see make_parser)
+ON, OFF = ("on", "1", "yes", "true"), ("off", "0", "no", "false")   # words for on/off variables
+
+
+def running_file():
+    """The port of the copy that runs now (it may not be --port), and its key. In the data folder, so copies with
+    their own --data run side by side."""
+    return cache_dir() / "running.json"
 
 
 def subnet_type(text):
@@ -43,10 +51,18 @@ def subnet_type(text):
 
 
 def port_type(text):
-    port = int(text)
+    try:
+        port = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} isn't a port. Pick a port from 1 to 65535.") from None
     if not 1 <= port <= 65535:
         raise argparse.ArgumentTypeError("pick a port from 1 to 65535.")
     return port
+
+
+def on_off(text):
+    word = text.strip().lower()
+    return "on" if word in ON else "off" if word in OFF else word
 
 
 def internet_type(text):
@@ -88,7 +104,7 @@ def call(port, path, data=None, timeout=1.5):
 def running_entry():
     """What running.json says: {"port", "key"}, or {} when there is nothing readable."""
     try:
-        entry = json.loads(RUNNING_FILE.read_text(encoding="utf-8"))
+        entry = json.loads(running_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return entry if isinstance(entry, dict) else {}
@@ -176,7 +192,7 @@ def update_running(port):
 
 def update_here():
     """--update with no ClarityNet running: check, download and install in this process. Exit code."""
-    updater = Updater(Store(STORE_FILE).load())
+    updater = Updater(Store(store_file()).load())
     if updater.way["how"] == "source":
         print("\n  Built from source. Update with git pull.\n")
         return 0
@@ -206,10 +222,11 @@ def update_here():
 def remember_port(port, key):
     """Write down where this copy runs, so the next start finds it whatever the port, and the key that lets the
     command line stop a server (`--quit`). Only this user may read the file (0600 on Linux and macOS)."""
+    path = running_file()
     try:
-        RUNNING_FILE.parent.mkdir(parents=True, exist_ok=True)
-        RUNNING_FILE.unlink(missing_ok=True)      # made again, so the mode below applies
-        with os.fdopen(os.open(RUNNING_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as file:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)              # made again, so the mode below applies
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as file:
             json.dump({"port": port, "key": key}, file)
     except OSError:
         pass
@@ -223,36 +240,109 @@ def server_problem(args):
     return f"{clash} doesn't work with --server." if clash else ""
 
 
+def make_parser():
+    """The options, and next to each the CLARITYNET_ variable that can set it: (parser, [(action, NAME)])."""
+    parser = argparse.ArgumentParser(description="See every device on your local network, Wi-Fi or cable, in a live dashboard. "
+                                                 "Each option can also be set with the variable named next to it; "
+                                                 "an option on the command line wins.")
+    variables = []
+
+    def add(*flags, env="", **options):           # env: "PORT", or "SERVER=1" for a switch (the name, then how to turn it on)
+        if env:
+            options["help"] += f" [{ENV}{env}]"
+        action = parser.add_argument(*flags, **options)
+        if env:
+            variables.append((action, env.split("=")[0]))
+    add("--subnet", type=subnet_type, metavar="RANGE", env="SUBNET",
+        help="scan this range instead of the detected one, e.g. 192.168.1.0/24 (useful when a VPN is on)")
+    add("--save", metavar="FILE", help="scan once, write a standalone HTML report, and exit")
+    add("--port", type=port_type, env="PORT",
+        help=f"port for the local dashboard (default {DEFAULT_PORT}); with --startup on, sign-in starts use it too")
+    add("--no-browser", action="store_true", help="don't open the browser automatically")
+    add("--demo", action="store_true", help="show made-up devices instead of scanning")
+    add("--server", action="store_true", env="SERVER=1",
+        help="run all day with no browser or tray; open the dashboard from other devices")
+    add("--data", metavar="DIR", env="DATA",
+        help="keep ClarityNet's data in this folder (made when missing) instead of the usual one; "
+             "copies with their own folder and port can run side by side")
+    add("--every", type=int, choices=(0, 1, 5, 15), metavar="MIN", env="EVERY",
+        help="scan in the background every 1, 5 or 15 minutes (0 turns it off); remembered")
+    add("--internet", type=internet_type, metavar="TARGET", env="INTERNET",
+        help="with each scan, ping the internet to show how fast it answers: cloudflare (1.1.1.1), "
+             "google (8.8.8.8), another public address, or off (the default); remembered")
+    add("--startup", choices=("on", "off"), help="start ClarityNet quietly when you sign in (on), or stop doing that (off)")
+    add("--updates", type=on_off, choices=("on", "off"), env="UPDATES",
+        help="install new versions by themselves while the dashboard page is closed (on, the default), "
+             "or only tell you (off); remembered. The variable sets it for one run and the page can't change it")
+    add("--no-update-check", action="store_true", env="UPDATE_CHECK=off", help="never ask GitHub for a newer version")
+    add("--quiet", action="store_true", env="QUIET=1", help="server mode: log only warnings and errors")
+    add("--update", action="store_true", help="check for a newer version now and install it")
+    add("--quit", action="store_true", help="stop the ClarityNet that runs, after it saves its data")
+    add("--self-test", action="store_true", help=argparse.SUPPRESS)   # the start-up test before an update
+    add("--version", action="version", version=f"ClarityNet {version_text()}")
+    return parser, variables
+
+
+def env_value(action, text):
+    """A variable's text as its option's value, checked the way the flag is. Raises ValueError with the reason."""
+    if action.nargs == 0:                         # a switch
+        if text.lower() not in ON + OFF:
+            raise ValueError("use 1 to turn it on or 0 to turn it off.")
+        return text.lower() in ON
+    try:
+        value = action.type(text) if action.type else text
+    except argparse.ArgumentTypeError as problem:
+        raise ValueError(str(problem)) from None
+    except ValueError:                            # int()
+        raise ValueError(f"{text!r} isn't a number.") from None
+    if action.choices is not None and value not in action.choices:
+        words = [str(choice) for choice in action.choices]
+        raise ValueError(f"pick {', '.join(words[:-1])} or {words[-1]}.")
+    return value
+
+
+def from_env(parser, args, variables):
+    """Fill each option not given on the command line from its CLARITYNET_ variable; an empty one counts as unset.
+    A wrong value stops here like a wrong flag (exit code 2), naming the variable. Returns the short names used."""
+    used = []
+    for action, name in variables:
+        text, given = os.environ.get(ENV + name, "").strip(), getattr(args, action.dest)
+        if not text or (given is not None and given is not False):     # `is`: --every 0 was given too
+            continue
+        try:
+            value = env_value(action, text)
+        except ValueError as problem:
+            parser.error(f"{ENV}{name}: {problem}")
+        setattr(args, action.dest, not value if name == "UPDATE_CHECK" else value)   # UPDATE_CHECK=off is --no-update-check
+        used.append(name)
+    return used
+
+
+def use_data(text):
+    """--data: keep every file in this folder, made when missing (only this user may open it on Linux and macOS).
+    A folder that can't be written stops here with one line and exit code 2."""
+    folder = Path(text).expanduser().resolve()   # a relative path: from the folder ClarityNet starts in
+    try:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=folder):
+            pass
+    except OSError as problem:
+        print(f"Can't write to {folder}: {(problem.strerror or 'not a folder').lower()}.", file=sys.stderr)
+        sys.exit(2)
+    set_data_dir(folder)
+
+
 def main():
-    parser = argparse.ArgumentParser(description="See every device on your local network, Wi-Fi or cable, in a live dashboard.")
-    parser.add_argument("--subnet", type=subnet_type, metavar="RANGE",
-                        help="scan this range instead of the detected one, e.g. 192.168.1.0/24 "
-                             "(useful when a VPN is on)")
-    parser.add_argument("--save", metavar="FILE", help="scan once, write a standalone HTML report, and exit")
-    parser.add_argument("--port", type=port_type, default=DEFAULT_PORT,
-                        help=f"port for the local dashboard (default {DEFAULT_PORT}); "
-                             "with --startup on, sign-in starts use it too")
-    parser.add_argument("--no-browser", action="store_true", help="don't open the browser automatically")
-    parser.add_argument("--demo", action="store_true", help="show made-up devices instead of scanning")
-    parser.add_argument("--server", action="store_true",
-                        help="run all day with no browser or tray; open the dashboard from other devices")
-    parser.add_argument("--every", type=int, choices=(0, 1, 5, 15), metavar="MIN",
-                        help="scan in the background every 1, 5 or 15 minutes (0 turns it off); remembered")
-    parser.add_argument("--internet", type=internet_type, metavar="TARGET",
-                        help="with each scan, ping the internet to show how fast it answers: cloudflare (1.1.1.1), "
-                             "google (8.8.8.8), another public address, or off (the default); remembered")
-    parser.add_argument("--startup", choices=("on", "off"),
-                        help="start ClarityNet quietly when you sign in (on), or stop doing that (off)")
-    parser.add_argument("--updates", choices=("on", "off"),
-                        help="install new versions by themselves while the dashboard page is closed (on, the default), "
-                             "or only tell you (off); remembered. CLARITYNET_UPDATES sets it for one run")
-    parser.add_argument("--no-update-check", action="store_true",
-                        help="never ask GitHub for a newer version (same as CLARITYNET_UPDATE_CHECK=off)")
-    parser.add_argument("--update", action="store_true", help="check for a newer version now and install it")
-    parser.add_argument("--quit", action="store_true", help="stop the ClarityNet that runs, after it saves its data")
-    parser.add_argument("--self-test", action="store_true", help=argparse.SUPPRESS)   # the start-up test before an update
-    parser.add_argument("--version", action="version", version=f"ClarityNet {version_text()}")
+    parser, variables = make_parser()
     args = parser.parse_args()
+    used = from_env(parser, args, variables)
+    set_mode(args.server, args.quiet)
+    args.port = args.port or DEFAULT_PORT
+    locked = None
+    if "UPDATES" in used:                         # the variable decides for this run only (not remembered; the page's switch is locked)
+        locked, args.updates = args.updates == "on", None
+    if args.data:
+        use_data(args.data)
     if args.self_test:
         sys.exit(self_test())
     problem = server_problem(args) if args.server else ""
@@ -279,7 +369,7 @@ def main():
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
     load_vendors()
-    store = Store(None if args.demo else STORE_FILE).load()
+    store = Store(None if args.demo else store_file()).load()
     changes = setting_changes(args)
     if args.server and not store.settings["every"] and "every" not in changes:
         changes["every"] = SERVER_EVERY           # a server always scans; remembered like any other choice
@@ -296,15 +386,12 @@ def main():
 
     def scan_done(sweep):
         if args.server:
-            print(scan_line(sweep), flush=True)
+            log("ERROR" if sweep.error else "INFO", scan_line(sweep))
         else:
             print_devices(sweep)
         show_counts()
-    env = os.environ.get("CLARITYNET_UPDATES", "").strip().lower()
-    checks = not args.no_update_check and os.environ.get("CLARITYNET_UPDATE_CHECK", "").strip().lower() not in OFF
-    updater = None if args.save else Updater(store, checks=checks, locked=True if env in ON else False if env in OFF else None,
-                                             demo=args.demo)
-    scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store, updater=updater, server=args.server)
+    updater = None if args.save else Updater(store, checks=not args.no_update_check, locked=locked, demo=args.demo)
+    scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store, updater=updater, server=args.server, env=used)
 
     if args.save:
         print("\n  Scanning, this takes about ten seconds ...")
@@ -326,18 +413,28 @@ def main():
         server = DashboardServer(0, scanner, asked_port=args.port, key=key)
     port = server.server_address[1]
     url = scanner.address = f"http://127.0.0.1:{port}/"
-    if port != args.port:
-        print(f"\n  Port {args.port} is used by another program, so the dashboard uses port {port} this time.")
+    moved = f"Port {args.port} is used by another program, so the dashboard uses port {port} this time."
+    mac_note = "If macOS asks whether your terminal may find devices on your local network, choose Allow."
     if not args.demo:
         remember_port(port, key)
-    print(f"\n  Dashboard: {url}")
     if args.server:
-        print(f"  Server mode: a scan every {store.settings['every'] // 60} min, one line each. "
-              "Stop it with Ctrl+C or claritynet --quit.", flush=True)
+        log("INFO", f"ClarityNet {version_text()} started in server mode" + (" with made-up devices" if args.demo else ""))
+        log("INFO", f"Data folder: {cache_dir()}")
+        if used:
+            log("INFO", f"Settings from the environment: {', '.join(used)}")
+        if port != args.port:
+            log("WARN", moved)
+        log("INFO", f"Dashboard: {url}")
+        log("INFO", f"A scan every {store.settings['every'] // 60} min, one line each. Stop it with Ctrl+C or claritynet --quit.")
+        if SYSTEM == "Darwin":
+            log("INFO", mac_note)
     else:
+        if port != args.port:
+            print(f"\n  {moved}")
+        print(f"\n  Dashboard: {url}")
         print("  Scanning now. Leave this running; press Ctrl+C here (or Quit in Settings) to stop.")
-    if SYSTEM == "Darwin":
-        print("  If macOS asks whether your terminal may find devices on your local network, choose Allow.")
+        if SYSTEM == "Darwin":
+            print(f"  {mac_note}")
     scanner.start()
     scanner.listen()
     threading.Thread(target=scanner.schedule, daemon=True).start()
@@ -379,11 +476,11 @@ def main():
         store.flush()                             # scan results not written yet (before the port closes: --quit waits for that)
         server.server_close()
         if not args.demo and recorded_port() == port:
-            RUNNING_FILE.unlink(missing_ok=True)
+            running_file().unlink(missing_ok=True)
     if updater.switch_ready and not args.demo:    # Update: everything is saved, now switch to the new version
         updater.finish(sys.argv[1:])
         os._exit(0)                               # at once: slow background work (port checks) must not hold up the new version
     if args.server:
-        print(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  Stopped, data saved.", flush=True)
+        log("INFO", "Stopped, data saved.")
         if scanner.busy() or scanner.checking:    # their worker threads would hold up the exit (Docker waits 10 s); all is saved
             os._exit(0)

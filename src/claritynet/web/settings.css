@@ -40,6 +40,8 @@
 .set-path{display:flex;align-items:center;gap:8px;margin:12px 0 12px;padding:8px 8px 8px 12px;border-radius:10px;background:var(--bg);color:var(--muted);font-size:12.5px}
 .set-path span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .set-path .copy{opacity:1}
+.set-env{margin:12px 0 12px 2px;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}   /* under the data folder: names only */
+.set-path + .set-env{margin-top:-4px}
 .brand:hover .star{transform:rotate(90deg) scale(1.2)}
 /* About and updates: version and build, and the update row under them, in one card; the maker in a quiet line */
 .set-about{margin:10px 0 0;border-radius:12px;background:var(--bg)}

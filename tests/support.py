@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Shared set-up for the tests. Import it before claritynet.
 
-It puts src/ on the path and points every user folder (data, cache, sign-in entries, home) at a
-throw-away folder, so no test can touch the real devices.json, maker list or Startup folder.
+It puts src/ on the path and points every user folder (data, cache, sign-in entries, home) and the
+data folder (vendors.set_data_dir) at a throw-away folder, so no test can touch the real devices.json, maker list or Startup folder.
 No test uses the network: scans run on fakes."""
 
 import atexit
@@ -23,7 +23,9 @@ for _name in ("LOCALAPPDATA", "APPDATA", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "H
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from claritynet import names  # noqa: E402  (needs the path above)
+from claritynet import names, vendors  # noqa: E402  (needs the path above)
+
+vendors.set_data_dir(SANDBOX / "data")            # and the data folder itself, whatever the variables above say
 
 DAY = 86400
 NET = "192.168.1.0/24"

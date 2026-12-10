@@ -10,11 +10,11 @@ import os
 import threading
 import time
 
+from .log import say
 from .names import short_name
 from .system import ScanError, is_private_mac
 from .vendors import cache_dir
 
-STORE_FILE = cache_dir() / "devices.json"
 HISTORY = 40                                      # answer times kept per device, one per scan
 KEEP_DAYS = (1, 7, 30)                            # choices for how long devices that left stay listed
 PASSER_BY = 15 * 60                               # unnamed visits shorter than this go a day after they leave
@@ -32,6 +32,11 @@ UPDATE_FIELDS = {"update_checked": 0,             # what the updater remembers (
                  "updated_to": ""}                # and the version just installed, until the page has shown it
 INTERNET_NAMES = {"cloudflare": "1.1.1.1", "google": "8.8.8.8"}   # short names for the internet check
 KIND_NAMES = ("router", "computer", "phone", "tv", "speaker", "printer", "console", "plug", "unknown")
+
+
+def store_file():
+    """devices.json in the data folder of this run."""
+    return cache_dir() / "devices.json"
 
 
 def _words(limit):
@@ -85,7 +90,7 @@ class Store:
     own devices and activity; `devices` and `events` are those of the network of the last scan.
     Devices are keyed by hardware address (or by IP address when that isn't known)."""
 
-    def __init__(self, path=STORE_FILE):
+    def __init__(self, path):
         self.path, self.lock = path, threading.RLock()
         self.networks, self.current = {}, ""        # id -> network (see _enter); current: the last scan's network
         self._loose = {"devices": {}, "events": []}   # devices before the first scan (and a 1.0 file's set-up ones)
@@ -182,7 +187,7 @@ class Store:
             try:
                 self.save()
             except ScanError as problem:
-                print(f"\n  {problem}")
+                say(str(problem), "ERROR")
 
     def get(self, key):
         with self.lock:

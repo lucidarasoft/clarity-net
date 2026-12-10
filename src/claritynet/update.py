@@ -35,6 +35,7 @@ from pathlib import Path
 from . import __version__
 from .actions import desktop_notify, program, start_command
 from .ed25519 import verify
+from .log import say
 from .system import NO_WINDOW, SYSTEM, ScanError, limited, run
 from .vendors import cache_dir
 
@@ -302,11 +303,11 @@ def self_test():
     the page builds, and this computer's devices.json loads (a copy). Returns the exit code, 0 when all is well."""
     try:
         from . import cli, scanner, server  # noqa: F401  (importing them is part of the test)
-        from .store import STORE_FILE, Store
+        from .store import Store, store_file
         with tempfile.TemporaryDirectory() as folder:
             copy = Path(folder) / "devices.json"
-            if STORE_FILE.is_file():
-                shutil.copyfile(STORE_FILE, copy)
+            if store_file().is_file():
+                shutil.copyfile(store_file(), copy)
             page = server.page_for(scanner.Scanner(store=Store(copy).load()).snapshot())
         if "/*APP_JS*/" in page or "</html>" not in page:
             raise ValueError("the page is incomplete")
@@ -632,7 +633,7 @@ class Updater:
         except UpdateError as problem:
             with self.lock:
                 self.status, self.progress, self._install_after = "idle", None, False
-                self.problem = {"kind": problem.kind, "text": problem.text, "details": problem.details}
+            self._failed_update(problem)
 
     def download(self):
         """The file for this copy, downloaded and checked (size and SHA-256 from the signed manifest)."""
@@ -688,7 +689,7 @@ class Updater:
             self.status = "verifying"
         if self.way["how"] in ("pyz", "pip"):
             cmd = [sys.executable, str(path), "--self-test"] if self.way["how"] == "pyz" else [sys.executable, "-I", "-c", WHEEL_TEST, str(path)]
-            code, output = run(cmd, timeout=120)
+            code, output = run(cmd, timeout=120, env=dict(os.environ, CLARITYNET_DATA=str(cache_dir())))   # tests this run's devices.json
             if code != 0:
                 raise UpdateError("test", "The new version didn't pass its start-up test. Nothing was changed.", output[-2000:])
         if automatic:
@@ -697,7 +698,7 @@ class Updater:
             self.store.set_update(update_tries={"version": self.manifest["version"], "count": count})
         with self.lock:
             self.status, self.switch_ready, self.countdown_at = "installing", True, None
-        print(f"\n  Update: installing ClarityNet {self.manifest['version']}, back in a few seconds.")
+        say(f"Update: installing ClarityNet {self.manifest['version']}, back in a few seconds.")
         time.sleep(SHOW)                          # once: a page that is open shows "Updating" before the program stops
         if self.demo:
             threading.Thread(target=self._demo_installed, daemon=True).start()
@@ -709,13 +710,13 @@ class Updater:
         being done, and switch to the new version. Linux and macOS replace this process; Windows starts a helper
         and returns (the caller then exits). restart=False (claritynet --update with nothing running): install
         here and now, and return whether it worked."""
-        from .store import STORE_FILE
-        folder, to = updates_dir(), self.manifest["version"]
+        from .store import store_file
+        folder, to, data = updates_dir(), self.manifest["version"], store_file()
         try:
             for old in folder.glob("devices-before-*.json"):
                 old.unlink()
-            if STORE_FILE.is_file():
-                shutil.copyfile(STORE_FILE, folder / f"devices-before-{to}.json")
+            if data.is_file():
+                shutil.copyfile(data, folder / f"devices-before-{to}.json")
             if restart:
                 (folder / "pending.json").write_text(json.dumps({"from": __version__, "to": to, "how": self.way["how"],
                                                                  "started": round(time.time())}), encoding="utf-8")
@@ -759,7 +760,7 @@ class Updater:
             return
         if note.get("to") == __version__:
             self.store.set_update(updated_to=__version__, update_tries=None, update_later=None)
-            print(f"\n  Update: now ClarityNet {__version__}.")
+            say(f"Update: now ClarityNet {__version__}.")
         elif note.get("from") == __version__:
             try:
                 details = "\n".join((updates_dir() / "install.log").read_text(encoding="utf-8", errors="replace").splitlines()[-20:])
@@ -767,6 +768,7 @@ class Updater:
                 details = ""
             self.problem = {"kind": "failed", "details": details,
                             "text": f"The update to {note.get('to')} didn't finish. ClarityNet {__version__} still runs and your data is safe."}
+            say(self.problem["text"], "ERROR")
 
     # ---- the daily check and automatic updates ----
 
@@ -831,16 +833,22 @@ class Updater:
         except UpdateError as problem:
             with self.lock:
                 self.status = "idle"
-                self.problem = {"kind": problem.kind, "text": problem.text, "details": problem.details}
+            self._failed_update(problem)
+
+    def _failed_update(self, problem):
+        """A download or install that didn't work: the page shows why, and the terminal or log says it."""
+        with self.lock:
+            self.problem = {"kind": problem.kind, "text": problem.text, "details": problem.details}
+        say(f"Update failed: {problem.text}", "WARN")
 
     def _tell(self, latest, now):
         """Once per version in the terminal; for a security fix with automatic updates off, once a day on the desktop."""
         if self._told != latest["version"]:
             self._told = latest["version"]
-            print(f"\n  Update: ClarityNet {latest['version']} is available (Settings, About and updates).")
+            say(f"Update: ClarityNet {latest['version']} is available (Settings, About and updates).")
         if latest["level"] == "critical" and not (self.auto() and self.can()) and now - self._alerted >= DAY:
             self._alerted = now
-            print(f"\n  Update: ClarityNet {latest['version']} fixes a security problem. Please update.")
+            say(f"Update: ClarityNet {latest['version']} fixes a security problem. Please update.", "WARN")
             desktop_notify(f"ClarityNet {latest['version']} fixes a security problem", latest["reason"] or "Please update ClarityNet.")
 
     # ---- the demo: made-up updates, nothing downloaded or installed ----

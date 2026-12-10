@@ -85,7 +85,8 @@ function renderSettings() {
       + setRow("Away devices", "away", clear("away", "Forget all"), `${away} ${plural(away, "device", "devices")}`)
       + setRow("Everything", "reset", clear("all", "Reset", true), "Names, groups, notes and history")
       + (data.path ? `<div class="set-path"><span title="${esc(data.path)}">${esc(data.path)}</span>${size ? `<small>${size}</small>` : ""}
-          <button class="copy" type="button" data-copy="${esc(data.path)}" aria-label="Copy file location" title="Copy">${I.copy}</button></div>` : "")],
+          <button class="copy" type="button" data-copy="${esc(data.path)}" aria-label="Copy file location" title="Copy">${I.copy}</button></div>` : "")
+      + ((S.env || []).length ? `<p class="set-env">Settings from the environment: ${esc(S.env.join(", "))}${info("envvars")}</p>` : "")],
     [SNAPSHOT || !S.update ? "About" : "About and updates", aboutCard()],
   ].filter(Boolean);
   patchList($("set-body"), sections.map(([title, body], i) => ({key: title,       // each section updates on its own, controls in place
