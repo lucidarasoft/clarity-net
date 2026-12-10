@@ -95,7 +95,10 @@ Sign out in Settings > About. Forgot the password? Run `claritynet --set-passwor
 `docker exec -it claritynet claritynet --set-password`). For Docker secrets, `--password-file FILE` (or
 `CLARITYNET_PASSWORD_FILE`) sets the password when none is set yet. Only a hash of the password is kept
 (`auth.json` in the data folder, scrypt), and the command line on the server (`--quit`, a second start) keeps working
-without a password. The desktop version never asks for one.
+without a password. The desktop version never asks for one. After 5 wrong passwords (or setup codes) in 15 minutes,
+a device waits 30 seconds before the next try, then longer each time (up to 15 minutes); `--set-password` ends
+every wait. Every answer carries strict browser security headers, so other websites can't read or change your data
+and a device that names itself with code shows as plain text.
 
 **Settings without editing files.** Every option can also be set with a variable, handy in Docker or a service:
 `CLARITYNET_SERVER=1`, `CLARITYNET_PORT`, `CLARITYNET_EVERY`, `CLARITYNET_SUBNET`, `CLARITYNET_INTERNET`,

@@ -41,6 +41,12 @@ class Lines(unittest.TestCase):
         self.assertEqual(len(out.splitlines()), 1)
         self.assertRegex(out.strip(), LINE)
 
+    def test_device_text_cannot_move_the_cursor_or_turn_the_line(self):
+        out = self.said(("Scan done: 1 device, 1 new (\x1b[2J\x1b[31mTV\u202e\x07)", "INFO"))
+        self.assertNotRegex(out, "[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+        self.assertIn("( [2J [31mTV )", out)
+        self.assertEqual(log.plain("Office\tTV\r\n"), "Office TV ")
+
     def test_desktop_terminal_is_unchanged(self):
         self.assertEqual(self.said(("Update: now ClarityNet 1.2.0.", "INFO"), server=False), "\n  Update: now ClarityNet 1.2.0.\n")
         self.assertEqual(self.said(("x", "INFO"), server=False, quiet=True), "\n  x\n")   # --quiet is for server logs

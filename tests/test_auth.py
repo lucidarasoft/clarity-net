@@ -15,9 +15,10 @@ from unittest import mock
 
 import support
 from claritynet import auth
-from claritynet.auth import Auth, AuthError, Refused, Sessions, SetupCode
+from claritynet.auth import Auth, AuthError, Refused, Sessions, SetupCode, Throttle
 
 GOOD = "plum-vivid-otter-canal"
+HOME = "192.168.1.20"                             # where the sign-in requests come from
 FAST = (2 ** 10, 8, 1)                            # scrypt values small enough for many tests; one test uses the real ones
 
 
@@ -147,8 +148,8 @@ class AuthFile(unittest.TestCase):
         time.sleep(0.01)
         auth.write_password(self.folder / "auth.json", "a brand new pass phrase")        # claritynet --set-password
         with self.assertRaises(Refused):
-            owner.login(GOOD, True)
-        self.assertTrue(owner.login("a brand new pass phrase", True))
+            owner.login(GOOD, True, HOME)
+        self.assertTrue(owner.login("a brand new pass phrase", True, HOME))
 
     def test_a_deleted_file_keeps_the_password(self):
         owner = Auth(self.folder)
@@ -160,7 +161,7 @@ class AuthFile(unittest.TestCase):
         with mock.patch.object(auth, "best", return_value=("pbkdf2-sha256", (1000,))):
             auth.write_password(self.folder / "auth.json", GOOD)
         owner = Auth(self.folder)
-        owner.login(GOOD, True)
+        owner.login(GOOD, True, HOME)
         self.assertIn('"scrypt$1024,8,1$', (self.folder / "auth.json").read_text(encoding="utf-8"))
 
 
@@ -180,62 +181,152 @@ class Setup(unittest.TestCase):
 
     def test_from_the_server_itself_no_code(self):
         self.owner.new_code()
-        token = self.owner.setup(GOOD, "", local=True)
+        token = self.owner.setup(GOOD, "", HOME, local=True)
         self.assertEqual(len(token), 43)
         self.assertFalse(self.owner.needed())
         self.assertIsNotNone(self.owner.sessions.check(token))
         with self.assertRaises(Refused) as again:                                # a second browser, just after
-            self.owner.setup(GOOD, "", local=True)
+            self.owner.setup(GOOD, "", HOME, local=True)
         self.assertEqual((again.exception.status, str(again.exception)), (409, "Already set up. Sign in."))
 
     def test_remote_needs_the_code_and_it_works_once(self):
         code = self.owner.new_code()
         with self.assertRaises(Refused) as wrong:
-            self.owner.setup(GOOD, "AAAA-AAAA", local=False)
+            self.owner.setup(GOOD, "AAAA-AAAA", HOME, local=False)
         self.assertEqual((wrong.exception.status, str(wrong.exception), wrong.exception.field), (400, "That setup code is not right.", "code"))
         with self.assertRaises(Refused) as weak:                                 # right code, refused password: the code stays usable
-            self.owner.setup("short", code.lower().replace("-", " "), local=False)
+            self.owner.setup("short", code.lower().replace("-", " "), HOME, local=False)
         self.assertEqual(weak.exception.field, "password")
-        self.owner.setup(GOOD, code.lower(), local=False)
+        self.owner.setup(GOOD, code.lower(), HOME, local=False)
         with self.assertRaises(Refused):
-            self.owner.setup(GOOD, code, local=False)
+            self.owner.setup(GOOD, code, HOME, local=False)
 
-    def test_five_wrong_codes_block_for_15_minutes(self):
-        code = SetupCode()
-        for _ in range(4):
+    def test_wrong_codes_wait_like_wrong_passwords(self):
+        code = self.owner.new_code()
+        for _ in range(5):
             with self.assertRaises(Refused) as wrong:
-                code.check("ZZZZ-ZZZZ")
+                self.owner.setup(GOOD, "ZZZZ-ZZZZ", HOME, local=False)
             self.assertEqual(wrong.exception.status, 400)
         with self.assertRaises(Refused) as blocked:
-            code.check("ZZZZ-ZZZZ")
-        self.assertEqual((blocked.exception.status, blocked.exception.wait), (429, 900))
-        auth.log.assert_called_once_with("WARN", "Setup blocked for 15 minutes after 5 wrong setup codes.")
-        self.clock.move(600)
-        with self.assertRaises(Refused) as still:
-            code.check(str(code))                                                # even the right code waits
-        self.assertEqual(still.exception.status, 429)
-        self.clock.move(301)
-        code.check(str(code))
+            self.owner.setup(GOOD, code, HOME, local=False)                     # even the right code waits
+        self.assertEqual((blocked.exception.status, blocked.exception.wait, blocked.exception.field), (429, 30, "code"))
+        self.owner.setup(GOOD, code, "192.168.1.30", local=False)               # another device is not held up
 
     def test_code_ends_after_an_hour(self):
-        code = SetupCode()
+        code = self.owner.new_code()
         self.clock.move(3601)
         with self.assertRaisesRegex(Refused, "expired"):
-            code.check(str(code))
+            self.owner.setup(GOOD, code, HOME, local=False)
 
     def test_no_code_made_means_no_remote_setup(self):
         with self.assertRaises(Refused):
-            self.owner.setup(GOOD, "", local=False)
+            self.owner.setup(GOOD, "", HOME, local=False)
 
     def test_sign_in(self):
         self.owner.set(GOOD)
         with self.assertRaises(Refused) as wrong:
-            self.owner.login("not the password at all", True)
+            self.owner.login("not the password at all", True, HOME)
         self.assertEqual((wrong.exception.status, str(wrong.exception)), (401, "That password is not right."))
-        first, second = self.owner.login(GOOD, True), self.owner.login(GOOD, True)
+        first, second = self.owner.login(GOOD, True, HOME), self.owner.login(GOOD, True, HOME)
         self.assertNotEqual(first, second)                                       # a new ID every time
         with self.assertRaisesRegex(Refused, "Set up first"):
-            Auth(None).login(GOOD, True)
+            Auth(None).login(GOOD, True, HOME)
+
+
+class Waits(unittest.TestCase):
+    """Throttle: 5 free wrong tries per address in 15 minutes, then waits that double; 100 in an hour from all: everyone waits."""
+
+    def setUp(self):
+        fast(self)
+        self.clock = Clock(self)
+        self.throttle = Throttle()
+        quiet = mock.patch.object(auth, "log")
+        quiet.start()
+        self.addCleanup(quiet.stop)
+
+    def fail(self, addr=HOME, times=1):
+        for _ in range(times):
+            self.assertEqual(self.throttle.check(addr), 0)
+            self.throttle.failed(addr)
+
+    def test_waits_double_up_to_15_minutes(self):
+        self.fail(times=4)
+        self.assertEqual(self.throttle.check(HOME), 0)
+        auth.log.assert_not_called()
+        self.fail()                                                              # the 5th: a normal answer, then a wait
+        waits = []
+        for _ in range(7):
+            waits.append(self.throttle.check(HOME))
+            self.clock.move(waits[-1] - 1)
+            self.assertEqual(self.throttle.check(HOME), 1)                       # rounded up, never 0 too soon
+            self.clock.move(1)
+            self.fail()
+        self.assertEqual(waits, [30, 60, 120, 240, 480, 900, 900])
+        self.assertEqual(auth.log.call_count, 8)                                 # one line per wait
+        self.assertEqual(auth.log.call_args_list[0], mock.call("WARN", f"Too many wrong tries from {HOME}: it must wait 30 s before the next one."))
+
+    def test_quiet_for_15_minutes_or_the_right_password_starts_fresh(self):
+        self.fail(times=5)
+        self.clock.move(929)
+        self.assertEqual(self.throttle.check(HOME), 0)
+        self.throttle.failed(HOME)
+        self.assertEqual(self.throttle.check(HOME), 60)                          # not yet 15 quiet minutes after the wait
+        self.clock.move(60 + 900)
+        self.fail(times=4)                                                       # forgiven: free tries again
+        self.throttle.passed(HOME)
+        self.fail(times=4)
+        self.assertEqual(self.throttle.check(HOME), 0)
+
+    def test_other_addresses_and_ipv6_neighbours(self):
+        self.fail(times=5)
+        self.assertEqual(self.throttle.check("192.168.1.21"), 0)
+        self.fail("2001:db8:1:2::10", times=5)
+        self.assertEqual(self.throttle.check("2001:db8:1:2:aaaa::99"), 30)       # the same /64: the same home
+        self.assertEqual(self.throttle.check("2001:db8:1:3::10"), 0)
+        self.assertEqual(self.throttle.check("::ffff:192.168.1.20"), 30)
+
+    def test_100_wrong_tries_in_an_hour_from_anywhere_make_everyone_wait(self):
+        for n in range(99):
+            self.fail(f"10.0.{n // 250}.{n % 250}")
+            self.clock.move(10)
+        self.assertEqual(self.throttle.check("192.168.9.9"), 0)
+        self.fail("10.9.9.9")
+        self.assertEqual(self.throttle.check("192.168.9.9"), 900)
+        warns = [c for c in auth.log.call_args_list if "everyone" in c.args[1]]
+        self.assertEqual(warns, [mock.call("WARN", "100 wrong tries in the last hour from all addresses: everyone must wait 900 s.")])
+
+    def test_remembers_at_most_1000_addresses(self):
+        for n in range(2000):
+            self.throttle.failed(f"10.{n // 65536}.{n // 256 % 256}.{n % 256}")
+            self.clock.move(60)                                                  # slow enough for the hourly rule
+        self.assertEqual(len(self.throttle.items), 1000)
+        self.assertIn("10.0.7.207", self.throttle.items)                         # the newest stay
+
+    def test_no_hash_while_waiting_and_the_right_password_clears(self):
+        owner = Auth(None)
+        owner.set(GOOD)
+        for _ in range(5):
+            with self.assertRaises(Refused):
+                owner.login("not the password at all", True, HOME)
+        with mock.patch.object(auth.hashlib, "scrypt", wraps=auth.hashlib.scrypt) as hashes:
+            with self.assertRaises(Refused) as waiting:
+                owner.login(GOOD, True, HOME)
+            self.assertEqual((waiting.exception.status, str(waiting.exception), waiting.exception.wait), (429, "Too many tries.", 30))
+            hashes.assert_not_called()
+            self.assertTrue(owner.login(GOOD, True, "192.168.1.21"))           # another device signs in
+            self.clock.move(30)
+            self.assertTrue(owner.login(GOOD, True, HOME))
+        self.assertNotIn(HOME, owner.throttle.items)
+
+    def test_a_new_password_from_the_command_line_ends_every_wait(self):
+        folder = folder_for(self)
+        owner = Auth(folder)
+        owner.set(GOOD)
+        for _ in range(5):
+            with self.assertRaises(Refused):
+                owner.login("not the password at all", True, HOME)
+        auth.write_password(folder / "auth.json", "a brand new pass phrase")    # claritynet --set-password
+        self.assertTrue(owner.login("a brand new pass phrase", True, HOME))
 
 
 class SessionLimits(unittest.TestCase):

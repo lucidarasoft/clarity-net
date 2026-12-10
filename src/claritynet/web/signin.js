@@ -4,6 +4,8 @@
    Loaded first in both, so it uses no dashboard helper; its names start with "auth" or "SIGN". */
 const SIGN_TIPS = {
   keepsigned: "Stays signed in on this device for 30 days after your last visit. Untick it on a shared computer: you are then signed out after 12 hours.",
+  throttle: "ClarityNet waits a little after many wrong passwords, so nobody can guess yours. If you forgot it, see Forgot password.",
+  throttlecode: "ClarityNet waits a little after many wrong codes, so nobody can guess the code. The code is in the server's log.",
 };
 const AUTH_STAR = `<svg class="star" viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0,-11 L2.6,-2.6 L11,0 L2.6,2.6 L0,11 L-2.6,2.6 L-11,0 L-2.6,-2.6 Z"/><circle r="2"/></svg>`;
 const authInfo = key => `<button class="info" type="button" data-tip="${key}" aria-label="More information" aria-expanded="false">i</button>`;
@@ -32,19 +34,22 @@ function signinHTML(note) {
   </form>`;
 }
 
-/* POST to a sign-in route. {ok} or {error, field, wait}; a dropped connection says so in plain words. */
+/* POST to a sign-in route. {ok} or {error, field, status, wait}; a dropped connection says so in plain words.
+   `wait`: seconds before the next try (429, too many wrong tries). */
 async function authPost(path, data) {
   try {
     const res = await fetch(path, {method: "POST", headers: {"X-ClarityNet": "1", "Content-Type": "application/json"}, cache: "no-store", body: JSON.stringify(data)});
     const body = await res.json().catch(() => ({}));
-    return res.ok ? {ok: true} : {error: body.error || "That didn't work. Try again.", field: body.field || "", status: res.status};
+    const wait = res.status === 429 ? Number(res.headers.get("Retry-After")) || Number(body.wait) || 0 : 0;
+    return res.ok ? {ok: true} : {error: body.error || "That didn't work. Try again.", field: body.field || "", status: res.status, wait};
   } catch (err) {
     return {error: "ClarityNet doesn't answer. Check that it still runs, then try again.", field: ""};
   }
 }
 
-/* Show a message under a field (empty clears it) and mark the field. */
+/* Show a message under a field (empty clears it) and mark the field. Typing doesn't clear a running wait. */
 function authSay(input, text) {
+  if (!text && input.dataset.waiting) return;
   const line = document.getElementById(input.id + "-err");
   if (line.textContent !== text) line.textContent = text;
   input.setAttribute("aria-invalid", String(!!text));
@@ -54,6 +59,35 @@ function authSay(input, text) {
 function authBusy(button, label) {
   if (label) { button.dataset.label = button.textContent; button.textContent = label; button.disabled = true; }
   else { button.textContent = button.dataset.label || button.textContent; button.disabled = false; }
+}
+
+/* Too many wrong tries: the line under the field counts down (m:ss, written only while the page is seen), the
+   button waits, and what was typed stays. Screen readers hear the wait once, in words. `tip`: the "i" pill's key. */
+function authWait(input, button, seconds, tip) {
+  const line = document.getElementById(input.id + "-err"), end = Date.now() + seconds * 1000, mins = Math.round(seconds / 60);
+  const said = seconds < 90 ? `${seconds} seconds` : `${mins} minutes`;
+  line.innerHTML = `<span class="sr">Too many tries. Try again in ${said}.</span><span aria-hidden="true"></span>${authInfo(tip)}`;
+  const shown = line.children[1];
+  input.setAttribute("aria-invalid", "true");
+  input.dataset.waiting = "1";
+  button.disabled = true;
+  button.classList.add("waiting");
+  clearInterval(button._wait);
+  const tick = () => {
+    const left = Math.ceil((end - Date.now()) / 1000);
+    if (left <= 0) {
+      clearInterval(button._wait);
+      delete input.dataset.waiting;
+      button.disabled = false;
+      button.classList.remove("waiting");
+      return authSay(input, "");
+    }
+    if (document.hidden) return;
+    const text = `Too many tries. Try again in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}.`;
+    if (shown.textContent !== text) shown.textContent = text;
+  };
+  tick();
+  button._wait = setInterval(tick, 1000);
 }
 
 /* Clicks every card shares: Show / Hide on a password box, "Forgot password?". */
@@ -87,6 +121,7 @@ function wireSignin(form, done) {
     const answer = await authPost("/api/login", {password: pass.value, keep: form.querySelector("#a-keep").checked});
     if (answer.ok) return done();
     authBusy(go);
+    if (answer.wait) return authWait(pass, go, answer.wait, "throttle");
     authSay(pass, answer.error);
     pass.focus();
     pass.select();

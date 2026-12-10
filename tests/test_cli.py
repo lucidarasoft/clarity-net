@@ -417,7 +417,7 @@ class Passwords(unittest.TestCase):
         self.assertEqual(self.set_password("plum-vivid-otter-canal", "plum-vivid-otter-canal"), (0, mock.ANY))
         stored = (self.data / "auth.json").read_text(encoding="utf-8")
         self.assertNotIn("plum", stored)
-        self.assertTrue(auth.Auth(self.data).login("plum-vivid-otter-canal", True))
+        self.assertTrue(auth.Auth(self.data).login("plum-vivid-otter-canal", True, "127.0.0.1"))
 
     def test_set_password_refusals_change_nothing(self):
         for typed, said in ((("plum-vivid-otter-canal", "plum-vivid-otter-cana1"), "not the same"),
@@ -441,13 +441,13 @@ class Passwords(unittest.TestCase):
         owner = auth.Auth(self.data)
         with contextlib.redirect_stdout(io.StringIO()) as out:
             cli.password_from_file(owner, str(secret))
-        self.assertTrue(owner.login("plum-vivid-otter-canal", True))
+        self.assertTrue(owner.login("plum-vivid-otter-canal", True, "127.0.0.1"))
         self.assertIn("INFO  Owner password set from the password file.", out.getvalue())
         secret.write_text("another long pass phrase\n", encoding="utf-8")
         with contextlib.redirect_stdout(io.StringIO()) as out:
             cli.password_from_file(auth.Auth(self.data), str(secret))
         self.assertIn("WARN  Password file ignored: a password is already set. Use --set-password to change it.", out.getvalue())
-        self.assertTrue(auth.Auth(self.data).login("plum-vivid-otter-canal", True))
+        self.assertTrue(auth.Auth(self.data).login("plum-vivid-otter-canal", True, "127.0.0.1"))
 
     def test_bad_password_file_exits_2(self):
         secret = support.SANDBOX / f"secret-{self.id()}"

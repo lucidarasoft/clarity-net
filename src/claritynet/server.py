@@ -12,15 +12,18 @@ import ipaddress
 import json
 import random
 import re
+import secrets
 import socket
 import threading
 import time
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import auth as signin
 from .actions import desktop_notify, open_on_computer, probe, set_startup, wake
-from .log import log
+from .log import log, plain
 from .store import CLEAN
 from .system import ScanError
 from .vendors import download_vendors
@@ -33,8 +36,32 @@ PAGES = ("/", "/index.html")
 OPEN = ("/api/setup", "/api/login", "/api/logout")  # server mode: the only routes that need no session
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 MAX_BODY = 16 * 1024                              # the biggest request the dashboard sends is far smaller
-MAX_READ = 1024 * 1024                            # bigger bodies are still read (and refused), up to this
+MAX_READ = 1024 * 1024                            # bigger bodies are still read (and refused with 413), up to this
 LIVE_ONLY = ("update", "server", "listen", "env")   # state a saved report leaves out
+
+
+def security_headers(nonce=None):
+    """Headers on every answer. The CSP lets only scripts with this page's nonce run (none on other answers), so a
+    device name that holds code can never run it; styles may be inline (the page sets some in style attributes)."""
+    script = f"'nonce-{nonce}'" if nonce else "'none'"
+    return (
+        ("Content-Security-Policy", f"default-src 'none'; script-src {script}; style-src 'self' 'unsafe-inline'; "
+         "img-src 'self' data:; font-src data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; "
+         "form-action 'self'; frame-ancestors 'none'"),
+        ("X-Content-Type-Options", "nosniff"),
+        ("Referrer-Policy", "no-referrer"),
+        ("X-Frame-Options", "DENY"),
+        ("Cross-Origin-Opener-Policy", "same-origin"),
+        ("Cross-Origin-Resource-Policy", "same-origin"),
+        ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
+        ("Cache-Control", "no-store"),
+    )
+
+
+def with_nonce(page, nonce):
+    """The page's own <script> tags (before any script is put inside) carry the nonce. None: a saved report, which
+    opens as a file with no CSP."""
+    return page.replace("<script>", f'<script nonce="{nonce}">') if nonce else page
 
 
 class Forbidden(Exception):
@@ -57,11 +84,12 @@ def font_face():
             "U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}")
 
 
-def page_for(snapshot=None):
+def page_for(snapshot=None, nonce=None):
     """The dashboard as one self-contained page: web/index.html with the styles and scripts put inside.
     With a snapshot baked in it works as a standalone file, no server needed. Read fresh each time,
-    so page edits show on reload. A saved report leaves out the update offers and how the program runs (LIVE_ONLY)."""
-    page = (read_web("index.html")
+    so page edits show on reload. A saved report leaves out the update offers and how the program runs (LIVE_ONLY).
+    `nonce`: the live page's script nonce (see security_headers)."""
+    page = (with_nonce(read_web("index.html"), nonce)
             .replace("/*APP_CSS*/", "\n".join([font_face(), *map(read_web, CSS_FILES)]), 1)
             .replace("/*APP_JS*/", "\n".join(map(read_web, JS_FILES)), 1))
     report = None if snapshot is None else {k: v for k, v in snapshot.items() if k not in LIVE_ONLY}
@@ -75,13 +103,13 @@ def words():
     return [line for line in read_web("words.txt").splitlines() if line and not line.startswith("#")]
 
 
-def page_for_auth(kind, code=False):
+def page_for_auth(kind, code=False, nonce=None):
     """Server mode's own small page, before the dashboard: "setup" (choose the owner password; `code`: ask for the
-    setup code) or "signin". It holds no device data, no snapshot and no app script."""
+    setup code) or "signin". It holds no device data, no snapshot and no app script. `nonce`: as for page_for."""
     script = "\n".join(map(read_web, AUTH_JS)).replace("/*AUTH*/null", json.dumps({"kind": kind, "code": code}), 1)
     if kind == "setup":
         script = script.replace("/*WORDS*/[]", json.dumps(words()), 1)
-    return (read_web("auth.html")
+    return (with_nonce(read_web("auth.html"), nonce)
             .replace("/*AUTH_CSS*/", "\n".join([font_face(), *map(read_web, AUTH_CSS)]), 1)
             .replace("/*AUTH_JS*/", script, 1))
 
@@ -93,10 +121,21 @@ def valid_key(key):
 class Handler(BaseHTTPRequestHandler):
     """The dashboard's API. The running Scanner is `server.scanner` (see DashboardServer)."""
     server_version = "claritynet"
+    timeout = 30                                  # a connection that sends nothing for this long is closed
     cookies = ()                                  # Set-Cookie values for this answer (a list per request)
+    nonce = None                                  # the script nonce of the page in this answer
+    too_big = False                               # the request body was over MAX_BODY
 
     def log_message(self, *args):                 # keep the terminal for the device list
         pass
+
+    def version_string(self):                     # "Server: claritynet", no Python version
+        return self.server_version
+
+    def send_error(self, code, message=None, explain=None):
+        """Errors http.server finds itself (a broken request, a method it doesn't know): short JSON, same headers."""
+        self.close_connection = True
+        self.send_json(code, {"error": message or HTTPStatus(code).phrase})
 
     @property
     def scanner(self):
@@ -107,7 +146,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", f"{kind}; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
         for name, value in headers:
             self.send_header(name, value)
         self.end_headers()
@@ -127,7 +165,6 @@ class Handler(BaseHTTPRequestHandler):
         tag = hashlib.blake2b(data, digest_size=8).hexdigest()
         if self.headers.get("X-ClarityNet-Have") == tag:
             self.send_response(204)
-            self.send_header("Cache-Control", "no-store")
             self.end_headers()
         else:
             self.reply(200, data, headers=[("X-ClarityNet-Tag", tag)])
@@ -139,22 +176,45 @@ class Handler(BaseHTTPRequestHandler):
     def local_only(self, api=False):
         """Only this computer's own browser may talk to the scanner: the page must be opened as
         127.0.0.1 or localhost, and data requests must carry the header the dashboard sends
-        (which other websites cannot add)."""
+        (which other websites cannot add) and come from this page (same_origin)."""
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
-        return host in ("127.0.0.1", "localhost") and (not api or self.headers.get("X-ClarityNet") == "1")
+        return host in ("127.0.0.1", "localhost") and (not api or self.headers.get("X-ClarityNet") == "1" and self.same_origin())
+
+    def same_origin(self):
+        """The page that sent this request, when the browser names it (Origin, else Referer), is this server, by the
+        same name and port as the Host header. "null" (a sandboxed frame) is refused. With neither header (curl, the
+        command line) the header and the session or key decide."""
+        origin = self.headers.get("Origin")
+        if origin is None:
+            origin = self.headers.get("Referer")
+        if origin is None:
+            return True
+        try:
+            parts = urlsplit(origin)
+        except ValueError:
+            return False
+        return parts.scheme in ("http", "https") and parts.netloc.lower() == (self.headers.get("Host") or "").lower()
 
     def read_body(self):
         """Read the whole request body before any reply. Closing a connection that still holds unread
-        data resets it, and the reset can destroy the reply before the browser reads it."""
+        data resets it, and the reset can destroy the reply before the browser reads it. A body over MAX_BODY is
+        read and dropped (up to MAX_READ), and the request gets 413."""
         try:
-            size = int(self.headers.get("Content-Length") or 0)
+            size = max(0, int(self.headers.get("Content-Length") or 0))
         except ValueError:
             size = 0
-        self.raw_body = self.rfile.read(size) if 0 < size <= MAX_READ else b""
+        self.too_big = size > MAX_BODY
+        self.raw_body = b"" if self.too_big else self.rfile.read(size)
+        left = min(size, MAX_READ) if self.too_big else 0
+        while left > 0:
+            chunk = self.rfile.read(min(left, 65536))
+            if not chunk:
+                break
+            left -= len(chunk)
 
     def body(self):
-        """The request body as a JSON object; ValueError when it is missing, too big or not an object."""
-        data = json.loads(self.raw_body) if 0 < len(self.raw_body) <= MAX_BODY else None
+        """The request body as a JSON object; ValueError when it is missing or not an object."""
+        data = json.loads(self.raw_body) if self.raw_body else None
         if not isinstance(data, dict):
             raise ValueError
         return data
@@ -192,6 +252,8 @@ class Handler(BaseHTTPRequestHandler):
         self.cookies.append(signin.cookie(token, max_age))
 
     def end_headers(self):
+        for name, value in security_headers(self.nonce):
+            self.send_header(name, value)
         for value in self.cookies:
             self.send_header("Set-Cookie", value)
         super().end_headers()
@@ -204,7 +266,12 @@ class Handler(BaseHTTPRequestHandler):
         """The page for a browser without a session: setup while no password is set (the code field only for
         browsers on other devices), else sign-in."""
         setup = self.server.auth.needed()
-        self.reply(200, page_for_auth("setup" if setup else "signin", setup and not self.loopback()), "text/html")
+        self.send_page(functools.partial(page_for_auth, "setup" if setup else "signin", setup and not self.loopback()))
+
+    def send_page(self, make):
+        """An HTML page made by `make(nonce=...)`, with a new script nonce each time (the same one goes in the CSP)."""
+        self.nonce = secrets.token_urlsafe(16)
+        self.reply(200, make(nonce=self.nonce), "text/html")
 
     def health(self):
         """/healthz for Docker and monitors: 200 {"ok": true}, or 503 with a short reason. It says only whether
@@ -217,6 +284,11 @@ class Handler(BaseHTTPRequestHandler):
             self.health()
         else:
             self.send_json(404, {"error": "Not found"})
+
+    def do_OPTIONS(self):
+        """No cross-site requests (CORS) of any kind: no Access-Control headers, ever."""
+        self.read_body()
+        self.reply(405, json.dumps({"error": "Not allowed"}), headers=[("Allow", "GET, HEAD, POST")])
 
     def do_GET(self):
         self.cookies = []
@@ -231,7 +303,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.auth_page()
         elif self.path in PAGES:
-            self.reply(200, page_for(), "text/html")
+            self.send_page(page_for)
         elif self.path == "/api/state":
             self.send_state()
         else:
@@ -244,6 +316,9 @@ class Handler(BaseHTTPRequestHandler):
         self.cookies = []
         if not self.local_only(api=True):
             self.send_json(403, {"error": "Not allowed"})
+            return
+        if self.too_big:
+            self.send_json(413, {"error": "That request is too big."})
             return
         if self.path in OPEN and not self.server.auth:          # desktop mode has no sign-in
             self.send_json(404, {"error": "Not found"})
@@ -271,7 +346,8 @@ class Handler(BaseHTTPRequestHandler):
         except Forbidden as problem:
             self.send_json(403, {"error": str(problem)})
         except signin.Refused as problem:
-            self.reply(problem.status, json.dumps({"error": str(problem), "field": problem.field}),
+            wait = {"wait": problem.wait} if problem.wait else {}
+            self.reply(problem.status, json.dumps({"error": str(problem), "field": problem.field, **wait}),
                        headers=[("Retry-After", str(problem.wait))] if problem.wait else ())
         except (ScanError, OSError) as problem:
             self.send_json(500, {"error": str(problem)})
@@ -400,14 +476,15 @@ class Handler(BaseHTTPRequestHandler):
         code = data.get("code", "")
         if not isinstance(code, str):
             raise ValueError
-        self.send_cookie(self.server.auth.setup(self.password_in(data), code, self.loopback()), signin.KEEP_IDLE)
+        token = self.server.auth.setup(self.password_in(data), code, self.client_address[0], self.loopback())
+        self.send_cookie(token, signin.KEEP_IDLE)
         return {"ok": True}
 
     def sign_in(self):
         """{"password", "keep"}: a new session (a new ID every time; the one this browser had ends)."""
         data = self.body()
         keep = data.get("keep", True) is not False
-        token = self.server.auth.login(self.password_in(data), keep)
+        token = self.server.auth.login(self.password_in(data), keep, self.client_address[0])
         self.server.auth.sessions.end(signin.cookie_value(self.headers.get("Cookie")))
         self.send_cookie(token, signin.KEEP_IDLE if keep else None)
         return {"ok": True}
@@ -466,10 +543,27 @@ class DashboardServer(ThreadingHTTPServer):
     would then take its traffic. So first knock on the port; on Windows also hold it exclusively,
     so no other program can bind next to the dashboard either."""
 
+    MOST_OPEN, SLOT_WAIT = 64, 5                  # connections at once (a thread each); one more waits this long
+    request_queue_size = 16                       # connections the system holds while all slots are taken
+
     def __init__(self, port, scanner, asked_port=None, key="", auth=None):
         self.scanner, self.asked_port, self.key, self.auth = scanner, asked_port or port, key, auth
         self.after_change = None                  # called after each change (cli: the tray icon's counts)
+        self.slots = threading.BoundedSemaphore(self.MOST_OPEN)
         super().__init__(("127.0.0.1", port), Handler)
+
+    def process_request(self, request, client_address):
+        """A thread for this connection when a slot is free (within SLOT_WAIT); else it is closed. Slow or broken
+        clients can't take every thread, and the slots free up as their 30 s timeouts end."""
+        if self.slots.acquire(timeout=self.SLOT_WAIT):
+            super().process_request(request, client_address)
+        else:
+            super().shutdown_request(request)
+
+    def shutdown_request(self, request):
+        """Every connection that got a slot ends here (its thread calls it), so the slot is free again."""
+        self.slots.release()
+        super().shutdown_request(request)
 
     exclusive = hasattr(socket, "SO_EXCLUSIVEADDRUSE")     # Windows only
     if exclusive:
@@ -502,14 +596,14 @@ def print_devices(scanner):
         print(f"\n  {shot['error']}")
         return
     rows = [device for device in shot["devices"] if not device["away"]]
-    name = next((n["name"] for n in shot["networks"] if n["connected"]), "")
+    name = plain(next((n["name"] for n in shot["networks"] if n["connected"]), ""))
     where = f"{name} ({shot['network']['cidr']})" if name else shot["network"]["cidr"]
     print(f"\n  {len(rows)} device{'' if len(rows) == 1 else 's'} on {where}"
           f" at {time.strftime('%H:%M:%S')}\n")
     print(f"  {'IP address':<17}{'Hardware address':<20}{'Status':<15}Name")
     for device in rows:
         status = "this computer" if device["self"] else "responding" if device["responding"] else "quiet"
-        maker = f"  ({device['vendor']})" if device["vendor"] and device["vendor"] not in device["name"] else ""
-        new = "  NEW" if device["joined"] else ""
-        print(f"  {device['ip']:<17}{device['mac'] or '-':<20}{status:<15}{device['name']}{maker}{new}")
+        maker = f"  ({plain(device['vendor'])})" if device["vendor"] and device["vendor"] not in device["name"] else ""
+        new = "  NEW" if device["joined"] else ""      # names come from the devices: no control characters reach the terminal
+        print(f"  {device['ip']:<17}{device['mac'] or '-':<20}{status:<15}{plain(device['name'])}{maker}{new}")
     print()
