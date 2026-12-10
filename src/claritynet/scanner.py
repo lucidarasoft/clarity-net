@@ -27,6 +27,8 @@ JOIN_SCAN_GAP = 60      # a device that joins starts a scan, at most once in thi
 INTERNET_WAIT = 3       # at the end of a scan, the internet answers get at most this many more seconds
 CHECK_WORKERS = 32      # devices whose ports are checked at the same time (each one slowly, see PORT_GAP)
 DEMO_GAP = 0.35         # the demo's port checks: quicker, so the progress is easy to see
+STALE_SCANS = 3         # health: no scan for this many intervals is a problem,
+STALE_MIN = 900         # and never sooner than this (seconds)
 
 
 def note_round(state, targets, replies, seen, misses):
@@ -76,9 +78,10 @@ def find_network(chosen=None):
 class Scanner:
     """Runs scans in the background and keeps the latest result for the dashboard."""
 
-    def __init__(self, subnet=None, demo=False, on_done=None, store=None, updater=None, server=False):
+    def __init__(self, subnet=None, demo=False, on_done=None, store=None, updater=None, server=False, env=()):
         self.subnet, self.demo, self.on_done, self.updater = subnet, demo, on_done, updater
         self.server, self.address = server, ""                    # server mode (--server), and the address it listens on
+        self.env = list(env)                                      # options set by CLARITYNET_ variables: names only, never values
         self.store = store or Store(None)
         self.lock = threading.Lock()
         self.workers = worker_count()
@@ -89,6 +92,7 @@ class Scanner:
         self.internet = {"online": None, "target": "", "ms": None}   # see _scan
         self.hearing = False                                      # listening for devices that join
         self.started = round(time.time())                         # when this program started, for "Running since"
+        self._began = time.monotonic()                            # the same, for health()
         self.finding, self._find_stop = None, threading.Event()   # the "Find it" watch, see find()
         self.checking = {}                                        # key -> [ports knocked, of how many]: port checks running
         self.paused = False                                       # an update is about to restart the program: no new scans
@@ -262,6 +266,21 @@ class Scanner:
         """A scan or a "Find it" watch runs (an automatic update waits for it)."""
         return self.scanning or (self.finding is not None and not self.finding["over"])
 
+    def health(self):
+        """(ok, why) for /healthz: not ok when the last scan failed, or when no scan finished for STALE_SCANS
+        intervals (at least STALE_MIN seconds). Never about the devices. A "Find it" watch or an update on its way
+        stays well inside that, and with background scans off only a failed scan counts."""
+        with self.lock:
+            if self.paused:                       # an update restarts the program in a moment
+                return True, ""
+            if self.error:
+                return False, "The last scan failed"
+            every = self.store.settings.get("every") or 0
+            quiet = time.monotonic() - (self._done_at if self.scans else self._began)
+        if every and quiet >= max(STALE_SCANS * every, STALE_MIN):
+            return False, f"No scan for {int(quiet // 60)} minutes"
+        return True, ""
+
     def schedule(self):
         """Scan in the background every few minutes when that is turned on, so alerts arrive with no page open."""
         while True:
@@ -294,7 +313,7 @@ class Scanner:
                 "scanning": self.scanning, "progress": round(self.progress, 3), "phase": self.phase,
                 "scan": self.scans, "finished": self.finished, "error": self.error,
                 "network": dict(self.network), "internet": internet, "vendors": bool(VENDORS) or self.demo, "demo": self.demo, "hearing": self.hearing, "started": self.started,
-                "server": self.server, **({"listen": self.address} if self.server else {}),
+                "server": self.server, **({"listen": self.address} if self.server else {}), "env": list(self.env),
                 "find": None if self.finding is None else {k: list(v) if isinstance(v, list) else v for k, v in self.finding.items()},
                 "kinds": list(KIND_NAMES), "devices": devices, "events": store.recent() if viewing == here else [],
                 "networks": store.networks_list(), "viewing": viewing, "watched": store.watched(viewing),

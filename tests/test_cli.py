@@ -22,7 +22,7 @@ from unittest import mock
 
 import support
 import claritynet
-from claritynet import cli
+from claritynet import cli, log, vendors
 from claritynet import scanner as scanner_mod
 from claritynet.scanner import Scanner
 from claritynet.server import DashboardServer
@@ -36,10 +36,11 @@ def args_for(*argv):
 
 def running_file(test):
     """Point running.json at a file of this test's own."""
-    patcher = mock.patch.object(cli, "RUNNING_FILE", support.SANDBOX / f"running-{test.id()}.json")
+    path = support.SANDBOX / f"running-{test.id()}.json"
+    patcher = mock.patch.object(cli, "running_file", return_value=path)
     patcher.start()
     test.addCleanup(patcher.stop)
-    return cli.RUNNING_FILE
+    return path
 
 
 class Options(unittest.TestCase):
@@ -54,7 +55,7 @@ class Options(unittest.TestCase):
         for bad in ("0", "65536"):
             with self.assertRaises(argparse.ArgumentTypeError):
                 cli.port_type(bad)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(argparse.ArgumentTypeError, "isn't a port"):
             cli.port_type("http")
 
     def test_version(self):
@@ -195,6 +196,7 @@ class StartAndStop(unittest.TestCase):
         self.assertFalse(thread.is_alive())
 
     def setUp(self):
+        self.addCleanup(log.set_mode, False, False)
         self.running = running_file(self)
         self.store_file = support.SANDBOX / f"devices-{self.id()}.json"
         self.tray, self.browser = mock.Mock(), mock.Mock()
@@ -202,7 +204,7 @@ class StartAndStop(unittest.TestCase):
         for patch in (mock.patch.object(cli, "find_running", return_value=None), mock.patch.object(Scanner, "start"),
                       mock.patch.object(Scanner, "schedule"), mock.patch.object(Scanner, "listen"),   # no real port 67
                       mock.patch.object(cli, "Tray", self.tray), mock.patch.object(cli.webbrowser, "open", self.browser),
-                      mock.patch.object(cli, "STORE_FILE", self.store_file),
+                      mock.patch.object(cli, "store_file", return_value=self.store_file),
                       mock.patch.object(cli.signal, "signal", side_effect=self.signals.__setitem__)):   # the main thread's only
             patch.start()
             self.addCleanup(patch.stop)
@@ -260,7 +262,7 @@ class StartAndStop(unittest.TestCase):
         self.assertEqual((state["server"], state["listen"], state["startup"]), (True, f"http://127.0.0.1:{port}/", None))
         self.assertEqual(state["settings"]["every"], 300)
         self.assertEqual(json.loads(self.store_file.read_text(encoding="utf-8"))["settings"]["every"], 300)   # remembered
-        self.assertIn("Server mode: a scan every 5 min", out.getvalue())
+        self.assertIn("INFO  A scan every 5 min", out.getvalue())
         refused = urllib.request.Request(f"http://127.0.0.1:{port}/api/quit", data=b"{}",
                                          headers={"X-ClarityNet": "1", "Content-Type": "application/json"})
         with self.assertRaises(urllib.error.HTTPError) as answer:                 # the page can't stop a server
@@ -309,6 +311,43 @@ class StartAndStop(unittest.TestCase):
         self.assertFalse(self.running.exists())
         self.quit(port, thread)
 
+
+    def test_state_names_the_variables_used_never_their_values(self):
+        with mock.patch.dict(cli.os.environ, {"CLARITYNET_INTERNET": "google", "CLARITYNET_EVERY": "15"}):
+            port, out, thread = self.run_main("--server", "--port", str(support.free_port()))
+            state = self.state(port)
+            cli.call(port, "/api/quit", {})
+            thread.join(10)
+        self.assertEqual((state["env"], state["settings"]["every"], state["settings"]["internet"]), (["EVERY", "INTERNET"], 900, "8.8.8.8"))
+        self.assertIn("INFO  Settings from the environment: EVERY, INTERNET", out.getvalue())
+        self.assertNotIn("google", out.getvalue())
+
+    def test_quiet_server_logs_only_problems(self):
+        out, port = io.StringIO(), support.free_port()
+
+        def main():
+            with args_for("--server", "--quiet", "--port", str(port)), contextlib.redirect_stdout(out):
+                cli.main()
+        thread = threading.Thread(target=main, daemon=True)
+        thread.start()
+        for _ in range(100):                                                    # no "Dashboard:" line to wait for
+            if self.running.exists():
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(cli.call(port, "/api/quit", {}))
+        thread.join(10)
+        self.assertEqual(out.getvalue(), "")                                    # all went well: nothing to say
+
+    def test_server_log_lines(self):
+        port, out, thread = self.run_main("--server", "--port", str(support.free_port()))
+        cli.call(port, "/api/quit", {})
+        thread.join(10)
+        lines = out.getvalue().splitlines()
+        for line in lines:
+            self.assertRegex(line, r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  (INFO|WARN|ERROR)  \S")
+        text = "\n".join(lines)
+        for part in (f"ClarityNet {claritynet.version_text()} started in server mode", "Data folder: ", "Dashboard: http://127.0.0.1:", "Stopped, data saved."):
+            self.assertIn(part, text)
 
 
 def port_open(port):
@@ -373,6 +412,143 @@ class ServerOptions(unittest.TestCase):
         self.assertEqual(child.wait(5), 0)
         self.assertIn("00:11:32:d4:90:6a", (data / "devices.json").read_text(encoding="utf-8"))
         self.assertFalse((data / "running.json").exists())
+
+
+def options(*argv, **env):
+    """What the command line and these CLARITYNET_ variables give: (args, names used)."""
+    parser, variables = cli.make_parser()
+    args = parser.parse_args(argv)
+    with mock.patch.dict(cli.os.environ, {cli.ENV + name: value for name, value in env.items()}, clear=True):
+        return args, cli.from_env(parser, args, variables)
+
+
+class Variables(unittest.TestCase):
+    """Every option as a CLARITYNET_ variable: same checks as the flag, the flag wins."""
+
+    def test_each_variable_sets_its_option(self):
+        for name, text, dest, value in (("SERVER", "1", "server", True), ("PORT", "9000", "port", 9000), ("EVERY", "5", "every", 5),
+                                        ("SUBNET", "10.0.0.7/24", "subnet", cli.subnet_type("10.0.0.0/24")),
+                                        ("INTERNET", "cloudflare", "internet", "1.1.1.1"), ("DATA", "/srv/claritynet", "data", "/srv/claritynet"),
+                                        ("UPDATES", "yes", "updates", "on"), ("UPDATE_CHECK", "off", "no_update_check", True),
+                                        ("QUIET", "true", "quiet", True), ("SERVER", "0", "server", False)):
+            args, used = options(**{name: text})
+            self.assertEqual((getattr(args, dest), used), (value, [name]), name)
+
+    def test_the_flag_wins_and_empty_is_unset(self):
+        args, used = options("--port", "9001", "--every", "0", PORT="9000", EVERY="5", SUBNET="  ")
+        self.assertEqual((args.port, args.every, args.subnet, used), (9001, 0, None, []))
+
+    def test_a_wrong_value_names_the_variable_and_exits_2(self):
+        for name, text, message in (("PORT", "70000", "CLARITYNET_PORT: pick a port from 1 to 65535."),
+                                    ("PORT", "http", "CLARITYNET_PORT: 'http' isn't a port."),
+                                    ("EVERY", "7", "CLARITYNET_EVERY: pick 0, 1, 5 or 15."),
+                                    ("EVERY", "five", "CLARITYNET_EVERY: 'five' isn't a number."),
+                                    ("SUBNET", "my wifi", "CLARITYNET_SUBNET: 'my wifi' isn't a network range."),
+                                    ("SERVER", "maybe", "CLARITYNET_SERVER: use 1 to turn it on or 0 to turn it off."),
+                                    ("UPDATES", "later", "CLARITYNET_UPDATES: pick on or off.")):
+            with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stop:
+                options(**{name: text})
+            self.assertEqual(stop.exception.code, 2, name)
+            self.assertIn(message, err.getvalue())
+
+    def test_server_variables_get_the_server_checks(self):
+        with args_for(), mock.patch.dict(cli.os.environ, {"CLARITYNET_SERVER": "1", "CLARITYNET_EVERY": "0"}), \
+                contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stop:
+            cli.main()
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("Pick 1, 5 or 15 in server mode.", err.getvalue())
+
+    def test_help_names_every_variable(self):
+        text = cli.make_parser()[0].format_help()
+        for name in ("SERVER=1", "PORT", "EVERY", "SUBNET", "INTERNET", "DATA", "UPDATES", "UPDATE_CHECK=off", "QUIET=1"):
+            self.assertIn(f"[CLARITYNET_{name}]", text)
+
+    def test_updates_variable_is_for_this_run_only(self):
+        """As before: CLARITYNET_UPDATES locks the page's switch for this run and is not remembered."""
+        with args_for("--demo", "--save", str(support.SANDBOX / f"r-{self.id()}.html"), "--no-browser"), \
+                mock.patch.dict(cli.os.environ, {"CLARITYNET_UPDATES": "off"}), mock.patch.object(cli, "Updater") as made, \
+                mock.patch.object(cli, "setting_changes", wraps=cli.setting_changes) as changes, \
+                mock.patch.object(scanner_mod.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
+            cli.main()
+        made.assert_not_called()                                                  # --save has no updater
+        self.assertIsNone(changes.call_args[0][0].updates)
+
+
+class DataFolder(unittest.TestCase):
+    """--data: every file in one folder, nothing in the usual one."""
+
+    def setUp(self):
+        self.addCleanup(vendors.set_data_dir, vendors.cache_dir())
+        self.addCleanup(log.set_mode, False, False)
+        self.usual = vendors.cache_dir()
+        self.folder = support.SANDBOX / f"data-{self.id()}" / "new"
+
+    def files(self, folder):
+        return sorted(p.name for p in folder.rglob("*")) if folder.exists() else []
+
+    def test_everything_goes_to_the_data_folder(self):
+        before = self.files(self.usual)
+        for patch in (mock.patch.object(cli, "find_running", return_value=None), mock.patch.object(Scanner, "start"),
+                      mock.patch.object(Scanner, "schedule"), mock.patch.object(Scanner, "listen"),
+                      mock.patch.object(cli.signal, "signal")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        out = io.StringIO()
+
+        def main():
+            with args_for("--server", "--data", str(self.folder), "--port", str(support.free_port())), contextlib.redirect_stdout(out):
+                cli.main()
+        thread = threading.Thread(target=main, daemon=True)
+        thread.start()
+        for _ in range(100):
+            if "Dashboard:" in out.getvalue():
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.files(self.folder), ["devices.json", "running.json"])
+        if os.name == "posix":
+            self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
+        self.assertIn(f"Data folder: {self.folder.resolve()}", out.getvalue())
+        self.assertIsNotNone(cli.call(cli.recorded_port(), "/api/quit", {}))      # the key from this folder's running.json
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(self.files(self.folder), ["devices.json"])
+        self.assertEqual(self.files(self.usual), before)
+
+    def test_a_folder_that_cant_be_written_exits_2(self):
+        blocker = support.SANDBOX / f"file-{self.id()}"
+        blocker.write_text("a file, not a folder", encoding="utf-8")
+        with args_for("--data", str(blocker / "data")), contextlib.redirect_stderr(io.StringIO()) as err, \
+                self.assertRaises(SystemExit) as stop:
+            cli.main()
+        self.assertEqual(stop.exception.code, 2)
+        self.assertRegex(err.getvalue(), r"^Can't write to .+: .+\.\n$")
+
+    @unittest.skipUnless(os.name == "posix" and os.geteuid() != 0, "file modes; root may write anywhere")
+    def test_a_read_only_folder_exits_2(self):
+        self.folder.mkdir(parents=True)
+        self.folder.chmod(0o500)
+        self.addCleanup(self.folder.chmod, 0o700)
+        with mock.patch.dict(cli.os.environ, {"CLARITYNET_DATA": str(self.folder)}), args_for(), \
+                contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stop:
+            cli.main()
+        self.assertEqual((stop.exception.code, err.getvalue()), (2, f"Can't write to {self.folder.resolve()}: permission denied.\n"))
+
+    def test_two_copies_each_have_their_own_running_file(self):
+        other = support.SANDBOX / f"data-{self.id()}" / "other"
+        cli.use_data(str(self.folder))
+        cli.remember_port(8765, "key-a")
+        cli.use_data(str(other))
+        self.assertIsNone(cli.recorded_port())                                    # copy B doesn't see copy A
+        cli.remember_port(9000, "key-b")
+        self.assertEqual(json.loads((self.folder / "running.json").read_text(encoding="utf-8"))["port"], 8765)
+
+    def test_a_relative_folder_is_from_where_it_starts(self):
+        with mock.patch.object(cli, "set_data_dir") as chosen:
+            here = os.getcwd()
+            os.chdir(support.SANDBOX)
+            self.addCleanup(os.chdir, here)
+            cli.use_data("rel-data")
+        chosen.assert_called_once_with((support.SANDBOX / "rel-data").resolve())
 
 
 class UpdateCommands(unittest.TestCase):

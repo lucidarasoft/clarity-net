@@ -277,7 +277,7 @@ class Folder(Keys):
         self.data = support.SANDBOX / f"data-{self.id()}"
         self.data.mkdir(parents=True, exist_ok=True)
         for patch in (mock.patch.object(update, "cache_dir", return_value=self.data), mock.patch.object(update, "SHOW", 0),
-                      mock.patch.object(update, "print", create=True)):     # the terminal lines ("Update: ...")
+                      mock.patch.object(update, "say")):                 # the terminal lines ("Update: ...")
             patch.start()
             self.addCleanup(patch.stop)
         self.store = Store(self.data / "devices.json")
@@ -414,8 +414,16 @@ class Download(Folder):
         with mock.patch.object(update, "run", return_value=(0, "ok")) as ran:
             up.install(path, automatic=True)
         self.assertEqual(ran.call_args[0][0][1:], [str(path), "--self-test"])
+        self.assertEqual(ran.call_args[1]["env"]["CLARITYNET_DATA"], str(self.data))   # it tests this run's devices.json (--data)
         self.assertEqual((up.status, up.switch_ready, stops), ("installing", True, [True]))
         self.assertEqual(self.store.settings["update_tries"], {"version": "1.2.0", "count": 1})
+
+    def test_a_failed_download_is_shown_and_logged(self):
+        up = self.updater(m=manifest())
+        with mock.patch.object(update, "_open", return_value=FakeResponse(b"pyzz")):
+            up._work()
+        self.assertEqual((up.status, up.problem["kind"]), ("idle", "unsafe"))
+        update.say.assert_called_with(f"Update failed: {up.problem['text']}", "WARN")
 
     def test_a_copy_that_cant_update_itself_refuses(self):
         up = self.updater("managed", m=manifest())
@@ -511,6 +519,7 @@ class Pending(Folder):
         self.assertEqual(up.problem["kind"], "failed")
         self.assertIn("still runs and your data is safe", up.problem["text"])
         self.assertIn("Exit code 1", up.problem["details"])
+        update.say.assert_called_with(up.problem["text"], "ERROR")
 
     def test_an_old_note_is_dropped(self):
         path = self.note(started=time.time() - 2 * DAY)
@@ -524,7 +533,7 @@ class Pending(Folder):
         up.file = self.data / "updates" / "new.pyz"
         up.file.parent.mkdir(parents=True, exist_ok=True)
         up.file.write_bytes(b"pyz")
-        with mock.patch("claritynet.store.STORE_FILE", self.store.path), \
+        with mock.patch("claritynet.store.store_file", return_value=self.store.path), \
                 mock.patch.object(update, "switch_plan", return_value={"replace": None, "run": None, "start": None, "shell": None,
                                                                         "exec": False, "log": up.log, "wait": []}), \
                 mock.patch.object(update, "__version__", "1.1.3"):

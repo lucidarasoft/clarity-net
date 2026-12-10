@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 import support
-from claritynet import devices, vendors
+from claritynet import devices, store, vendors
 from claritynet.system import ScanError
 from support import raw_device
 
@@ -124,7 +124,7 @@ class Vendors(unittest.TestCase):
         saved = dict(vendors.VENDORS)
         self.addCleanup(lambda: (vendors.VENDORS.clear(), vendors.VENDORS.update(saved)))
         self.file = support.SANDBOX / f"mac-prefixes-{self.id()}.txt"           # one file per test
-        patcher = mock.patch.object(vendors, "VENDOR_FILE", self.file)
+        patcher = mock.patch.object(vendors, "vendor_file", return_value=self.file)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -155,12 +155,24 @@ class Vendors(unittest.TestCase):
         self.assertEqual(curl.call_args[0][0][0], "curl")
         self.assertFalse(self.file.exists())
 
-    def test_cache_dir_per_os(self):
+    def test_default_dir_per_os(self):
         for os_name, part in (("Windows", "localappdata"), ("Linux", "xdg_cache_home"), ("Darwin", "Caches")):
             with mock.patch.object(vendors, "SYSTEM", os_name):
-                folder = vendors.cache_dir()
+                folder = vendors.default_dir()
             self.assertEqual(folder.name, "claritynet")
             self.assertIn(part, str(folder))
+
+
+class DataFolder(unittest.TestCase):
+    def test_data_dir_is_read_late(self):
+        """--data is set after every module is imported: each file follows it, and None goes back to the usual folder."""
+        before = vendors.cache_dir()
+        self.addCleanup(vendors.set_data_dir, before)
+        vendors.set_data_dir(support.SANDBOX / "other")
+        self.assertEqual((vendors.cache_dir(), vendors.vendor_file()), (support.SANDBOX / "other", support.SANDBOX / "other" / "mac-prefixes.txt"))
+        self.assertEqual(store.store_file(), support.SANDBOX / "other" / "devices.json")
+        vendors.set_data_dir(None)
+        self.assertEqual(vendors.cache_dir(), vendors.default_dir())
 
 
 if __name__ == "__main__":

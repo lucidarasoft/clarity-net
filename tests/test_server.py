@@ -9,6 +9,7 @@ import io
 import json
 import re
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -317,11 +318,52 @@ class ServerMode(unittest.TestCase):
                  *(raw_device(mac=f"00:11:32:d4:90:{n:02x}", ip=f"192.168.1.{n}", host=f"Tab-{n}.lan") for n in range(10, 15))]
         store.seen(found, 1_000_060, "home", "192.168.1.0/24")
         self.scanner.devices, self.scanner.finished = found, 1_000_060
-        with mock.patch.object(server.time, "strftime", return_value="2026-12-02 14:05:11"):
-            self.assertEqual(server.scan_line(self.scanner),
-                             "2026-12-02 14:05:11  Scan done: 6 devices, 5 new (Tab-10, Tab-11, Tab-12 and 2 more)")
-            self.scanner.error = "This computer isn't connected to a network."
-            self.assertEqual(server.scan_line(self.scanner), "2026-12-02 14:05:11  Scan failed: This computer isn't connected to a network.")
+        self.assertEqual(server.scan_line(self.scanner), "Scan done: 6 devices, 5 new (Tab-10, Tab-11, Tab-12 and 2 more)")
+        self.scanner.error = "This computer isn't connected to a network."
+        self.assertEqual(server.scan_line(self.scanner), "Scan failed: This computer isn't connected to a network.")
+
+
+class Health(unittest.TestCase):
+    """/healthz answers anyone (no header, any Host), says only ok and why, and HEAD has no body."""
+
+    def setUp(self):
+        self.scanner = Scanner(store=Store(None), server=True)
+        self.dashboard, port, _ = serve(self.scanner)
+        self.addCleanup(self.dashboard.server_close)
+        self.addCleanup(self.dashboard.shutdown)
+        self.client = Client(port)
+
+    def test_ok_and_not_ok(self):
+        status, headers, raw = self.client.call("GET", "/healthz", api=False, headers={"Host": "nas.local:8765"})
+        self.assertEqual((status, json.loads(raw), headers["Cache-Control"]), (200, {"ok": True}, "no-store"))
+        self.scanner.devices, self.scanner.error, self.scanner.scans = [raw_device()], "No network at 192.168.1.2.", 1
+        status, _, raw = self.client.call("GET", "/healthz?from=kuma", api=False)
+        self.assertEqual((status, json.loads(raw)), (503, {"ok": False, "why": "The last scan failed"}))   # no address, no devices
+        self.assertEqual(set(json.loads(raw)), {"ok", "why"})
+
+    def test_head_has_no_body(self):
+        status, headers, raw = self.client.call("HEAD", "/healthz", api=False)
+        self.assertEqual((status, raw, headers["Content-Type"]), (200, b"", "application/json; charset=utf-8"))
+        self.assertEqual(self.client.call("HEAD", "/api/state", api=False)[0], 404)
+
+    def test_quick(self):
+        started = time.monotonic()
+        self.assertEqual(self.client.call("GET", "/healthz", api=False)[0], 200)
+        self.assertLess(time.monotonic() - started, 0.5)          # 100 ms is the aim; CI machines are slower
+
+
+class Logs(unittest.TestCase):
+    def test_settings_changes_log_names_not_values(self):
+        scanner = Scanner(store=Store(None), server=True)
+        dashboard, port, _ = serve(scanner)
+        self.addCleanup(dashboard.server_close)
+        self.addCleanup(dashboard.shutdown)
+        with mock.patch.object(scanner, "start"), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(Client(port).post("/api/settings", {"internet": "cloudflare", "gone": 20, "x\nINFO fake": 1})[0], 200)
+        line = out.getvalue()
+        self.assertRegex(line, r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  INFO  Settings changed by owner: gone, internet\n$")
+        for secret in ("cloudflare", "1.1.1.1", "20", "fake"):
+            self.assertNotIn(secret, line.split("INFO", 1)[1])
 
 
 class Page(unittest.TestCase):

@@ -57,6 +57,7 @@ The dashboard opens in your browser and the program keeps scanning while it runs
 | `claritynet --startup on` | Start quietly when you sign in (`off` to stop) |
 | `claritynet --save report.html` | Scan once and save a report file |
 | `claritynet --port 9000` | Use another port for the dashboard (the default is 8765) |
+| `claritynet --data /srv/claritynet` | Keep the data in this folder instead of the usual one |
 | `claritynet --subnet 192.168.1.0/24` | Scan this range (useful when a VPN is on) |
 | `claritynet --update` | Check for a new version now and install it |
 | `claritynet --updates off` | Don't install new versions by themselves; only tell me (`on` is the default) |
@@ -77,13 +78,27 @@ it left, at the time it was last seen.
 
 `claritynet --server` runs ClarityNet all day on a Raspberry Pi, NAS or always-on computer: no browser window, no
 tray icon and no desktop notices. It scans every 5 minutes (1, 5 or 15; scans can't be turned off) and writes one
-line per scan, for example `2026-12-02 14:05:11  Scan done: 23 devices, 1 new (Galaxy-Tab)`. Open the address it
+log line per scan, for example `2026-12-02 14:05:11  INFO  Scan done: 23 devices, 1 new (Galaxy-Tab)`. Open the address it
 prints in a browser; Settings > About says "Running as a server". Buttons that act on the server's own screen
 (Remote desktop, Files, Start at sign-in, Quit) are hidden. For now the dashboard opens only on the server itself
 (`http://127.0.0.1:8765/`).
 
 Stop it with Ctrl+C, `claritynet --quit`, or your system's normal stop (Docker, systemd send SIGTERM). It saves
 your data first. Try it with made-up devices: `claritynet --server --demo`.
+
+**Settings without editing files.** Every option can also be set with a variable, handy in Docker or a service:
+`CLARITYNET_SERVER=1`, `CLARITYNET_PORT`, `CLARITYNET_EVERY`, `CLARITYNET_SUBNET`, `CLARITYNET_INTERNET`,
+`CLARITYNET_DATA`, `CLARITYNET_UPDATES`, `CLARITYNET_UPDATE_CHECK=off` and `CLARITYNET_QUIET=1`
+(`claritynet --help` names the variable next to each option). An option on the command line wins over its
+variable, and a wrong value stops ClarityNet at once with the reason. Settings > Data shows the data folder and which
+settings came from variables (names only, never values). `--data DIR` (or `CLARITYNET_DATA`) keeps every
+ClarityNet file in that folder; two copies with their own folders and ports can run side by side.
+
+**Health check and logs.** `http://<server>:8765/healthz` answers `{"ok": true}` while scans work, and 503 with a
+short reason when the last scan failed or no scan finished for 3 scan intervals (at least 15 minutes). It shares no
+device data and needs no sign-in, so a monitor like Uptime Kuma or Docker's health check can use it. Log lines
+(`date time  LEVEL  message`, levels INFO, WARN and ERROR) go to standard output, where Docker and systemd keep them:
+start, each scan, settings changed (names only), updates and stop. `--quiet` keeps only warnings and errors.
 
 ## Updates
 
@@ -118,7 +133,7 @@ all, start ClarityNet with `--no-update-check`.
 - **Windows SmartScreen** may say it doesn't know the installer yet. Choose **More info**, then **Run anyway**.
   This goes away once the installer is signed.
 - **Your data** stays in `%LOCALAPPDATA%\claritynet` (Windows), `~/Library/Caches/claritynet` (macOS)
-  or `~/.cache/claritynet` (Linux). Settings shows the exact place.
+  or `~/.cache/claritynet` (Linux), or the folder you chose with `--data`. Settings shows the exact place.
 
 ## Downloads
 

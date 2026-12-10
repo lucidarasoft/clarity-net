@@ -431,5 +431,42 @@ class Schedule(unittest.TestCase):
         self.assertFalse(self.one_round(every=0, since=10_000))
 
 
+class Health(unittest.TestCase):
+    """/healthz: (ok, why) from the scans, with monotonic ages so a clock change raises no false alarm."""
+
+    def health(self, every=300, scans=1, since=0, error="", began=0, scanning=False, paused=False):
+        sweep = Scanner(store=Store(None))
+        sweep.store.settings["every"] = every
+        now = time.monotonic()
+        sweep.scans, sweep._done_at, sweep._began = scans, now - since, now - began
+        sweep.error, sweep.scanning, sweep.paused = error, scanning, paused
+        return sweep.health()
+
+    def test_table(self):
+        for case, options, expected in (
+                ("first minutes, no scan yet", {"scans": 0, "began": 60}, (True, "")),
+                ("fresh scan", {"since": 60}, (True, "")),
+                ("15 minutes is the least", {"every": 60, "since": 600}, (True, "")),
+                ("old scan", {"since": 17 * 60}, (False, "No scan for 17 minutes")),
+                ("3 intervals of 15 minutes", {"every": 900, "since": 40 * 60}, (True, "")),
+                ("3 intervals passed", {"every": 900, "since": 46 * 60}, (False, "No scan for 46 minutes")),
+                ("no first scan for long", {"scans": 0, "began": 20 * 60, "scanning": True}, (False, "No scan for 20 minutes")),
+                ("scanning now, recent", {"since": 5 * 60, "scanning": True}, (True, "")),
+                ("failed scan", {"since": 10, "error": "No network."}, (False, "The last scan failed")),
+                ("update on its way", {"since": 60 * 60, "paused": True}, (True, "")),
+                ("background scans off", {"every": 0, "since": 86400}, (True, ""))):
+            self.assertEqual(self.health(**options), expected, case)
+
+    def test_a_find_it_watch_never_fails_it(self):
+        sweep = Scanner(demo=True, store=Store(None))
+        sweep.store.settings["every"] = 60
+        with no_sleep():
+            sweep.run()
+        sweep.find(True)
+        self.addCleanup(sweep.find, False)
+        sweep._done_at = time.monotonic() - scanner.FIND_FOR      # scans wait the whole watch
+        self.assertEqual(sweep.health(), (True, ""))
+
+
 if __name__ == "__main__":
     unittest.main()

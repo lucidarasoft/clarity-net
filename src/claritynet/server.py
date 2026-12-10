@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .actions import desktop_notify, open_on_computer, probe, set_startup, wake
+from .log import log
 from .store import CLEAN
 from .system import ScanError
 from .vendors import download_vendors
@@ -29,7 +30,7 @@ JS_FILES = ("core.js", "bar.js", "list.js", "views.js", "detail.js", "radar.js",
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 MAX_BODY = 16 * 1024                              # the biggest request the dashboard sends is far smaller
 MAX_READ = 1024 * 1024                            # bigger bodies are still read (and refused), up to this
-LIVE_ONLY = ("update", "server", "listen")        # state a saved report leaves out
+LIVE_ONLY = ("update", "server", "listen", "env")   # state a saved report leaves out
 
 
 class Forbidden(Exception):
@@ -88,7 +89,8 @@ class Handler(BaseHTTPRequestHandler):
         for name, value in headers:
             self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(data)
+        if self.command != "HEAD":
+            self.wfile.write(data)
 
     def send_json(self, status, value):
         self.reply(status, json.dumps(value))
@@ -148,8 +150,22 @@ class Handler(BaseHTTPRequestHandler):
         given = self.headers.get("X-ClarityNet-Key") or ""
         return bool(key) and ipaddress.ip_address(self.client_address[0]).is_loopback and hmac.compare_digest(given, key)
 
+    def health(self):
+        """/healthz for Docker and monitors: 200 {"ok": true}, or 503 with a short reason. It says only whether
+        ClarityNet works, nothing about the devices, so it needs no sign-in."""
+        ok, why = self.scanner.health()
+        self.send_json(200 if ok else 503, {"ok": True} if ok else {"ok": False, "why": why})
+
+    def do_HEAD(self):
+        if self.path.split("?", 1)[0] == "/healthz":
+            self.health()
+        else:
+            self.send_json(404, {"error": "Not found"})
+
     def do_GET(self):
-        if self.path in ("/", "/index.html") and self.local_only():
+        if self.path.split("?", 1)[0] == "/healthz":
+            self.health()
+        elif self.path in ("/", "/index.html") and self.local_only():
             self.reply(200, page_for(), "text/html")
         elif self.path == "/api/state" and self.local_only(api=True):
             self.send_state()
@@ -205,6 +221,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.scanner.server and data.get("every") == 0:   # a server always scans
             raise ValueError
         store.configure(data)
+        if self.scanner.server:                   # names only: a value may one day be a secret
+            log("INFO", f"Settings changed by owner: {', '.join(sorted(k for k in data if k in was)) or 'nothing'}")
         if data.get("notify") and not was["notify"] and not self.scanner.demo and not self.scanner.server:
             desktop_notify("Alerts are on", "You will get a notice here when a new or watched device comes or goes.")
         if store.settings["internet"] and store.settings["internet"] != was["internet"]:
@@ -360,14 +378,14 @@ class DashboardServer(ThreadingHTTPServer):
 
 
 def scan_line(scanner):
-    """Server mode: one line per scan for the terminal or the system log (Docker, systemd)."""
-    shot, at = scanner.snapshot(), time.strftime("%Y-%m-%d %H:%M:%S")
+    """Server mode: what one scan found, for the log (Docker, systemd)."""
+    shot = scanner.snapshot()
     if shot["error"]:
-        return f"{at}  Scan failed: {shot['error']}"
+        return f"Scan failed: {shot['error']}"
     here = [device for device in shot["devices"] if not device["away"]]
     joined = [device["name"] for device in here if device["joined"]]
     names = ", ".join(joined[:3]) + (f" and {len(joined) - 3} more" if len(joined) > 3 else "")
-    return f"{at}  Scan done: {len(here)} device{'' if len(here) == 1 else 's'}, {len(joined)} new" + (f" ({names})" if joined else "")
+    return f"Scan done: {len(here)} device{'' if len(here) == 1 else 's'}, {len(joined)} new" + (f" ({names})" if joined else "")
 
 
 def print_devices(scanner):
