@@ -304,6 +304,13 @@ class Webhook(Base):
         body = json.loads(self.fake.got[0]["body"])
         self.assertEqual((body["event"], body["device"], body["signin"]), ("signin", None, alert["signin"]))
 
+    def test_sessions_link(self):
+        """A new sign-in alert opens Settings > Security > Signed-in devices; its page address is the dashboard."""
+        link = alerts.sessions_link("http://192.168.1.20:8765")
+        self.assertEqual(link, "http://192.168.1.20:8765/#settings/security/devices")
+        self.assertEqual(alerts.page_of(link), "http://192.168.1.20:8765")
+        self.assertEqual(alerts.sessions_link(""), "")                       # no address known: no link
+
     def test_changes_to_places_are_told(self):
         told = mock.Mock()
         self.alerts.act({"action": "add", "kind": "webhook", "name": "HA", "url": self.fake.url + "/h"}, "", told=told)
