@@ -178,6 +178,15 @@
 .pl-linkbox{margin:0 0 4px}
 .pl-linkbox input{height:40px}
 .pl-linkbox+.a-err{margin:0 0 10px}
+/* when alerts go out: quiet hours and the daily summary, each time a small box under its switch */
+.cm-head{border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
+.set-row.cm-times{justify-content:flex-start;flex-wrap:wrap;gap:8px 18px;min-height:0;padding:0 0 10px;border-top:0}
+.cm-time{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
+.cm-time span{min-width:30px}
+.cm-time input{height:36px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:500 14px/1 var(--sans);font-variant-numeric:tabular-nums;transition:border-color .2s,box-shadow .2s}
+.cm-time input:focus{outline:none;border-color:var(--navy);box-shadow:0 0 0 3px color-mix(in srgb,var(--navy) 22%,transparent)}
+.cm-time input[aria-invalid=true]{border-color:var(--bad)}
+.cm-times .cm-err{flex-basis:100%;margin:-2px 0 0}
 @media (max-width:380px){.pl-sub{flex-direction:column;align-items:flex-start}}
 @media (prefers-reduced-motion:reduce){.pl-add,.pl-form,.pl-sub,.pl-said,.pl-warn{animation:none}}
 /* Settings > Security: access tokens (a new one shows once, in a code box) and the activity log */

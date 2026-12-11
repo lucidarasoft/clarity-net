@@ -59,7 +59,10 @@ curl -H "Authorization: Bearer cn_..." "http://192.168.1.20:8765/api/v1/events?s
 ]}
 ```
 
-Devices that joined (`joined`), came back (`back`) or left (`left`) after `since` (seconds since 1970), oldest first.
+Devices that joined (`joined`), came back (`back`) or left (`left`), and important devices offline (`offline`) or back
+(`online`), after `since` (seconds since 1970), oldest first. Events about the network itself have `"key": ""` and
+`"name": ""`: the internet check stopped or started answering (`internet_down`, `internet_back`), scans keep failing or
+work again (`scans_failing`, `scans_ok`).
 `since` is needed. To ask only for new ones, send the `time` of the last event you got.
 
 ## Answers

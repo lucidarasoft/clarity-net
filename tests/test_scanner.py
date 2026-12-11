@@ -10,13 +10,33 @@ from unittest import mock
 
 import support  # noqa: F401  (sandbox and path first)
 import claritynet
-from claritynet import scanner
+from claritynet import alerts as alerting, scanner
+from claritynet.alerts import Alerts as Places
 from claritynet.scanner import Scanner
 from claritynet.store import Store
 from claritynet.system import ScanError
 
 ROUTER, ME, NAS, PHONE = "192.168.1.1", "192.168.1.2", "192.168.1.3", "192.168.1.4"
 ROUTER_MAC, MY_MAC = "00:04:0e:5a:1c:90", "a4:83:e7:3b:77:10"
+
+
+class Wake:
+    """Stands in for Scanner.wake: each wait is one round of the schedule; after `rounds` rounds it stops the loop."""
+
+    class Stop(Exception):
+        pass
+
+    def __init__(self, rounds=1):
+        self.rounds, self.waits = rounds, []
+
+    def wait(self, seconds):
+        if len(self.waits) == self.rounds:
+            raise self.Stop
+        self.waits.append(seconds)
+        return False
+
+    def clear(self):
+        pass
 
 
 def no_sleep():
@@ -350,10 +370,9 @@ class Find(unittest.TestCase):
     def test_scheduled_scans_wait_while_finding(self):
         sweep = Scanner(store=Store(None))
         sweep.store.settings["every"], sweep.scans = 60, 1
-        sweep.finding = {"over": False}
-        with mock.patch.object(scanner.time, "sleep", side_effect=[None, StopIteration]), \
-                mock.patch.object(scanner.time, "monotonic", return_value=1e9), mock.patch.object(sweep, "start") as start:
-            with self.assertRaises(StopIteration):
+        sweep.finding, sweep.wake = {"over": False}, Wake()
+        with mock.patch.object(scanner.time, "monotonic", return_value=1e9), mock.patch.object(sweep, "start") as start:
+            with self.assertRaises(Wake.Stop):
                 sweep.schedule()
         start.assert_not_called()
 
@@ -368,9 +387,9 @@ class Alerts(unittest.TestCase):
         store.devices = {"a": {"label": "TV"}, "b": {"label": "NAS"}, "c": {"label": "Sam's phone"}}
         for key in watch:
             store.devices[key]["watch"] = True
-        sweep = Scanner(demo=demo, store=store, server=server)
-        with mock.patch.object(scanner, "desktop_notify") as notify_mock:
-            sweep._alert(fresh)
+        sweep = Scanner(demo=demo, store=store, server=server, alerts=Places(store, server=server))
+        with mock.patch.object(alerting, "desktop_notify") as notify_mock:
+            sweep.alerts.send(sweep._alert(fresh))
         return [call.args for call in notify_mock.call_args_list]
 
     def test_new_devices(self):
@@ -379,8 +398,10 @@ class Alerts(unittest.TestCase):
 
     def test_watched_devices_only(self):
         fresh = [[1, "c", "back"], [1, "b", "left"]]
-        self.assertEqual(self.alerts(fresh, watch=["c"]), [("Sam's phone came online", "ClarityNet")])
-        self.assertEqual(self.alerts([[1, "c", "left"]], watch=["c"]), [("Sam's phone went away", "ClarityNet")])
+        self.assertEqual(self.alerts(fresh, watch=["c"]), [("Sam's phone came online", "Sam's phone")])
+        self.assertEqual(self.alerts([[1, "c", "left"]], watch=["c"]), [("Sam's phone went away", "Sam's phone")])
+        self.assertEqual(self.alerts([[1, "c", "left"], [1, "a", "joined"]], watch=["c"]),       # one scan: one notice
+                         [("2 alerts from your network", "New device: TV\nSam's phone went away")])
 
     def test_quiet_when_off_or_demo(self):
         self.assertEqual(self.alerts([[1, "a", "joined"]], notify=False), [])
@@ -400,10 +421,7 @@ class Alerts(unittest.TestCase):
         sender.places.return_value = [{"id": "p1", "kind": "ntfy"}]
         sweep = Scanner(demo=demo, store=store, server=server, alerts=sender)
         sweep.addresses = [link]
-        with mock.patch.object(scanner, "desktop_notify") as notify_mock:
-            sweep._alert(fresh)
-        notify_mock.assert_not_called()                      # a server has no desktop
-        return [alert for call in sender.send.call_args_list for alert in call.args[0]]
+        return sweep._alert(fresh)
 
     def test_places_get_each_new_device_and_watched_ones(self):
         got = self.sent([[5, "a", "joined"], [6, "c", "left"], [7, "b", "left"]])
@@ -413,10 +431,26 @@ class Alerts(unittest.TestCase):
             {"event": "left", "time": 6, "link": "http://192.168.1.20:8765/#device=c", "rule": "watch", "level": "normal",
              "device": {"key": "c", "name": "Sam's phone", "ip": "192.168.1.7", "mac": "", "maker": "", "kind": "phone"}}])
 
-    def test_many_new_devices_make_one_alert(self):
-        got = self.sent([[5, key, "joined"] for key in ("a", "c", "d", "e")])
-        self.assertEqual([(g["count"], len(g["devices"]), g["device"]["name"], g["link"]) for g in got],
-                         [(4, 4, "TV", "http://192.168.1.20:8765")])
+    def test_every_new_device_is_handed_over_none_cut(self):
+        got = self.sent([[5, key, "joined"] for key in ("a", "c", "d", "e", "f")])      # alerts.plan makes them one message
+        self.assertEqual([g["device"]["key"] for g in got], ["a", "c", "d", "e", "f"])
+
+    def test_a_scan_hands_its_alerts_over_once_outside_the_lock(self):
+        store, sender = Store(None), mock.Mock()
+        sweep = Scanner(store=store, alerts=sender)
+        sweep.addresses, sweep.address = [], "http://127.0.0.1:8765"
+        held = []
+        sender.send.side_effect = lambda alerts, link: held.append((sweep.lock.locked(), len(alerts), link))
+        rounds = [[support.raw_device(mac="00:11:32:d4:90:6a")], [support.raw_device(mac="00:11:32:d4:90:6a"),
+                  support.raw_device(mac="b0:a7:37:c1:08:5d", ip=PHONE), support.raw_device(mac="f6:1b:2c:9d:40:7e", ip=NAS)]]
+
+        def scan():
+            sweep.network = {"cidr": support.NET, "id": "home"}
+            return rounds.pop(0)
+        with mock.patch.object(sweep, "_scan", side_effect=scan), mock.patch.object(sweep, "plan_checks"):
+            sweep.run()
+            sweep.run()
+        self.assertEqual(held, [(False, 2, "http://127.0.0.1:8765")])
 
     def test_places_quiet_when_the_network_or_demo_says_so(self):
         self.assertEqual(self.sent([[5, "a", "joined"]], network=False), [])
@@ -435,8 +469,9 @@ class Alerts(unittest.TestCase):
             sweep.network = {"cidr": support.NET, "id": "home"}
             return [dict(device) for device in rounds.pop(0)]
         told, shots = [], []
+        sweep.alerts = Places(store)
         with mock.patch.object(sweep, "_scan", side_effect=scan), mock.patch.object(sweep, "plan_checks"), \
-                mock.patch.object(scanner, "desktop_notify", side_effect=lambda *a: told.append(a)):
+                mock.patch.object(alerting, "desktop_notify", side_effect=lambda *a: told.append(a)):
             for n in range(3):
                 with mock.patch.object(scanner.time, "time", return_value=1_000_000 + n * 300):
                     sweep.run()
@@ -446,7 +481,7 @@ class Alerts(unittest.TestCase):
                     self.assertEqual(told, [])
                 if n == 1:
                     self.assertEqual(told, [])                                   # missing from one scan: no alert
-        self.assertEqual(told, [("Sams-iPhone went away", "ClarityNet")])
+        self.assertEqual([title for title, _ in told], ["Sams-iPhone went away"])
         missing = next(d for d in shots[1]["devices"] if d["key"] == "f6:1b:2c:9d:40:7e")
         self.assertEqual((missing["away"], missing["missing"], missing["responding"], missing["last_seen"]), (False, True, False, 1_000_000))
         gone = next(d for d in shots[2]["devices"] if d["key"] == "f6:1b:2c:9d:40:7e")
@@ -561,7 +596,7 @@ class Rules(unittest.TestCase):
 
     def test_scan_problems_are_off_by_default_on_a_desktop(self):
         sweep = Scanner(store=self.store, alerts=self.sender)
-        with mock.patch.object(sweep, "_scan", side_effect=ScanError("No network.")), mock.patch.object(scanner, "desktop_notify"):
+        with mock.patch.object(sweep, "_scan", side_effect=ScanError("No network.")):
             for _ in range(4):
                 sweep.run()
         self.sender.send.assert_not_called()
@@ -580,14 +615,14 @@ class Rules(unittest.TestCase):
         t, told = 1_000_000, []
         store = Store(None)
         store.configure({"notify": True})
-        sweep = Scanner(store=store)
+        sweep = Scanner(store=store, alerts=Places(store))
         devices = [[self.NAS_MAC, self.TV_MAC], [self.TV_MAC]]
 
         def fake():
             sweep.network = {"cidr": support.NET, "id": "home"}
             return [support.raw_device(mac=mac, ip=f"192.168.1.{n + 10}", host=f"dev{n}.lan") for n, mac in enumerate(devices.pop(0))]
         with mock.patch.object(sweep, "_scan", side_effect=fake), mock.patch.object(sweep, "plan_checks"), \
-                mock.patch.object(scanner, "desktop_notify", side_effect=lambda *a: told.append(a)):
+                mock.patch.object(alerting, "desktop_notify", side_effect=lambda *a: told.append(a)):
             with mock.patch.object(scanner.time, "time", return_value=t):
                 sweep.run()
             store.update(self.NAS_MAC, {"important": 5})
@@ -609,16 +644,12 @@ class Rules(unittest.TestCase):
 
 
 class Schedule(unittest.TestCase):
-    class Stop(Exception):
-        pass
-
     def one_round(self, every, since):
         sweep = Scanner(store=Store(None))
         sweep.store.settings["every"] = every
-        sweep.scans, sweep._done_at = 1, time.monotonic() - since
-        with mock.patch.object(scanner.time, "sleep", side_effect=[None, self.Stop]), \
-                mock.patch.object(Scanner, "start") as start:
-            with self.assertRaises(self.Stop):
+        sweep.scans, sweep._done_at, sweep.wake = 1, time.monotonic() - since, Wake()
+        with mock.patch.object(Scanner, "start") as start:
+            with self.assertRaises(Wake.Stop):
                 sweep.schedule()
         return start.called
 
@@ -626,6 +657,36 @@ class Schedule(unittest.TestCase):
         self.assertTrue(self.one_round(every=60, since=61))
         self.assertFalse(self.one_round(every=60, since=10))
         self.assertFalse(self.one_round(every=0, since=10_000))
+
+    def test_waits_on_an_event_never_sleeps(self):
+        sweep = Scanner(store=Store(None))
+        sweep.wake = Wake(rounds=3)
+        with mock.patch.object(scanner.time, "sleep", side_effect=AssertionError("slept")):
+            with self.assertRaises(Wake.Stop):
+                sweep.schedule()
+        self.assertEqual(sweep.wake.waits, [2, 2, 2])
+        real = Scanner(store=Store(None)).wake                                   # a setting change ends the wait at once
+        real.set()
+        self.assertTrue(real.wait(2))
+
+    def test_the_tick_ends_quiet_hours_with_background_scans_off(self):
+        store = Store(None)
+        store.configure({"notify": True, "quiet": {"on": True, "from": "23:00", "to": "07:00"}})
+        places = Places(store)
+        sweep = Scanner(store=store, alerts=places)
+        sweep.wake, told = Wake(rounds=2), []
+        night, morning = support.local_epoch(2026, 12, 11, 2, 0), support.local_epoch(2026, 12, 11, 7, 0)
+        alert = {"event": "offline", "time": night, "since": night - 900, "rule": "important", "level": "important",
+                 "device": {"name": "NAS"}, "link": ""}
+        with mock.patch.object(alerting, "desktop_notify", side_effect=lambda *a: told.append(a)):
+            places.send([alert], now=night)
+            self.assertEqual(told, [])                                           # quiet hours: held
+            clock = iter([morning - 60])                                         # the first round still in quiet hours
+            with mock.patch.object(alerting.time, "time", side_effect=lambda: next(clock, morning)), \
+                    mock.patch.object(Scanner, "start") as start, self.assertRaises(Wake.Stop):
+                sweep.schedule()
+        start.assert_not_called()                                                # background scans are off
+        self.assertEqual([title for title, _ in told], ["1 alert during quiet hours"])
 
 
 class Health(unittest.TestCase):

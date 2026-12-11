@@ -277,7 +277,11 @@ class Webhook(Base):
     def test_grouped_words(self):
         many = [{"name": f"D{n}"} for n in range(12)]
         self.assertEqual(alerts.words({"event": "joined", "count": 12, "devices": many}),
-                         ("12 new devices on your network", "D0, D1, D2, D3, D4, D5, D6, D7, D8, D9 and 2 more"))
+                         ("12 new devices on your network", ", ".join(f"D{n}" for n in range(12))))
+        crowd = [{"name": f"Galaxy-Tab-{n:03}-" + "x" * 40} for n in range(300)]          # a busy cafe: cut under 4 KB
+        title, text = alerts.words({"event": "joined", "count": 300, "devices": crowd})
+        self.assertLess(len(text.encode("utf-8")), 4000)
+        self.assertRegex(text, r"^Galaxy-Tab-000-x+, Galaxy-Tab-001-x+, .* and \d+ more$")
         self.assertEqual(alerts.words({"event": "back", "device": {"name": "TV\nfake line", "ip": "192.168.1.5"}}),
                          ("TV fake line came online", "192.168.1.5"))
 
@@ -449,7 +453,7 @@ class Levels(Base):
         self.alerts.worker = mock.Mock()                                 # no sending thread: look at the queue
         self.alerts.send([dict(ALERT, level="normal", rule="new"), dict(ALERT, event="offline", since=1, level="important", rule="important")])
         queued = [(pid, alert["event"]) for pid, alert in list(self.alerts.waiting.queue)]
-        self.assertEqual(queued, [(everything["id"], "joined"), (everything["id"], "offline"), (urgent["id"], "offline")])
+        self.assertEqual(queued, [(everything["id"], "group"), (urgent["id"], "offline")])      # one message per scan and place
 
     def test_rule_turned_off_drops_queued_alerts(self):
         place = self.add()
@@ -574,6 +578,239 @@ class Places(Base):
         self.assertIn("Alerts to webhook (127.0.0.1) work again", text)
         for secret in ("private-path", "hmac-key-9876", "/hooks"):
             self.assertNotIn(secret, text)
+
+
+BASE = 1_796_947_200                                 # an epoch taken as local midnight of day 0 (plan reads only `local`)
+PHONE = {"id": "p1", "kind": "ntfy", "send": "all"}
+URGENT = {"id": "p2", "kind": "ntfy", "send": "important"}
+NIGHT = {"quiet": {"on": True, "from": "23:00", "to": "07:00", "new_break": False}, "summary": dict(alerts.SUMMARY)}
+DAY_FACTS = {"seen": 14, "new": ["Galaxy-Tab"], "outages": [["NAS", 1500]], "internet": [1, 600]}
+
+
+def clock(hour, minute=0, day=0, second=0, shift=0):
+    """(now, local) at a local clock time on day `day`; `shift` moves the epoch (daylight saving: the clock jumped)."""
+    now = BASE + day * 86400 + hour * 3600 + minute * 60 + second + shift
+    return now, time.struct_time((2026, 12, 11 + day, hour, minute, second, 4, 345, 0))
+
+
+def joined(name, at=BASE):
+    return dict(ALERT, time=at, device=dict(ALERT["device"], name=name), rule="new", level="normal")
+
+
+def offline(name, at=BASE):
+    return {"event": "offline", "time": at, "since": at - 900, "device": {"name": name}, "link": "", "rule": "important", "level": "important"}
+
+
+class Calm(unittest.TestCase):
+    """#43: plan() with fixed times: one message per scan, the hourly limit, quiet hours and the daily summary."""
+
+    def setUp(self):
+        self.state, self.settings = alerts.calm_state(), {"quiet": dict(alerts.QUIET), "summary": dict(alerts.SUMMARY)}
+        self.rules, self.places, self.asked = {}, [PHONE], []
+
+    def day(self, since, until):
+        self.asked.append((since, until))
+        return DAY_FACTS
+
+    def plan(self, batch, when, restart=False):
+        if restart:                                   # the state as alerts.json keeps it
+            self.state = alerts.calm_state(json.loads(json.dumps(self.state)))
+        out, self.state = alerts.plan(batch, self.state, self.settings, self.rules, self.places, when[0], when[1], self.day, "http://cn")
+        return out
+
+    def titles(self, out):
+        return [(pid, alerts.words(message)[0]) for pid, message in out]
+
+    def test_one_message_per_scan_and_place(self):
+        self.places = [PHONE, URGENT]
+        out = self.plan([joined("Galaxy-Tab"), joined("iPhone"), offline("NAS")], clock(12))
+        self.assertEqual(self.titles(out), [("p1", "3 alerts from your network"), ("p2", "NAS is offline")])
+        self.assertEqual(alerts.words(out[0][1])[1], "2 new devices: Galaxy-Tab, iPhone\nNAS is offline")
+        self.assertEqual(out[0][1]["link"], "http://cn")
+        out = self.plan([joined("Galaxy-Tab"), joined("iPhone"), joined("Unknown (Espressif)")], clock(12, 5))
+        self.assertEqual(alerts.words(out[0][1]), ("3 new devices on your network", "Galaxy-Tab, iPhone, Unknown (Espressif)"))
+        self.assertEqual([pid for pid, _ in out], ["p1"])                                  # "Only important" gets none
+
+    def test_long_lists_stay_under_4_kb(self):
+        crowd = [joined(f"Phone-{n:03}-" + "x" * 50) for n in range(200)] + [offline(f"Camera-{n}") for n in range(300)]
+        title, text = alerts.words(self.plan(crowd, clock(12))[0][1])
+        self.assertLess(len(text.encode("utf-8")), 4000)
+        self.assertRegex(text, r"^200 new devices: Phone-000-x+, .* and \d+ more\n")
+        self.assertRegex(text, r"\nand \d+ more$")
+
+    def test_a_rule_turned_off_drops_its_alerts_held_ones_too(self):
+        self.rules = {"new": False}
+        self.assertEqual(self.plan([joined("TV")], clock(12)), [])
+        self.settings = NIGHT
+        self.rules = {}
+        self.plan([joined("TV"), offline("NAS")], clock(2))
+        self.rules = {"important": False}
+        out = self.plan([], clock(7))
+        self.assertEqual(out[0][1]["alerts"][0]["event"], "joined")
+        self.assertEqual(len(out[0][1]["alerts"]), 1)
+
+    def test_ten_an_hour_then_one_notice_also_across_a_restart(self):
+        sent = [self.titles(self.plan([joined(f"D{n}")], clock(20, n))) for n in range(9)]
+        sent.append(self.titles(self.plan([joined("D9")], clock(20, 40), restart=True)))      # restarted at :40
+        self.assertEqual(sum(len(s) for s in sent), 10)
+        self.assertEqual(self.titles(self.plan([joined("D10")], clock(20, 41))), [("p1", "ClarityNet")])
+        self.assertEqual(self.plan([joined("D11")], clock(20, 42), restart=True), [])        # the notice once, also after a restart
+        self.assertEqual(self.plan([joined("D12")], clock(20, 59, second=59)), [])
+        self.assertEqual(len(self.plan([joined("D13")], clock(21))), 1)                     # a new clock hour
+
+    def test_the_notice_says_what_happened(self):
+        self.assertEqual(alerts.words({"event": "held_back"}), ("ClarityNet", "More alerts held back. Open the dashboard to see them."))
+
+    def test_quiet_hours_across_midnight(self):
+        quiet = NIGHT["quiet"]
+        self.assertEqual([alerts.in_quiet(quiet, h * 60 + m) for h, m in ((22, 59), (23, 0), (0, 30), (6, 59), (7, 0), (12, 0))],
+                         [False, True, True, True, False, False])
+        lunch = dict(quiet, **{"from": "13:00", "to": "14:00"})
+        self.assertEqual([alerts.in_quiet(lunch, m) for m in (779, 780, 839, 840)], [False, True, True, False])
+        self.assertFalse(alerts.in_quiet(dict(quiet, on=False), 60))
+
+    def test_held_at_night_one_summary_in_the_morning(self):
+        self.settings, self.places = NIGHT, [PHONE, URGENT]
+        self.assertEqual(self.plan([joined("TV", BASE + 1), offline("NAS", BASE + 2)], clock(23, 30)), [])
+        self.assertEqual(self.plan([offline("Camera", BASE + 3)], clock(3, day=1), restart=True), [])   # a restart at 03:00 keeps them
+        self.assertEqual(self.plan([], clock(6, 59, day=1)), [])
+        out = self.plan([], clock(7, day=1))
+        self.assertEqual(self.titles(out), [("p1", "3 alerts during quiet hours"), ("p2", "2 alerts during quiet hours")])
+        self.assertEqual([a["event"] for a in out[1][1]["alerts"]], ["offline", "offline"])
+        self.assertEqual(self.plan([], clock(7, 1, day=1)), [])                              # once
+        self.assertEqual(self.state["held"], [])
+
+    def test_turning_quiet_hours_off_sends_what_is_held(self):
+        self.settings = dict(NIGHT)
+        self.plan([offline("NAS")], clock(1))
+        self.settings = {"quiet": dict(NIGHT["quiet"], on=False), "summary": NIGHT["summary"]}
+        self.assertEqual(self.titles(self.plan([], clock(1, 0, second=2))), [("p1", "1 alert during quiet hours")])
+
+    def test_new_devices_break_through_count_and_are_not_repeated(self):
+        self.settings = {"quiet": dict(NIGHT["quiet"], new_break=True), "summary": NIGHT["summary"]}
+        out = self.plan([joined("Stranger", BASE + 1), offline("NAS", BASE + 2)], clock(2, 10))
+        self.assertEqual(self.titles(out), [("p1", "New device on your network")])
+        for n in range(9):
+            self.plan([joined(f"D{n}")], clock(2, 20 + n))
+        self.assertEqual(self.titles(self.plan([joined("D9")], clock(2, 40))), [("p1", "ClarityNet")])   # they count to 10
+        out = self.plan([], clock(7))
+        text = out[0][1]["text"]
+        self.assertEqual(out[0][1]["title"], "1 alert during quiet hours")
+        self.assertNotIn("Stranger", text)
+        self.assertRegex(text, r"NAS is offline\n10 alerts already sent since .+")
+        for n in range(10):                                                                  # the summary didn't count
+            self.assertEqual(len(self.plan([joined(f"E{n}")], clock(7, 1 + n))), 1)
+
+    def test_one_already_sent_says_at(self):
+        message = alerts.summary(PHONE, [offline("NAS", BASE + 5)], 0, [1, BASE], None, BASE, "")
+        self.assertRegex(message["text"], r"\n1 alert already sent at [^\n]+$")
+
+    def test_spring_forward_night_is_an_hour_shorter(self):
+        self.settings = NIGHT
+        self.plan([offline("NAS")], clock(1, 59))
+        self.assertEqual(self.plan([], clock(3, 0, shift=-3600)), [])                       # 02:00 became 03:00
+        out = self.plan([], clock(7, shift=-3600))                                           # 7 real hours after 23:00
+        self.assertEqual(self.titles(out), [("p1", "1 alert during quiet hours")])
+
+    def test_autumn_repeated_hour_has_its_own_limit(self):
+        for n in range(11):
+            self.plan([joined(f"D{n}")], clock(1, n))
+        self.assertEqual(self.plan([joined("D11")], clock(1, 30)), [])
+        self.assertEqual(len(self.plan([joined("D12")], clock(1, 30, shift=3600))), 1)       # 01:30 again, an hour later
+
+    def test_start_equal_to_end_is_refused(self):
+        with self.assertRaises(Invalid) as refused:
+            alerts.timing({"quiet": {"from": "07:00"}}, {"quiet": alerts.QUIET}, 0)
+        self.assertEqual((str(refused.exception), refused.exception.field), ("Pick two different times.", "quiet"))
+        for bad in ({"quiet": {"to": "7:00"}}, {"quiet": {"on": 1}}, {"summary": {"at": "24:00"}}, {"summary": {"since": 5}}):
+            with self.assertRaises(ValueError):
+                alerts.timing(bad, {"quiet": alerts.QUIET, "summary": alerts.SUMMARY}, 0)
+
+    def summary_on(self, at="20:00", since=0):
+        self.settings = {"quiet": dict(alerts.QUIET), "summary": {"on": True, "at": at, "since": since}}
+
+    def test_daily_summary_once_a_day_to_all_alerts_places_only(self):
+        self.summary_on()
+        self.places = [PHONE, URGENT]
+        self.assertEqual(self.plan([], clock(19, 59)), [])
+        out = self.plan([], clock(20))
+        self.assertEqual(self.titles(out), [("p1", "Your daily summary")])
+        self.assertEqual(out[0][1]["text"], "Devices seen: 14\nNew devices: Galaxy-Tab\nNAS was offline for 25 min\nInternet down 1 time, 10 min in all")
+        self.assertEqual(self.asked, [(clock(20)[0] - 86400, clock(20)[0])])                 # the 24 hours before it
+        self.assertEqual(self.plan([], clock(20, 1)) + self.plan([], clock(23), restart=True), [])
+        self.assertEqual(self.titles(self.plan([], clock(20, day=1))), [("p1", "Your daily summary")])
+
+    def test_a_quiet_day(self):
+        self.assertEqual(alerts.daily_lines({"seen": 3, "new": [], "outages": [], "internet": [0, 0]}),
+                         ["A quiet day: no new devices, no outages.", "Devices seen: 3"])
+
+    def test_missed_summary_is_sent_up_to_3_hours_late_then_skipped(self):
+        self.summary_on()
+        self.assertEqual(len(self.plan([], clock(22, 59))), 1)                               # started again at 22:59
+        self.summary_on()
+        self.state = alerts.calm_state()
+        self.assertEqual(self.plan([], clock(23, 1)), [])                                    # 3 h 1 min late: skipped
+        self.assertEqual(self.plan([], clock(23, 2)), [])
+        self.assertEqual(len(self.plan([], clock(20, day=1))), 1)
+
+    def test_turned_on_after_todays_time_waits_for_tomorrow(self):
+        self.summary_on(since=clock(20, 30)[0])
+        self.assertEqual(self.plan([], clock(20, 31)), [])
+        self.assertEqual(len(self.plan([], clock(20, day=1))), 1)
+
+    def test_summary_in_quiet_hours_comes_with_their_end(self):
+        self.settings = {"quiet": dict(NIGHT["quiet"]), "summary": {"on": True, "at": "05:00", "since": 0}}
+        self.plan([offline("NAS")], clock(4))
+        self.assertEqual(self.plan([], clock(5)), [])
+        out = self.plan([], clock(7))                                                        # 2 hours after 05:00, merged
+        self.assertEqual(self.titles(out), [("p1", "Daily summary and 1 alert from quiet hours")])
+        self.assertRegex(out[0][1]["text"], r"NAS is offline\n\nDevices seen: 14")
+        self.assertEqual(self.asked, [(clock(7)[0] - 86400, clock(7)[0])])
+        self.assertEqual(self.plan([], clock(8)), [])
+
+    def test_summary_on_the_end_of_quiet_hours_is_one_message(self):
+        self.settings = {"quiet": dict(NIGHT["quiet"]), "summary": {"on": True, "at": "07:00", "since": 0}}
+        self.plan([offline("NAS")], clock(2))
+        self.assertEqual(self.titles(self.plan([], clock(7))), [("p1", "Daily summary and 1 alert from quiet hours")])
+
+    def test_summary_before_midnight_inside_quiet_hours_comes_next_morning(self):
+        self.settings = {"quiet": dict(NIGHT["quiet"]), "summary": {"on": True, "at": "23:30", "since": 0}}
+        self.assertEqual(self.plan([], clock(23, 30)), [])
+        out = self.plan([], clock(7, day=1))                                                 # 7.5 hours later: no 3-hour rule
+        self.assertEqual(self.titles(out), [("p1", "Your daily summary")])
+
+    def test_desktop_never_takes_a_new_version(self):
+        self.places = [alerts.DESKTOP]
+        self.assertEqual(self.plan([{"event": "update", "time": 0, "version": "1.2.0", "level": "important"}], clock(12)), [])
+
+    def test_webhook_gets_each_alert_of_a_group(self):
+        group = alerts.one([joined("TV", BASE + 5), offline("NAS", BASE + 6)], "http://cn")
+        data = alerts.hook_data(group)
+        self.assertEqual((data["event"], data["level"], [a["event"] for a in data["alerts"]]), ("group", "important", ["joined", "offline"]))
+
+
+class CalmFile(Base):
+    """#43: alerts.json keeps held alerts and the hourly counts across a restart, written at once."""
+
+    def test_written_at_once_and_read_again_then_reset_empties_it(self):
+        path = support.SANDBOX / self.id() / "alerts.json"
+        self.store.configure({"quiet": {"on": True}})
+        first = Alerts(self.store, self.secrets_file, state_path=path)
+        first.places = mock.Mock(return_value=[PHONE])
+        night = support.local_epoch(2026, 12, 11, 2)
+        first.send([offline("NAS", night)], now=night)
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual([a["device"]["name"] for a in saved["held"]], ["NAS"])
+        again = Alerts(self.store, self.secrets_file, state_path=path)                      # restarted
+        self.assertEqual(again.calm["held"], first.calm["held"])
+        again.forget()
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["held"], [])
+
+    def test_a_broken_file_starts_fresh(self):
+        path = support.SANDBOX / self.id() / "alerts.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"held": [{"event": "offline"}, 7], "hours": {"p1": [1, "x", false]}, "more": -3}', encoding="utf-8")
+        self.assertEqual(Alerts(self.store, state_path=path).calm, alerts.calm_state())
 
 
 if __name__ == "__main__":

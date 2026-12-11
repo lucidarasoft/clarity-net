@@ -5,7 +5,8 @@
 Microsoft Teams), email and webhooks. These are the only requests ClarityNet sends on its own. One worker thread sends
 them, so scans and the page never wait. Tokens, passwords and webhook addresses live in secrets.json (only this user
 may read it), never in the page. Each place class only formats and posts one alert; sending, tries and the test button
-are shared."""
+are shared. When alerts go out is planned by plan(): one message per scan, at most HOUR_MOST an hour per place, quiet
+hours and a daily summary."""
 
 import hashlib
 import hmac
@@ -27,6 +28,7 @@ from email.utils import formatdate, make_msgid
 from urllib.parse import quote, urlsplit
 
 from . import __version__
+from .actions import desktop_notify
 from .auth import private_write
 from . import log as logs
 from .log import log, plain, say
@@ -38,7 +40,15 @@ TIMEOUT = 10                                      # seconds one try may take
 WAITS = (2, 8)                                    # seconds before the 2nd and 3rd try (network errors and 5xx only)
 TEST_WAIT = 11                                    # "Send a test" answers within this, whatever the network does
 WAITING_MOST = 200                                # alerts waiting to be sent at most (a place down for long)
-GROUP_OVER = 3                                    # more new devices than this in one scan: one alert for all
+HOUR_MOST = 10                                    # messages per place in one local clock hour (summaries don't count)
+HELD_MOST = 200                                   # alerts kept for the end of quiet hours at most (the rest are counted)
+LATE_MOST = 3 * 3600                              # a daily summary missed while ClarityNet was off is sent up to this late
+MESSAGE_MOST = 4000                               # bytes of text in one message at most (ntfy takes 4 KB)
+HELD_BACK = "More alerts held back. Open the dashboard to see them."
+QUIET = {"on": False, "from": "23:00", "to": "07:00", "new_break": False}   # quiet hours (local clock times)
+SUMMARY = {"on": False, "at": "08:00", "since": 0}                          # daily summary; since: when it was set
+CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")                      # a time of day, "07:30"
+DESKTOP = {"id": "desktop", "kind": "desktop", "send": "all"}               # this computer's desktop notices, as a place
 NTFY = "https://ntfy.sh"
 TELEGRAM = "https://api.telegram.org"
 PUSHOVER = "https://api.pushover.net"
@@ -179,10 +189,14 @@ def words(alert):
         if alert.get("level") == "important":
             return f"ClarityNet {alert['version']} fixes a security problem", plain(alert.get("reason") or "Please update ClarityNet.")
         return f"ClarityNet {alert['version']} is available", plain(alert.get("reason") or "Open Settings > About and updates to get it.")
+    if event == "group":
+        return f"{len(alert['alerts'])} alerts from your network", fit(lines_of(alert["alerts"]))
+    if event == "summary":
+        return alert["title"], alert["text"]
+    if event == "held_back":
+        return "ClarityNet", HELD_BACK
     if alert.get("count", 1) > 1:
-        names = [plain(d["name"]) for d in alert["devices"]]
-        more = len(names) - 10
-        return f"{alert['count']} new devices on your network", ", ".join(names[:10]) + (f" and {more} more" if more > 0 else "")
+        return f"{alert['count']} new devices on your network", names_of([d["name"] for d in alert["devices"]])
     if event == "joined":
         return "New device on your network", f"{name}{more}" if detail else name
     return f"{name} {'came online' if event == 'back' else 'went away'}", detail or name
@@ -204,6 +218,294 @@ def subject(alert):
 
 def iso(at):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
+
+
+def hook_data(alert):
+    """An alert as a webhook's JSON. A message about several alerts carries each one in "alerts"."""
+    data = {"event": alert["event"], "time": iso(alert["time"]), "level": alert.get("level", "normal"),
+            "device": alert.get("device"), "link": alert.get("link", "")}
+    if alert.get("count", 1) > 1:
+        data.update(devices=alert["devices"], count=alert["count"])
+    for field in ("signin", "gone", "was", "text", "target", "version", "reason", "title", "day", "more"):
+        if field in alert:
+            data[field] = alert[field]
+    if "since" in alert:
+        data["since"] = iso(alert["since"])
+    if "alerts" in alert:
+        data["alerts"] = [hook_data(part) for part in alert["alerts"]]
+    return data
+
+
+# ---- when alerts go out: one message per scan, the hourly limit, quiet hours and the daily summary ----
+
+def utf8(text):
+    return len(text.encode("utf-8"))
+
+
+def plural(n, one, many):
+    return f"{n} {one if n == 1 else many}"
+
+
+def names_of(names, room=MESSAGE_MOST):
+    """Device names on one line of at most about `room` bytes: "Galaxy-Tab, iPhone and 47 more"."""
+    names, shown, used = [plain(name) for name in names], [], 0
+    for name in names:
+        if shown and used + utf8(name) + 20 > room:
+            break
+        shown.append(name)
+        used += utf8(name) + 2
+    more = len(names) - len(shown)
+    return ", ".join(shown) + (f" and {more} more" if more else "")
+
+
+def lines_of(alerts, times=False):
+    """One line per alert, new devices together on one: "3 new devices: Galaxy-Tab, iPhone and 1 more", "NAS is
+    offline". `times`: each line starts with its time ("02:10 NAS is offline"), for a summary."""
+    joined = [device for alert in alerts if alert["event"] == "joined" for device in alert.get("devices") or [alert["device"]]]
+    lines = []
+    if joined:
+        lines.append(f"New device: {plain(joined[0]['name'])}" if len(joined) == 1
+                     else f"{len(joined)} new devices: " + names_of([d["name"] for d in joined], MESSAGE_MOST // 2))
+    for alert in alerts:
+        if alert["event"] != "joined":
+            title = words(alert)[0]
+            lines.append(f"{since(alert['time'])} {title}" if times else title)
+    return lines
+
+
+def fit(lines, more=0, room=MESSAGE_MOST):
+    """Lines as one message of at most `room` bytes; the lines that don't fit, and `more` not shown, end it as
+    "and 12 more"."""
+    kept, used = [], 0
+    for line in lines:
+        if used + utf8(line) + 20 > room:
+            break
+        kept.append(line)
+        used += utf8(line) + 1
+    more += len(lines) - len(kept)
+    return "\n".join(kept + ([f"and {more} more"] if more else []))
+
+
+def level_of(alerts):
+    return "important" if any(alert.get("level") == "important" for alert in alerts) else "normal"
+
+
+def one(alerts, link):
+    """One message for one place about the alerts of one scan: the alert itself, new devices together, or a group."""
+    if len(alerts) == 1:
+        return alerts[0]
+    level, at = level_of(alerts), max(alert["time"] for alert in alerts)
+    if all(alert["event"] == "joined" for alert in alerts):
+        devices = [alert["device"] for alert in alerts]
+        return {"event": "joined", "time": at, "device": devices[0], "devices": devices, "count": len(devices), "link": link,
+                "rule": "new", "level": level}
+    return {"event": "group", "time": at, "device": None, "alerts": alerts, "link": link, "level": level}
+
+
+def minutes(clock):
+    """ "07:30" -> 450, minutes after midnight."""
+    return int(clock[:2]) * 60 + int(clock[3:])
+
+
+def in_quiet(quiet, minute):
+    """Quiet hours are on at this minute of the day (local clock), also across midnight. On a daylight saving night
+    the window is simply an hour shorter or longer, as the clock shows it."""
+    if not quiet["on"]:
+        return False
+    start, end = minutes(quiet["from"]), minutes(quiet["to"])
+    return start <= minute < end if start <= end else minute >= start or minute < end
+
+
+def summary_due(summary, quiet, done, now, local):
+    """(moment, late) of the daily summary due now, else (None, False). `moment`: the epoch of the latest summary time
+    at or before now, when it was not handled yet (`done`: the moment last handled) and the summary was already set
+    then. `late`: more than LATE_MOST after it, counted from the end of quiet hours when the time falls in them or on
+    their end (it then comes with the end-of-quiet summary)."""
+    if not summary["on"]:
+        return None, False
+    at = minutes(summary["at"])
+    moment = now - (local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec) + at * 60
+    if moment > now:
+        moment -= 86400
+    if moment < summary.get("since", 0) or moment - done < 12 * 3600:
+        return None, False
+    end = minutes(quiet["to"])
+    wait = (end - at) % 1440 * 60 if quiet["on"] and (in_quiet(quiet, at) or at == end) else 0
+    return moment, now > moment + wait + LATE_MOST
+
+
+def daily_lines(day):
+    """The daily summary as lines: devices seen, new devices, outages of important devices and internet downtime."""
+    lines = [f"Devices seen: {day['seen']}"]
+    if day["new"]:
+        lines.append("New devices: " + names_of(day["new"], 1000))
+    for name, gone in day["outages"][:5]:
+        lines.append(f"{plain(name)} was offline for {span(gone)}")
+    if len(day["outages"]) > 5:
+        lines.append(f"and {plural(len(day['outages']) - 5, 'more outage', 'more outages')}")
+    count, gone = day["internet"]
+    if count:
+        lines.append(f"Internet down {plural(count, 'time', 'times')}, {span(gone)} in all")
+    if not (day["new"] or day["outages"] or count):
+        lines.insert(0, "A quiet day: no new devices, no outages.")
+    return lines
+
+
+def summary(place, held, more, sent, day, now, link):
+    """The message that ends quiet hours for one place (the held alerts it takes, and how many were sent meanwhile),
+    with the daily summary in it when `day` is given (to "All alerts" places only); or the daily summary alone. None:
+    nothing to tell this place."""
+    everything = place.get("send", "all") == "all"
+    part = [alert for alert in held if takes(place, alert)]
+    more = more if everything else 0
+    daily = daily_lines(day) if day is not None and everything else []
+    count = len(part) + more
+    if not count and not daily:
+        return None
+    daily_text = "\n".join(daily)
+    text = fit(lines_of(part, times=True), more, MESSAGE_MOST - utf8(daily_text) - 80) if count else ""
+    if count and sent:
+        text += f"\n{plural(sent[0], 'alert', 'alerts')} already sent {'at' if sent[0] == 1 else 'since'} {since(sent[1])}"
+    alerts = plural(count, "alert", "alerts")
+    title = (f"Daily summary and {alerts} from quiet hours" if count and daily else f"{alerts} during quiet hours" if count
+             else "Your daily summary")
+    message = {"event": "summary", "time": now, "device": None, "title": title, "text": "\n\n".join(t for t in (text, daily_text) if t),
+               "link": link, "level": level_of(part) if count and not daily else "normal"}
+    if part:
+        message["alerts"] = part
+    if more:
+        message["more"] = more
+    if daily:
+        message["day"] = day
+    return message
+
+
+def _count(hours, pid, hour):
+    """One more message to place `pid` in this hour: "send", "notice" (the first one over the limit) or "" (no more)."""
+    count = hours.setdefault(pid, [hour, 0, False])
+    if count[1] < HOUR_MOST:
+        count[1] += 1
+        return "send"
+    if not count[2]:
+        count[2] = True
+        return "notice"
+    return ""
+
+
+def allowed(alert, rules):
+    """The alert's rule is on (an alert with no rule, like a security fix, always is)."""
+    return not alert.get("rule") or rules.get(alert["rule"], True)
+
+
+def plan(batch, state, settings, rules, places, now, local, day, link=""):
+    """What goes out now, and where: ([(place id, message)], the new state). Pure, so every case is a plain test: `now`
+    is the time (epoch seconds) and `local` the matching time.localtime(now). `batch`: the alerts of one scan, or none
+    (the clock tick, every 2 seconds). `state`: what calm_state() keeps (alerts.json). `settings`: {"quiet", "summary"}.
+    `places`: the places' settings (the desktop as DESKTOP). `day(since, until)`: what the daily summary tells
+    (store.Store.day), asked only when one is due. `link`: the dashboard address.
+    - One message per scan and place: the alerts that place takes (all, or only important ones) together.
+    - At most HOUR_MOST messages per place in one local clock hour; the next one is HELD_BACK, then nothing until the
+      hour ends. Alerts over the limit are never sent later (they stay in Activity and in the daily summary).
+    - Quiet hours: nothing is pushed (new devices are, when "new_break" is on; they count to the limit). The rest is
+      held, and when quiet hours end each place gets one summary (it does not count to the limit).
+    - The daily summary, once a day, to "All alerts" places; inside quiet hours (or on their end) it joins the
+      end-of-quiet summary. Missed while ClarityNet was off: sent up to LATE_MOST late, else skipped.
+    - An alert whose rule is off is dropped, held ones too."""
+    state = {"held": list(state["held"]), "more": state["more"], "sent": {pid: list(v) for pid, v in state["sent"].items()},
+             "hours": {pid: list(v) for pid, v in state["hours"].items()}, "summary": state["summary"]}   # a copy
+    hour = now - (local.tm_min * 60 + local.tm_sec)  # the epoch of this local hour's start (+05:30 and DST hours too)
+    ids = {place["id"] for place in places}
+    state["hours"] = {pid: count for pid, count in state["hours"].items() if pid in ids and count[0] == hour}
+    state["sent"] = {pid: sent for pid, sent in state["sent"].items() if pid in ids}
+    state["held"] = [alert for alert in state["held"] if allowed(alert, rules)]
+    quiet = settings["quiet"]
+    hush = in_quiet(quiet, local.tm_hour * 60 + local.tm_min)
+    batch = [alert for alert in batch if allowed(alert, rules)]
+    loud = [alert for alert in batch if not hush or (quiet["new_break"] and alert["event"] == "joined")]
+    out = []
+    for place in places:
+        part = [alert for alert in loud if takes(place, alert)]
+        what = _count(state["hours"], place["id"], hour) if part else ""
+        if what == "send":
+            out.append((place["id"], one(part, link)))
+            if hush:
+                state["sent"].setdefault(place["id"], [0, now])[0] += 1
+        elif what == "notice":
+            out.append((place["id"], {"event": "held_back", "time": now, "device": None, "link": link, "level": level_of(part)}))
+    if hush:
+        pushed = {id(alert) for alert in loud}
+        kept = [alert for alert in batch if id(alert) not in pushed]
+        room = max(0, HELD_MOST - len(state["held"]))
+        state["held"] += kept[:room]
+        state["more"] += len(kept[room:])
+    moment, late = summary_due(settings["summary"], quiet, state["summary"], now, local)
+    if moment is not None and late:
+        state["summary"], moment = moment, None   # ClarityNet was off at that time: that day is skipped
+    if hush:
+        moment = None                             # it comes with the end-of-quiet summary
+    ending = not hush and bool(state["held"] or state["more"])
+    if ending or moment is not None:
+        facts = day(now - 86400, now) if moment is not None else None
+        for place in places:
+            message = summary(place, state["held"] if ending else [], state["more"] if ending else 0,
+                              state["sent"].get(place["id"]), facts, now, link)
+            if message:
+                out.append((place["id"], message))
+        if moment is not None:
+            state["summary"] = moment
+    if not hush:
+        state.update(held=[], more=0, sent={})
+    return out, state
+
+
+def calm_state(saved=None):
+    """The timing state (alerts.json), every field there and tidied: "held" alerts waiting for the end of
+    quiet hours (and "more" not kept), "sent" during quiet hours per place [count, first], "hours" per place
+    [hour start, messages, notice sent] and "summary" (the moment of the last daily summary handled). A missing or
+    hand-edited file starts fresh."""
+    saved = saved if isinstance(saved, dict) else {}
+
+    def number(value):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    def readable(alert):                          # words() can read it (a hand-edited alert can't break the plan)
+        try:
+            return isinstance(alert, dict) and number(alert.get("time")) and bool(words(alert)[0])
+        except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+            return False
+    held, sent, hours = saved.get("held"), saved.get("sent"), saved.get("hours")
+    return {"held": [dict(a) for a in held if readable(a)][:HELD_MOST] if isinstance(held, list) else [],
+            "more": saved["more"] if type(saved.get("more")) is int and saved["more"] > 0 else 0,
+            "sent": {str(k): [v[0], v[1]] for k, v in sent.items() if isinstance(v, list) and len(v) == 2
+                     and type(v[0]) is int and number(v[1])} if isinstance(sent, dict) else {},
+            "hours": {str(k): [v[0], v[1], v[2]] for k, v in hours.items() if isinstance(v, list) and len(v) == 3
+                      and number(v[0]) and type(v[1]) is int and isinstance(v[2], bool)} if isinstance(hours, dict) else {},
+            "summary": saved["summary"] if number(saved.get("summary")) else 0}
+
+
+def timing(changes, current, now):
+    """The quiet hours and daily summary settings after `changes` ({"quiet": {...}, "summary": {...}}, either one, any
+    of their fields): only the ones sent, checked. A daily summary turned on or moved notes `now` ("since"), so a time
+    already past today waits for tomorrow. Raises Invalid for quiet hours that start when they end, ValueError for
+    anything else odd."""
+    out = {}
+    for name, fields in (("quiet", ("on", "from", "to", "new_break")), ("summary", ("on", "at"))):
+        if name not in changes:
+            continue
+        sent = changes[name]
+        if not isinstance(sent, dict) or any(field not in fields for field in sent):
+            raise ValueError(name)
+        value = dict(current[name], **sent)
+        for field in fields:
+            good = CLOCK.fullmatch(value[field]) if field in ("from", "to", "at") and isinstance(value[field], str) else isinstance(value[field], bool)
+            if not good:
+                raise ValueError(field)
+        if name == "quiet" and value["from"] == value["to"]:
+            raise Invalid("Pick two different times.", "quiet")
+        if name == "summary" and (value["on"], value["at"]) != (current[name]["on"], current[name]["at"]):
+            value["since"] = round(now)
+        out[name] = value
+    return out
 
 
 def post(url, body, headers, who):
@@ -376,16 +678,7 @@ class Webhook(Hook):
 
     def send(self, alert):
         url = self.url()
-        data = {"event": alert["event"], "time": iso(alert["time"]), "level": alert.get("level", "normal"),
-                "device": alert.get("device"), "link": alert.get("link", "")}
-        if alert.get("count", 1) > 1:
-            data.update(devices=alert["devices"], count=alert["count"])
-        for field in ("signin", "gone", "was", "text", "target", "version", "reason"):
-            if field in alert:
-                data[field] = alert[field]
-        if "since" in alert:
-            data["since"] = iso(alert["since"])
-        body = as_json(data)
+        body = as_json(hook_data(alert))
         key = self.secret.get("secret")
         signed = {"X-ClarityNet-Signature": "sha256=" + hmac.new(key.encode("utf-8"), body, hashlib.sha256).hexdigest()} if key else {}
         post(url, body, signed, self)
@@ -451,7 +744,10 @@ class Email(Place):
 
 
 def takes(config, alert):
-    """A place takes this alert: it takes all of them, or only important ones and this is one."""
+    """A place takes this alert: it takes all of them, or only important ones and this is one. The desktop never takes
+    a new version (the updater shows its own notice there)."""
+    if config["kind"] == "desktop" and alert["event"] == "update":
+        return False
     return config.get("send", "all") == "all" or alert.get("level") == "important"
 
 
@@ -517,13 +813,19 @@ class Secrets:
 
 class Alerts:
     """The alert places. Their settings (no secrets) live in the store, settings["places"]; their secrets in
-    Secrets. send() queues alerts for every place that takes them (all, or only important ones); one worker thread
-    sends them, each up to 3 tries with growing waits for network errors and 5xx, and keeps the last result of each
-    place for the page. An alert whose rule (store.RULES) is turned off meanwhile is dropped. `server`: server mode,
-    where the scan-problem rule starts on."""
+    Secrets. send() plans when alerts go out (plan()) and queues the messages for the places (all alerts, or only
+    important ones) and this computer's desktop notices; one worker thread sends them, each up to 3 tries with growing
+    waits for network errors and 5xx, and keeps the last result of each place for the page. An alert whose rule
+    (store.RULES) is turned off meanwhile is dropped. `server`: server mode, where the scan-problem rule starts on and
+    there is no desktop. `state_path`: alerts.json, the timing state (None keeps it in memory only)."""
 
-    def __init__(self, store, secrets_path=None, server=False):
+    def __init__(self, store, secrets_path=None, server=False, state_path=None):
         self.store, self.secrets, self.server = store, Secrets(secrets_path), server
+        self.state_path, self.calm, self.calm_lock = state_path, calm_state(), threading.Lock()
+        try:
+            self.calm = calm_state(json.loads(state_path.read_text(encoding="utf-8")) if state_path else None)
+        except (OSError, ValueError):             # missing or broken: start fresh
+            pass
         self.waiting = queue.Queue(WAITING_MOST)
         self.results = {}                         # place id -> {"ok", "at", "text"} of the last real send
         self.stop = threading.Event()             # set: a wait between tries ends at once, with no more tries
@@ -714,23 +1016,59 @@ class Alerts:
         host = host_of(secret.get("url", "")) or where(config)
         return dict(result) or {"ok": False, "text": f"{host} did not answer in {TIMEOUT} seconds"}
 
-    def send(self, alerts):
-        """Queue alerts for every place that takes them. Never waits: when the queue is full (places down for long), the
-        rest are dropped."""
+    def targets(self):
+        """Every place an alert may go: the alert places, and this computer's desktop notices when they are on."""
         places = self.places()
-        alerts = [alert for alert in alerts if self.wanted(alert)]
-        if not places or not alerts:
+        with self.store.lock:
+            desktop = not self.server and self.store.settings.get("notify")
+        return places + [DESKTOP] if desktop else places
+
+    def send(self, alerts=(), link="", now=None):
+        """Plan the alerts of one scan (or none: the clock tick, Scanner.schedule) with plan(), keep the timing state
+        (alerts.json, written at once when it changes) and hand out the messages due now. `link`: the dashboard
+        address. Never waits: the desktop notice runs in the background and places get the worker's queue (when that
+        is full, places down for long, the rest is dropped)."""
+        now = time.time() if now is None else now
+        with self.calm_lock:
+            with self.store.lock:
+                settings = {name: dict(self.store.settings[name]) for name in ("quiet", "summary")}
+            messages, state = plan(list(alerts), self.calm, settings, self.store.rules(self.server), self.targets(),
+                                   now, time.localtime(now), self.store.day, link)
+            if state != self.calm:
+                self.calm = state
+                self._keep_state()
+        for pid, message in messages:
+            if pid == DESKTOP["id"]:
+                desktop_notify(*words(message))
+                continue
+            with self.lock:
+                if self.worker is None:
+                    self.worker = threading.Thread(target=self._work, daemon=True)
+                    self.worker.start()
+            try:
+                self.waiting.put_nowait((pid, message))
+            except queue.Full:
+                return
+
+    def tick(self, link=""):
+        """The clock tick: the end of quiet hours and the daily summary don't wait for a scan."""
+        self.send((), link)
+
+    def forget(self):
+        """Reset (Settings > Data > Everything): held alerts are device data too. The hourly counts and the date of the
+        last daily summary stay, so nothing is sent twice."""
+        with self.calm_lock:
+            self.calm.update(held=[], more=0, sent={})
+            self._keep_state()
+
+    def _keep_state(self):
+        """Write alerts.json now (a temp file, then a rename), so a restart keeps held alerts and the hourly counts."""
+        if not self.state_path:
             return
-        with self.lock:
-            if self.worker is None:
-                self.worker = threading.Thread(target=self._work, daemon=True)
-                self.worker.start()
-        for alert in alerts:
-            for config in (p for p in places if takes(p, alert)):
-                try:
-                    self.waiting.put_nowait((config["id"], alert))
-                except queue.Full:
-                    return
+        try:
+            private_write(self.state_path, json.dumps(dict(self.calm, version=1), ensure_ascii=False))
+        except OSError as problem:
+            say(f"Couldn't save {self.state_path} ({problem.strerror}).", "ERROR")
 
     def _work(self):
         while True:

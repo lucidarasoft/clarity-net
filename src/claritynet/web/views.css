@@ -73,6 +73,11 @@
 .act-more{display:block;margin:14px auto 0}
 .act-end{margin:14px 0 0;font-size:13px;text-align:center}
 .ev.net{width:10px;height:10px;border-radius:3px;background:var(--c-hub)}
+/* an important device offline or back, and the internet or the scans stopping (a ring) or working again (filled) */
+.ev.offline,.ev.internet_down,.ev.scans_failing{box-sizing:border-box;border:2px solid var(--bad)}
+.ev.online,.ev.internet_back,.ev.scans_ok{background:var(--c-you)}
+.ev.internet_down,.ev.internet_back,.ev.scans_failing,.ev.scans_ok{width:10px;height:10px;border-radius:3px}
+.ev-sys b{font-weight:500}
 .ev.fold{width:11px;height:11px;background:radial-gradient(circle,var(--muted) 2px,transparent 2.5px) 0 0/5.5px 5.5px;border-radius:2px;opacity:.8}
 .ev-stay{color:var(--muted);white-space:nowrap}
 .events [data-at]{border-radius:4px;cursor:default;-webkit-touch-callout:none;user-select:none;transition:color .15s}
