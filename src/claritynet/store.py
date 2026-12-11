@@ -38,6 +38,9 @@ UPDATE_FIELDS = {"update_checked": 0,             # what the updater remembers (
                  "update_result": 0}              # and the Linux service's helper result already shown (its time)
 ALERT_FIELDS = ("places",                         # alert places (alerts.py), without their secrets (secrets.json),
                 "alert_link")                     # and the dashboard address alerts link to ("": the first one it prints)
+MQTT = {"on": False, "host": "", "port": 1883, "user": "", "tls": False,   # Home Assistant (MQTT), mqtt.py: the broker
+        "prefix": "homeassistant"}               # and Home Assistant's discovery prefix; its password lives in secrets.json
+OWN_STATE = ALERT_FIELDS + ("mqtt",)             # settings the page gets in their own part of the state, not in "settings"
 RULES = {"new": True,                             # what sends an alert, and whether it starts on: a new device joins,
          "watch": True,                           # a watched device comes or goes,
          "important": True,                       # an important device is offline longer than its time (and back),
@@ -311,7 +314,7 @@ class Store:
         self.settings, self._fresh = {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask",   # asked: "Keep watching" was answered
                                       "gone": 10, "updates": True, **UPDATE_FIELDS, "places": [], "alert_link": "",
                                       "rules": {}, "quiet": dict(QUIET), "summary": dict(SUMMARY),
-                                      "metrics": False}, []   # rules: the owner's choices only (RULES has the rest); metrics: /metrics on
+                                      "metrics": False, "mqtt": dict(MQTT)}, []   # rules: the owner's choices only (RULES has the rest); metrics: /metrics on
         self._saved, self._dirty = float("-inf"), False   # _saved: time.monotonic() of the last write (never yet)
         self._introduced = {}                       # mac -> (name, system) heard from devices not seen yet
 
@@ -369,6 +372,8 @@ class Store:
                 self.settings[name] = usual
         for name in ("notify", "asked", "metrics"):
             self.settings[name] = self.settings[name] is True
+        mqtt = self.settings["mqtt"] if isinstance(self.settings["mqtt"], dict) else {}
+        self.settings["mqtt"] = {k: mqtt[k] if type(mqtt.get(k)) is type(usual) else usual for k, usual in MQTT.items()}
         if self.settings["new_net"] not in NEW_NET:
             self.settings["new_net"] = "ask"
         try:
@@ -793,6 +798,12 @@ class Store:
         """The alert places (checked by alerts.Alerts) or the address alerts link to (ALERT_FIELDS), saved at once."""
         with self.lock:
             self.settings.update({k: v for k, v in fields.items() if k in ALERT_FIELDS})
+            self.save()
+
+    def set_mqtt(self, config):
+        """Home Assistant (MQTT) settings, checked by mqtt.Mqtt (MQTT's fields), saved at once."""
+        with self.lock:
+            self.settings["mqtt"] = {k: config[k] for k in MQTT}
             self.save()
 
     def recent(self, limit=EVENTS):

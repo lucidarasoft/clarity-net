@@ -783,7 +783,7 @@ class NetworkOptions(unittest.TestCase):
         args = argparse.Namespace(server=True, listen=None, allow_from=None, host_name=None, tls_cert=None, trusted_proxy=None, port=8765)
         with mock.patch.object(cli, "DashboardServer") as made:
             cli.start_server(args, "scanner", "key", "auth")
-        made.assert_called_once_with(8765, "scanner", key="key", auth="auth", listen="0.0.0.0", allow=None, names=(), tls=None, proxies=())
+        made.assert_called_once_with(8765, "scanner", key="key", auth="auth", listen="0.0.0.0", allow=None, names=(), tls=None, proxies=(), ingress=None)
         with mock.patch.object(cli, "DashboardServer") as made:
             cli.start_server(argparse.Namespace(server=False, port=8765), "scanner", "key", "auth")
         made.assert_called_once_with(8765, "scanner", key="key")                  # desktop: this computer only, no sign-in
@@ -892,6 +892,48 @@ class Variables(unittest.TestCase):
             cli.main()
         made.assert_not_called()                                                  # --save has no updater
         self.assertIsNone(changes.call_args[0][0].updates)
+
+
+class HomeAssistantAddon(unittest.TestCase):
+    """#49: the add-on's Configuration tab (options.json) and the Supervisor's address for its panel."""
+
+    def addon(self, written, *argv, **env):
+        """(args, names used) as the add-on starts: --data /data holds Home Assistant's options.json."""
+        folder = support.SANDBOX / self.id()
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "options.json").write_text(json.dumps(written) if isinstance(written, dict) else written, encoding="utf-8")
+        parser, variables = cli.make_parser()
+        args = parser.parse_args(["--server", "--data", str(folder), *argv])
+        with mock.patch.dict(cli.os.environ, {cli.ENV + name: value for name, value in env.items()}, clear=True):
+            return args, cli.from_env(parser, args, variables) + cli.from_addon(parser, args, variables)
+
+    def test_options_fill_what_nothing_else_set(self):
+        args, used = self.addon({"scan_every": 15, "subnet": "192.168.4.0/24", "internet": "google"})
+        self.assertEqual((args.every, str(args.subnet), args.internet, used), (15, "192.168.4.0/24", "8.8.8.8", ["EVERY", "SUBNET", "INTERNET"]))
+        args, used = self.addon({"scan_every": 15, "internet": "off"}, "--every", "1", SUBNET="10.0.0.0/24")
+        self.assertEqual((args.every, str(args.subnet), args.internet, used), (1, "10.0.0.0/24", "", ["SUBNET", "INTERNET"]))
+        for broken in ("not json", "[1, 2]", {"subnet": ""}):
+            self.assertEqual(self.addon(broken)[1], [], broken)
+
+    def test_a_wrong_option_names_it_and_exits_2(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stop:
+            self.addon({"scan_every": 7})
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("Add-on option scan_every: pick 0, 1, 5 or 15.", err.getvalue())
+
+    def test_only_the_addon_reads_them_and_trusts_the_supervisor(self):
+        with mock.patch.dict(cli.os.environ, {"CLARITYNET_INSTALL": "docker"}), mock.patch.object(cli.socket, "gethostbyname") as look:
+            self.assertIsNone(cli.supervisor())
+        look.assert_not_called()
+        with mock.patch.dict(cli.os.environ, {"CLARITYNET_INSTALL": "home-assistant"}), \
+                mock.patch.object(cli.socket, "gethostbyname", return_value="172.30.32.2") as look:
+            self.assertEqual(cli.supervisor(), "172.30.32.2")
+        look.assert_called_once_with("supervisor")
+        with mock.patch.dict(cli.os.environ, {"CLARITYNET_INSTALL": "home-assistant"}), \
+                mock.patch.object(cli.socket, "gethostbyname", side_effect=socket.gaierror), mock.patch.object(cli, "log") as said:
+            self.assertIsNone(cli.supervisor())
+        said.assert_called_once_with("WARN", mock.ANY)
+        self.assertIn("Supervisor's address is unknown", said.call_args[0][1])
 
 
 class DataFolder(unittest.TestCase):

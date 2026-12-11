@@ -12,6 +12,8 @@ const SIGN_TIPS = {
   passphrase: "Four random words are easy to remember and hard to guess. Write them down or keep them in a password manager.",
   unencrypted: "Fine on your home Wi-Fi. For more safety, use HTTPS or Tailscale. See the server guide.",
 };
+/* The path before every address the page asks for: Home Assistant's panel puts its own in front (server.page_for). */
+const BASE = /*BASE*/"";
 const AUTH_SHORT = 15, AUTH_LONG = 128;                       // the password rules' lengths (auth.py)
 const authChars = text => [...text.normalize("NFKC")].length;  // each character once, as the server counts
 /* How to set a new password on the server itself, for "Forgot password?". */
@@ -98,7 +100,7 @@ function authFill(pass, again, words, note) {
    `wait`: seconds before the next try (429, too many wrong tries). */
 async function authPost(path, data) {
   try {
-    const res = await fetch(path, {method: "POST", headers: {"X-ClarityNet": "1", "Content-Type": "application/json"}, cache: "no-store", body: JSON.stringify(data)});
+    const res = await fetch(BASE + path, {method: "POST", headers: {"X-ClarityNet": "1", "Content-Type": "application/json"}, cache: "no-store", body: JSON.stringify(data)});
     const body = await res.json().catch(() => ({}));
     const wait = res.status === 429 ? Number(res.headers.get("Retry-After")) || Number(body.wait) || 0 : 0;
     return res.ok ? {ok: true, body} : {error: body.error || "That didn't work. Try again.", field: body.field || "", status: res.status, wait};

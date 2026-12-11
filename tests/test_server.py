@@ -25,8 +25,9 @@ from claritynet import auth
 from claritynet import scanner as scanner_mod
 from claritynet import server
 from claritynet import log as log_mod
-from claritynet.alerts import Alerts
+from claritynet.alerts import Alerts, Secrets
 from claritynet.auth import Auth
+from claritynet.mqtt import Mqtt
 from claritynet.scanner import Scanner
 from claritynet.server import DashboardServer
 from claritynet.store import Store
@@ -1543,6 +1544,115 @@ class TrustedProxy(unittest.TestCase):
         self.assertIn(b'"plain": false', client.call("GET", "/", api=False)[2])                       # this computer
         self.assertIn(b'"plain": true', client.call("GET", "/", api=False, headers={"X-Forwarded-For": "192.168.1.50"})[2])
         self.assertIn(b'"plain": false', client.call("GET", "/", api=False, headers={"X-Forwarded-For": "192.168.1.50", "X-Forwarded-Proto": "https"})[2])
+
+
+class HomeAssistant(unittest.TestCase):
+    """#49: Home Assistant's panel (ingress) counts as the owner only from the Supervisor's address, under its path."""
+
+    PANEL = {"X-Ingress-Path": "/api/hassio_ingress/Tk_9-x", "Host": "homeassistant.local:8123"}
+
+    def start(self, ingress="127.0.0.1", password=True, mqtt=None):
+        for patcher in (mock.patch.object(auth, "SCRYPT", (2 ** 10, 8, 1)), mock.patch.object(auth, "log"), mock.patch.object(server, "log")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.auth = Auth(None)
+        if password:
+            self.auth.set(GOOD)
+        self.scanner = Scanner(store=mqtt.store if mqtt else Store(None), server=True, mqtt=mqtt)
+        dashboard = DashboardServer(0, self.scanner, auth=self.auth, ingress=ingress)
+        threading.Thread(target=dashboard.serve_forever, daemon=True).start()
+        self.addCleanup(dashboard.server_close)
+        self.addCleanup(dashboard.shutdown)
+        return dashboard, Client(dashboard.server_address[1])
+
+    def test_the_page_under_the_panel_path(self):
+        page = server.page_for(base="/api/hassio_ingress/abc")
+        self.assertIn('const BASE = "/api/hassio_ingress/abc";', page)
+        self.assertNotIn('rel="manifest"', page)                                    # the home screen is Home Assistant's there
+        straight = server.page_for()
+        self.assertIn('const BASE = "";', straight)
+        self.assertIn('rel="manifest"', straight)
+        self.assertIn('const BASE = /*BASE*/"";', server.page_for_auth("signin"))   # the sign-in page never runs in the panel
+
+    def test_panel_requests_from_the_supervisor_count_as_the_owner(self):
+        _, client = self.start()
+        status, headers, raw = client.call("GET", "/", api=False, headers=self.PANEL)   # any name: Home Assistant's
+        self.assertEqual(status, 200)
+        self.assertIn(b'const BASE = "/api/hassio_ingress/Tk_9-x";', raw)
+        self.assertEqual(headers["X-Frame-Options"], "SAMEORIGIN")                     # shown in Home Assistant's frame
+        self.assertIn("frame-ancestors 'self'", headers["Content-Security-Policy"])
+        self.assertNotIn("Set-Cookie", headers)
+        status, headers, raw = client.call("GET", "/api/state", headers=self.PANEL)
+        state = json.loads(raw)
+        self.assertEqual((status, state["role"], state["ingress"], state["password"]), (200, "owner", True, True))
+        origin = dict(self.PANEL, Origin="https://ha.example.com", **{"X-Forwarded-Host": "ha.example.com"})
+        self.assertEqual(client.call("POST", "/api/settings", {"gone": 20}, headers=origin)[0], 200)
+        self.assertEqual(self.scanner.store.settings["gone"], 20)
+        self.assertEqual(client.call("POST", "/api/settings", {"gone": 30}, headers=dict(self.PANEL, Origin="https://evil.example"))[0], 403)
+        self.assertEqual(client.call("POST", "/api/settings", {"gone": 30}, headers=dict(self.PANEL, Origin="http://homeassistant.local:8123"))[0], 200)
+
+    def test_the_same_address_without_the_panel_header_signs_in_as_usual(self):
+        _, client = self.start()
+        status, headers, raw = client.call("GET", "/", api=False)
+        self.assertEqual((status, headers["X-Frame-Options"]), (200, "DENY"))
+        self.assertIn(b'"kind": "signin"', raw)
+        self.assertEqual(client.call("GET", "/api/state")[0], 401)
+        self.assertEqual(client.call("GET", "/", api=False, headers={"Host": "homeassistant.local:8123"})[0], 400)
+
+    def test_a_panel_header_from_elsewhere_is_not_trusted(self):
+        for ingress, headers in (("10.9.9.9", self.PANEL), ("127.0.0.1", dict(self.PANEL, **{"X-Ingress-Path": '/x"><script>'})),
+                                 ("127.0.0.1", dict(self.PANEL, **{"X-Ingress-Path": "relative/path"}))):
+            _, client = self.start(ingress)
+            local = dict(headers, Host="127.0.0.1")
+            status, answer_headers, raw = client.call("GET", "/", api=False, headers=local)
+            self.assertIn(b'"kind": "signin"', raw, (ingress, headers))
+            self.assertEqual(answer_headers["X-Frame-Options"], "DENY")
+            self.assertEqual(client.call("GET", "/api/state", headers=local)[0], 401)
+            self.assertEqual(client.call("GET", "/", api=False, headers=headers)[0], 400)      # nor any name
+        desktop = DashboardServer(0, Scanner(store=Store(None)), ingress="127.0.0.1")
+        desktop.server_close()
+        self.assertIsNone(desktop.ingress)                                                  # never without sign-in
+
+    def test_the_panel_sets_the_password_for_the_port(self):
+        _, client = self.start(password=False)
+        self.assertIs(json.loads(client.call("GET", "/api/state", headers=self.PANEL)[2])["password"], False)
+        status, _, raw = client.call("POST", "/api/password", {"new": "short"}, headers=self.PANEL)
+        self.assertEqual((status, json.loads(raw)["field"]), (400, "password"))       # the page shows it under the new one
+        status, headers, _ = client.call("POST", "/api/password", {"new": GOOD}, headers=self.PANEL)
+        self.assertEqual(status, 200)
+        self.assertNotIn("Set-Cookie", headers)
+        self.assertFalse(self.auth.needed())
+        entry = self.auth.security.page()[0][0]
+        self.assertEqual((entry["event"], entry["who"]), ("setup", "Home Assistant"))
+        self.assertEqual(client.call("POST", "/api/password", {"new": GOOD + "x"}, headers=self.PANEL)[0], 400)   # now: the current one too
+        self.assertIn(b'"kind": "signin"', client.call("GET", "/", api=False)[2])          # the port asks for it
+        status, headers, _ = client.call("POST", "/api/password", {"current": GOOD, "new": GOOD + "x"}, headers=self.PANEL)
+        self.assertEqual(status, 200)
+        self.assertNotIn("Set-Cookie", headers)
+        self.assertEqual(self.auth.sessions.public(""), [])                                # no session left over
+
+    def test_changes_reach_home_assistant_at_once(self):
+        shared = mock.Mock(store=Store(None), **{"state.return_value": {}})
+        _, client = self.start(mqtt=shared)
+        self.scanner.finished = time.time()                                                 # a scan worked
+        self.assertEqual(client.call("POST", "/api/device", {"key": NAS, "watch": True}, headers=self.PANEL)[0], 200)
+        shared.sync.assert_called_once()
+        client.call("POST", "/api/ping", {"key": NAS}, headers=self.PANEL)                  # changes nothing Home Assistant shows
+        shared.sync.assert_called_once()
+
+    def test_home_assistant_mqtt_settings(self):
+        _, client = self.start(mqtt=Mqtt(Store(None), Secrets(None)))
+        signed = {"Cookie": "claritynet_sid=" + self.auth.login(GOOD, True, "127.0.0.1")[1]}
+        status, _, raw = client.call("POST", "/api/integrations", {"action": "save", "mqtt": {"on": True, "host": "mqtt://x"}}, headers=signed)
+        self.assertEqual((status, json.loads(raw)["field"]), (400, "host"))
+        self.assertEqual(client.call("POST", "/api/integrations", {"action": "nope", "mqtt": {}}, headers=signed)[0], 400)
+        status, _, raw = client.call("POST", "/api/integrations", {"action": "save", "mqtt": {"host": "core-mosquitto", "user": "ha", "password": "pw"}}, headers=signed)
+        state = json.loads(raw)
+        self.assertEqual((status, state["mqtt"]["host"], state["mqtt"]["password"], state["mqtt"]["on"]), (200, "core-mosquitto", "••••", False))
+        self.assertNotIn("mqtt", state["settings"])
+        self.assertEqual(self.auth.security.page()[0][0]["event"], "mqtt")
+        self.assertNotIn("core-mosquitto", server.page_for(self.scanner.snapshot()))       # never in a saved report
+        self.assertIn("mqtt", server.VIEWER_HIDDEN)
 
 
 class NetworkAccess(unittest.TestCase):

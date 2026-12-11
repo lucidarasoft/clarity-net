@@ -172,10 +172,11 @@ const TIPS = {
   alertlink: "Alerts link here. Use an address your phone can open. Leave it empty to use the first address ClarityNet shows.",
   startup: "Starts ClarityNet quietly when you sign in to this computer (Windows, macOS or Linux), without opening the page. To see the page later, start ClarityNet again: it opens the one already running.",
   quit: "Stops the ClarityNet program. Scanning, the activity log and alerts stop until you start it again.",
-  envvars: "Some settings were given when ClarityNet started (environment variables). Change them where ClarityNet is started, for example in your Docker compose file.",
+  envvars: "Some settings were given when ClarityNet started (environment variables). Change them where ClarityNet is started, for example in your Docker compose file or the Home Assistant add-on's Configuration tab.",
   server: "ClarityNet runs on this computer all day and you open it from other devices. Programs that act on this computer's own screen are hidden.",
   addresses: "Open one of these on any phone or computer at home. They work only on your home network.",
   security: "Who can open this dashboard, and how. A new password signs out every other device.",
+  hapassword: "Inside Home Assistant you need no ClarityNet password. ClarityNet's own address (the port, for phones and other computers) asks for one. Set it here to use that address.",
   viewer: "You can look, but not change anything. Ask the owner for changes.",
   family: "A second password for your family. With it they see every device, its history and Insights, and can use Ping now. "
     + "They can't rename, forget, scan or change settings. Your own password still gives full access.",
@@ -196,6 +197,14 @@ const TIPS = {
   backup: "A file with your networks, device names, groups and notes. Load it on another ClarityNet to keep them. Passwords and alert secrets are never in it.",
   restore: "Load a backup file, for example from your old laptop. You see what is in it first. Add to what's here: names, groups and notes fill only empty ones, and history is joined. Replace everything: the backup's list takes the place of this one.",
   metrics: "Lets Prometheus read counts and answer times. Needs a read-only access token.",
+  mqtt: "Shows the devices you watch (Alert on come and go, in a device's details) in Home Assistant as home or away, "
+    + "with counts of devices online and new devices. Needs an MQTT broker, like the Mosquitto add-on. A device that leaves turns away after Gone after. "
+    + "Turning it off removes them from Home Assistant. "
+    + "A phone with a private Wi-Fi address may come back as a new device: turn that off for your home Wi-Fi on the phone.",
+  mqtthow: "1. In Home Assistant, install the Mosquitto broker add-on, then add the MQTT integration.\n2. Make a Home Assistant user for ClarityNet (Settings > People).\n"
+    + "3. Broker: the address of your Home Assistant. In the ClarityNet add-on, type localhost.\n4. Type that user and its password, then Test connection.",
+  mqtttls: "TLS encrypts the connection and checks the broker's certificate. Brokers use port 8883 for it. Plain is fine on your home network.",
+  mqttprefix: "Where Home Assistant looks for new devices. Keep homeassistant unless you changed it in Home Assistant's MQTT settings.",
   homescreen: "Over plain HTTP your phone makes a shortcut. Over HTTPS it can install ClarityNet as an app.",
   restoresettings: "Also take the backup's settings: scan times, alert rules, quiet hours and the like. Alert places, passwords and sign-ins are never in a backup: set them again here.",
   keys: () => "<kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>Devices, Insights, Activity\n<kbd>/</kbd>Search\n"
@@ -259,7 +268,7 @@ async function api(path, method, data) {
   if (path === "/api/state" && S && stateTag) headers["X-ClarityNet-Have"] = stateTag;
   if (viewNet) headers["X-ClarityNet-Net"] = viewNet;
   if (data !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch(path, {method: method || "GET", headers, cache: "no-store", body: data === undefined ? undefined : JSON.stringify(data)});
+  const res = await fetch(BASE + path, {method: method || "GET", headers, cache: "no-store", body: data === undefined ? undefined : JSON.stringify(data)});
   if (res.status === 204) return null;
   if (res.status === 401 && !SNAPSHOT) {
     signedOut();

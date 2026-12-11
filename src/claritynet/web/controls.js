@@ -159,7 +159,7 @@ $("export-menu").addEventListener("click", async event => {
         d.ip, d.mac, d.vendor, d.host, d.ms == null ? "" : d.ms, d.known ? "yes" : "no", iso(d.first_seen), iso(d.last_seen), d.note])));
   } else {
     try {
-      const res = await fetch("/api/export", {headers: Object.assign({"X-ClarityNet": "1"}, viewNet ? {"X-ClarityNet-Net": viewNet} : {}), cache: "no-store"});
+      const res = await fetch(BASE + "/api/export", {headers: Object.assign({"X-ClarityNet": "1"}, viewNet ? {"X-ClarityNet-Net": viewNet} : {}), cache: "no-store"});
       if (res.status === 401) return signedOut();
       if (!res.ok) throw new Error("export failed");
       blob = new Blob([await res.text()], {type: "text/html"});

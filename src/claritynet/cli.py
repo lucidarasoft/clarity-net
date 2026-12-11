@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import signal
+import socket
 import ssl
 import sys
 import tempfile
@@ -28,18 +29,20 @@ from .actions import (ADMIN, DEFAULT_PORT, SERVICE_CACHE, SERVICE_DATA, boot_ser
 from .alerts import Alerts, Invalid
 from .auth import Auth, AuthError, Refused, SecurityLog, private_write, read_auth, write_password
 from .log import log, set_mode
+from .mqtt import Mqtt
 from .scanner import Scanner
 from .server import DashboardServer, TlsError, page_for, port_answers, print_devices, scan_line
 from .store import BACKUP_MOST, NOT_BACKUP, Store, internet_target, store_file
 from .system import MAX_ADDRESSES, SYSTEM, ScanError, as_root
 from .tray import Tray
-from .update import UpdateError, Updater, self_test, service_update
+from .update import UpdateError, Updater, how, self_test, service_update
 from .vendors import cache_dir, load_vendors, set_data_dir
 
 SERVER_EVERY = 300                                # server mode scans this often when no interval was chosen (seconds)
 SERVER_LISTEN = "0.0.0.0"                         # server mode listens on every IPv4 address unless --listen says
 ENV = "CLARITYNET_"                               # every option can also be set with CLARITYNET_<NAME> (see make_parser)
 ON, OFF = ("on", "1", "yes", "true"), ("off", "0", "no", "false")   # words for on/off variables
+ADDON_OPTIONS = {"scan_every": "EVERY", "subnet": "SUBNET", "internet": "INTERNET"}   # Home Assistant add-on option -> variable
 HOST_NAME = re.compile(r"(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*")
 
 
@@ -451,6 +454,20 @@ def start_auth(args):
     return auth
 
 
+def supervisor():
+    """The Home Assistant add-on: the Supervisor's address, from the name Home Assistant gives it in every add-on's hosts
+    file (never a fixed address), so requests from Home Assistant's panel (ingress) count as the owner's. None
+    elsewhere, or when the name is unknown (then the panel can't open ClarityNet, and the log says so)."""
+    if how()["how"] != "home-assistant":
+        return None
+    try:
+        return socket.gethostbyname("supervisor")
+    except OSError:
+        log("WARN", "Home Assistant's panel can't open ClarityNet: the Supervisor's address is unknown. "
+                    "Open ClarityNet's own address and sign in.")
+        return None
+
+
 def start_server(args, scanner, key, auth):
     """The dashboard's web server. Desktop mode: on this computer only, and on any free port when another program
     has the one asked for. Server mode: on --listen (every address by default, always with sign-in), and a busy
@@ -464,7 +481,7 @@ def start_server(args, scanner, key, auth):
     tls = (str(Path(args.tls_cert).expanduser()), str(Path(args.tls_key).expanduser())) if args.tls_cert else None
     try:
         return DashboardServer(args.port, scanner, key=key, auth=auth, listen=listen, allow=args.allow_from,
-                               names=args.host_name or (), tls=tls, proxies=args.trusted_proxy or ())
+                               names=args.host_name or (), tls=tls, proxies=args.trusted_proxy or (), ingress=supervisor())
     except TlsError as problem:
         log("ERROR", f"HTTPS can't start: {problem}")
         sys.exit(2)
@@ -606,6 +623,29 @@ def from_env(parser, args, variables):
     return used
 
 
+def from_addon(parser, args, variables):
+    """The Home Assistant add-on: its Configuration tab (options.json, which Home Assistant writes in the data folder)
+    fills each option the command line and the variables left unset, checked like that variable (ADDON_OPTIONS). A
+    wrong value stops here like a wrong flag (exit code 2). Returns the variable names used."""
+    try:
+        options = json.loads((Path(args.data) / "options.json").read_text(encoding="utf-8")) if args.data else None
+    except (OSError, ValueError):
+        options = None
+    if not isinstance(options, dict):
+        return []
+    actions, used = {name: action for action, name in variables}, []
+    for key, name in ADDON_OPTIONS.items():
+        action, value = actions[name], options.get(key)
+        if value is None or value == "" or getattr(args, action.dest) is not None:
+            continue
+        try:
+            setattr(args, action.dest, env_value(action, str(value)))
+        except ValueError as problem:
+            parser.error(f"Add-on option {key}: {problem}")
+        used.append(name)
+    return used
+
+
 def use_data(text):
     """--data: keep every file in this folder, made when missing (only this user may open it on Linux and macOS).
     A folder that can't be written stops here with one line and exit code 2."""
@@ -624,6 +664,8 @@ def main():
     parser, variables = make_parser()
     args = parser.parse_args()
     used = from_env(parser, args, variables)
+    if how()["how"] == "home-assistant":
+        used += from_addon(parser, args, variables)
     set_mode(args.server, args.quiet)
     args.port = args.port or DEFAULT_PORT
     locked = None
@@ -706,7 +748,9 @@ def main():
                                                  server=args.server)
     alerts = None if args.save else Alerts(store, None if args.demo else cache_dir() / "secrets.json", server=args.server,   # a report sends none
                                            state_path=None if args.demo else cache_dir() / "alerts.json")
-    scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store, updater=updater, server=args.server, env=used, alerts=alerts)
+    mqtt = Mqtt(store, alerts.secrets) if args.server else None     # Home Assistant presence (Settings > Integrations)
+    scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store, updater=updater, server=args.server, env=used,
+                      alerts=alerts, mqtt=mqtt)
 
     if args.save:
         print("\n  Scanning, this takes about ten seconds ...")
@@ -765,6 +809,7 @@ def main():
     updater.start()
     if args.server:
         stop_on_signals(stop_server, server.reload_tls if server.tls else None)
+        mqtt.start()
     else:
         tray = Tray({"open": functools.partial(webbrowser.open, url), "scan": scanner.start, "quit": stop_server,
                      "update": update_from_tray}, scanner.started)
@@ -783,6 +828,8 @@ def main():
     finally:
         if tray:
             tray.stop()
+        if mqtt:
+            mqtt.stop()                           # "offline": Home Assistant shows its entities as unavailable
         store.flush()                             # scan results not written yet (before the port closes: --quit waits for that)
         if auth:
             auth.sessions.flush()                 # last-used times of sign-ins and tokens
