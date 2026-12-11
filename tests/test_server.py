@@ -240,6 +240,64 @@ class Api(unittest.TestCase):
         self.assertNotIn("Old-Laptop", text)                            # away devices are not listed
 
 
+class Backups(unittest.TestCase):
+    """#51: GET /api/backup downloads, POST /api/restore previews, adds or replaces (its own 5 MB limit)."""
+
+    def setUp(self):
+        self.scanner = Scanner(demo=True, store=Store(None))
+        with mock.patch.object(scanner_mod.time, "sleep"):
+            self.scanner.run()
+        self.dashboard, port, _ = serve(self.scanner)
+        self.addCleanup(self.dashboard.server_close)
+        self.addCleanup(self.dashboard.shutdown)
+        self.client = Client(port)
+        patcher = mock.patch.object(self.scanner, "start")
+        self.start = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def backup(self):
+        status, headers, raw = self.client.call("GET", "/api/backup")
+        self.assertEqual(status, 200)
+        self.assertRegex(headers["Content-Disposition"], r'^attachment; filename="claritynet-backup-\d{4}-\d{2}-\d{2}\.json"$')
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        return json.loads(raw)
+
+    def test_download_then_restore(self):
+        data = self.backup()
+        self.assertEqual(data["networks"][self.scanner.store.current]["devices"][NAS]["ip"], "192.168.1.50")
+        self.assertEqual(self.client.call("GET", "/api/backup", api=False)[0], 404)          # only the page asks
+        self.scanner.store.update(NAS, {"label": "Renamed here"})
+        status, answer = self.client.post("/api/restore", {"file": data, "mode": "preview"})
+        self.assertEqual((status, set(answer["preview"])), (200, {"networks", "devices", "named", "groups", "made"}))
+        self.assertEqual(self.scanner.store.devices[NAS]["label"], "Renamed here")         # a preview changes nothing
+        self.start.assert_not_called()
+        status, state = self.client.post("/api/restore", {"file": data, "mode": "replace"})
+        self.assertEqual(status, 200)
+        self.assertIn("devices", state)                                                  # the new state, for the page
+        self.assertNotIn("label", self.scanner.store.devices[NAS])
+        self.start.assert_called_once_with()                                             # scanned again at once
+
+    def test_refused_files_say_why(self):
+        status, answer = self.client.post("/api/restore", {"file": {"version": 9}, "mode": "add"})
+        self.assertEqual((status, answer["field"]), (400, "file"))
+        self.assertIn("newer ClarityNet", answer["error"])
+        for body in ({"file": self.backup(), "mode": "merge"}, {"mode": "preview"}, {"file": [], "mode": "add"}):
+            status, answer = self.client.post("/api/restore", body)
+            self.assertEqual(status, 400, body)
+        self.assertEqual(self.client.call("POST", "/api/restore", b"[" * 100000)[0], 400)   # nested too deep for json
+
+    def test_five_mb_on_restore_only(self):
+        data = self.backup()
+        data["networks"][self.scanner.store.current]["devices"][NAS]["note"] = "x" * 400
+        big = dict(data)
+        big["networks"] = {f"n{i}": {"devices": {NAS: {"note": "x" * 400}}} for i in range(2000)}   # about 1 MB
+        status, answer = self.client.post("/api/restore", {"file": big, "mode": "preview"})
+        self.assertEqual((status, answer["preview"]["networks"]), (200, 2000))
+        self.assertEqual(self.client.call("POST", "/api/settings", json.dumps({"x": "y" * 20000}).encode())[0], 413)
+        status, _, raw = self.client.call("POST", "/api/restore", json.dumps({"file": {"pad": "x" * (5 * 1024 * 1024)}}).encode())
+        self.assertEqual((status, json.loads(raw)), (413, {"error": "That file is too big. A backup is at most 5 MB."}))
+
+
 BASELINE = {"Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy", "X-Frame-Options",
             "Cross-Origin-Opener-Policy", "Cross-Origin-Resource-Policy", "Permissions-Policy", "Cache-Control"}
 HOSTILE = "\"'><img src=x onerror=alert(1)>\x1b[31mRED\x1b[0m\u202e"
@@ -953,6 +1011,25 @@ class AccessTokens(Signed):
             self.assertEqual(self.bearer(change, "POST", path, {})[0], 403, path)   # tokens can't make tokens
         self.assertEqual(self.bearer(change, "POST", "/api/quit", {})[0], 403)
         self.assertTrue(self.thread.is_alive())
+
+    def test_only_the_owner_backs_up_and_restores(self):
+        """#51: a backup holds every name and note, and a restore can replace everything: never with a token."""
+        cookie = self.signed_in()
+        status, _, raw = self.client.call("GET", "/api/backup", headers=cookie)
+        self.assertEqual(status, 200)
+        backup = json.loads(raw)
+        for rights in ("read", "change"):
+            token = self.make(cookie, rights, f"Script {rights}")["token"]
+            self.assertEqual(self.client.call("GET", "/api/backup", headers={"Authorization": f"Bearer {token}"})[0], 403, rights)
+            self.assertEqual(self.bearer(token, "POST", "/api/restore", {"file": backup, "mode": "preview"})[0], 403, rights)
+        self.assertEqual(self.client.call("POST", "/api/restore", {"file": backup, "mode": "preview"})[0], 401)   # signed out
+        with mock.patch.object(self.scanner, "start"), mock.patch.object(server, "log") as logged:
+            status, _, raw = self.client.call("POST", "/api/restore", {"file": backup, "mode": "add"}, headers=cookie)
+        self.assertEqual(status, 200)
+        logged.assert_called_once_with("INFO", "Backup restored (added): 0 devices")
+        events = [(e["event"], e.get("what")) for e in self.auth.security.page()[0]]
+        self.assertEqual(events[0], ("restore", "add"))
+        self.assertIn(("backup", None), events)
 
     def test_cookies_are_ignored_with_a_bearer_header(self):
         cookie = self.signed_in()

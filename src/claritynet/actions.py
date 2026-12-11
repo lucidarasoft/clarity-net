@@ -1,20 +1,53 @@
 # ClarityNet by LucidaraSoft (https://lucidarasoft.com)
 # Author: Oshan Pitigala
 # SPDX-License-Identifier: Apache-2.0
-"""Things done to or for a device: live check, Wake-on-LAN, desktop alerts, open files, start at sign-in."""
+"""Things done to or for a device: live check, Wake-on-LAN, desktop alerts, open files, start at sign-in, and the
+Linux system service."""
 
 import os
 import plistlib
 import re
 import socket
+import stat
 import subprocess
 import sys
 import threading
 from pathlib import Path
 
-from .system import NO_WINDOW, SYSTEM, ScanError, knock, ping, run
+from .system import NO_WINDOW, SYSTEM, ScanError, as_root, knock, local_ip, ping, run
 
 DEFAULT_PORT = 8765                               # the dashboard's usual port (--port changes it)
+SERVICE_FILE = Path("/etc/systemd/system/claritynet.service")    # the Linux service (--service on)
+SERVICE_DATA = "/var/lib/claritynet"              # its data folder: systemd's StateDirectory, kept for its user
+SYSTEMD = Path("/run/systemd/system")             # there when systemd runs this computer (sd_booted)
+SERVICE_PORT = re.compile(r'"--port" "(\d+)"')    # the port in the unit's ExecStart line
+HARDENING = """\
+DynamicUser=yes
+StateDirectory=claritynet
+UMask=0077
+AmbientCapabilities=CAP_NET_RAW CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+"""                                               # a user made for each start, with only ping and port 67 (DHCP names)
 
 
 def probe(ip, rounds=3):
@@ -139,6 +172,123 @@ def set_startup(on, port=DEFAULT_PORT):
     with entry.open("w", encoding="utf-8", newline="") as file:   # Path.write_text has no newline before 3.10
         file.write(text)
     return f"Added {entry}"
+
+
+# ---- the Linux system service (--service on|off|status) ----
+
+def systemd_exec(cmd):
+    """An ExecStart= value (systemd.syntax): each argument in double quotes with \\ and " escaped, % doubled (it starts
+    a specifier) and $ doubled (it starts a variable)."""
+    return " ".join('"' + part.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$") + '"'
+                    for part in cmd)
+
+
+def service_command(port=DEFAULT_PORT):
+    """The command the service runs: this copy of ClarityNet in server mode, its data in SERVICE_DATA."""
+    return start_command(["--server", "--data", SERVICE_DATA, *([] if port == DEFAULT_PORT else ["--port", str(port)])])
+
+
+def service_unit(cmd):
+    """The systemd unit that runs `cmd` at every boot, again after a crash, as a user made for each start with only
+    the rights to ping and to hear the names devices give when they join (HARDENING)."""
+    return ("# Made by claritynet --service on. Remove it with: sudo claritynet --service off\n"
+            "[Unit]\nDescription=ClarityNet: see every device on your network\n"
+            "Documentation=https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md\n"
+            "Wants=network-online.target\nAfter=network-online.target\n\n"
+            f"[Service]\nType=simple\nExecStart={systemd_exec(cmd)}\nEnvironment=CLARITYNET_INSTALL=systemd\n"
+            f"Restart=on-failure\nRestartSec=5\nTimeoutStopSec=20\n{HARDENING}\n"
+            "[Install]\nWantedBy=multi-user.target\n")
+
+
+def others_can_read(path):
+    """Every user may read `path` (a folder: and open it) and open each folder above it, as the service's own user
+    must."""
+    try:
+        path = Path(path).absolute()
+        mode = os.stat(path).st_mode
+        if not mode & stat.S_IROTH or stat.S_ISDIR(mode) and not mode & stat.S_IXOTH:
+            return False
+        return all(os.stat(folder).st_mode & stat.S_IXOTH for folder in path.parents)
+    except OSError:
+        return False
+
+
+def program_files():
+    """What the service needs to read: Python, and ClarityNet itself (the .pyz file, the checkout's run.py and code,
+    or the installed package)."""
+    kind, path = program()
+    return [Path(sys.executable), path, *([Path(__file__).parent] if kind == "checkout" else [])]
+
+
+def service_ready(root=True):
+    """Raise ScanError, with nothing changed, where the service can't be set up: not Linux, no systemd, or (`root`)
+    not run with sudo."""
+    if SYSTEM != "Linux":
+        raise ScanError("--service is for Linux. On this computer use --startup on.")
+    if not SYSTEMD.is_dir():
+        raise ScanError("This system doesn't use systemd. See the server guide for other ways.")
+    if root and not as_root():
+        raise ScanError("Run this with sudo.")
+
+
+def service_installed():
+    return SYSTEM == "Linux" and SERVICE_FILE.is_file()
+
+
+def dashboard_address(port):
+    """Where to open a server's dashboard from another device at home."""
+    host = local_ip() or socket.gethostname().split(".")[0].lower() + ".local"
+    return f"http://{host}:{port}"
+
+
+def systemctl(*args):
+    """Run systemctl; ScanError naming the step when it fails."""
+    code, _ = run(["systemctl", *args], timeout=90)
+    if code != 0:
+        raise ScanError(f"systemctl {' '.join(args)} didn't work. See why with: journalctl -u claritynet")
+
+
+def set_service(on, port=DEFAULT_PORT):
+    """--service on: write the unit, then enable it and (re)start it, so a second run with another port just updates
+    it. --service off: stop it and remove the unit; the data stays. Returns the lines to print."""
+    service_ready()
+    if not on:
+        if not SERVICE_FILE.is_file():
+            return ["The ClarityNet service is not installed."]
+        run(["systemctl", "disable", "--now", "claritynet"], timeout=90)    # already stopped or disabled: fine
+        SERVICE_FILE.unlink(missing_ok=True)
+        systemctl("daemon-reload")
+        return ["Removed the ClarityNet service.", f"Your data stays in {SERVICE_DATA}.",
+                f"To delete it too: sudo rm -r {SERVICE_DATA} /var/lib/private/claritynet"]
+    if not all(map(others_can_read, program_files())):
+        raise ScanError("The service can't read ClarityNet's program files (they are in a private folder). Install it "
+                        "for every user with: sudo pipx install --global claritynet (pipx 1.5 or newer), or put "
+                        "claritynet.pyz in /opt/claritynet/, then run this again.")
+    cmd = service_command(port)
+    if any(ord(char) < 32 for part in cmd for char in part):
+        raise ScanError("ClarityNet's folder name has a line break in it. Move it, for example to /opt/claritynet/.")
+    with SERVICE_FILE.open("w", encoding="utf-8", newline="") as file:
+        file.write(service_unit(cmd))
+    os.chmod(SERVICE_FILE, 0o644)
+    for step in (("daemon-reload",), ("enable", "claritynet"), ("restart", "claritynet")):
+        systemctl(*step)
+    return ["ClarityNet runs as a service now. It starts at every boot.", f"Dashboard: {dashboard_address(port)}",
+            "See the setup code with: journalctl -u claritynet"]
+
+
+def service_status():
+    """--service status: (lines to print, whether it runs)."""
+    service_ready(root=False)
+    if not SERVICE_FILE.is_file():
+        return ["The ClarityNet service is not installed. Add it with: sudo claritynet --service on"], False
+    _, answer = run(["systemctl", "is-active", "claritynet"])
+    running = answer.strip() == "active"
+    found = SERVICE_PORT.search(SERVICE_FILE.read_text(encoding="utf-8"))
+    port = int(found.group(1)) if found else DEFAULT_PORT
+    lines = [f"ClarityNet service: {'running' if running else 'not running'}", f"Port: {port}", f"Data folder: {SERVICE_DATA}"]
+    if running:
+        return [*lines, f"Dashboard: {dashboard_address(port)}"], True
+    return [*lines, "Start it with: sudo systemctl start claritynet", "See why it stopped: journalctl -u claritynet"], False
 
 
 def wake(mac, broadcast):

@@ -23,14 +23,14 @@ import webbrowser
 from pathlib import Path
 
 from . import version_text
-from .actions import DEFAULT_PORT, set_startup
-from .alerts import Alerts
+from .actions import DEFAULT_PORT, SERVICE_DATA, service_installed, service_status, set_service, set_startup
+from .alerts import Alerts, Invalid
 from .auth import Auth, AuthError, Refused, SecurityLog, private_write, write_password
 from .log import log, set_mode
 from .scanner import Scanner
 from .server import DashboardServer, TlsError, page_for, port_answers, print_devices, scan_line
-from .store import Store, internet_target, store_file
-from .system import MAX_ADDRESSES, SYSTEM, ScanError
+from .store import BACKUP_MOST, NOT_BACKUP, Store, internet_target, store_file
+from .system import MAX_ADDRESSES, SYSTEM, ScanError, as_root
 from .tray import Tray
 from .update import UpdateError, Updater, self_test
 from .vendors import cache_dir, load_vendors, set_data_dir
@@ -310,6 +310,56 @@ def set_password():
     return 0
 
 
+def service(what, port):
+    """--service on|off|status (Linux): print what was done, or why nothing was. Exit code (status: 0 while it runs)."""
+    try:
+        if what == "status":
+            lines, running = service_status()
+        else:
+            lines, running = set_service(what == "on", port), True
+    except (ScanError, OSError) as problem:
+        print(f"\n  {problem}\n")
+        return 1
+    print("\n" + "".join(f"  {line}\n" for line in lines))
+    return 0 if running else 1
+
+
+def restore(name, replace, port):
+    """--restore FILE [--replace]: load a backup into this copy's data folder, never while a copy runs (it would write
+    its own list over it). Settings stay as they are. Exit code."""
+    running = find_running(port) or (recorded_port() if recorded_port() and port_answers(recorded_port()) else None)
+    if running:
+        print("\n  ClarityNet is running. Stop it first (Quit in Settings, claritynet --quit, or for the Linux service "
+              "sudo systemctl stop claritynet), then try again.\n")
+        return 1
+    try:
+        raw = Path(name).expanduser().read_bytes()
+    except OSError as problem:
+        print(f"\n  Can't read {name} ({(problem.strerror or 'not a file').lower()}).\n")
+        return 1
+    if len(raw) > BACKUP_MOST:
+        print("\n  That file is too big. A backup is at most 5 MB.\n")
+        return 1
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):          # UnicodeDecodeError is a ValueError
+        print(f"\n  {NOT_BACKUP}\n")
+        return 1
+    try:
+        counts = Store(store_file()).load().restore(data, "replace" if replace else "add")
+    except Invalid as problem:
+        print(f"\n  {problem} Nothing changed.\n")
+        return 1
+    except ScanError as problem:
+        print(f"\n  {problem}\n")
+        return 1
+    devices, networks = counts["devices"], counts["networks"]
+    on = f" on {networks} network{'' if networks == 1 else 's'}" if networks else ""     # a 1.0 file has no networks
+    print(f"\n  Restored {devices} device{'' if devices == 1 else 's'}{on} "
+          f"({'replaced everything' if replace else 'added to what was here'}). Settings stayed as they were.\n")
+    return 0
+
+
 def password_from_file(auth, name):
     """--password-file: set the password from a file (Docker secrets) when none is set yet; never replace one.
     A file that can't be read or a password the rules refuse stops the start (exit code 2), like a wrong option."""
@@ -446,6 +496,12 @@ def make_parser():
         help="with each scan, ping the internet to show how fast it answers: cloudflare (1.1.1.1), "
              "google (8.8.8.8), another public address, or off (the default); remembered")
     add("--startup", choices=("on", "off"), help="start ClarityNet quietly when you sign in (on), or stop doing that (off)")
+    add("--service", choices=("on", "off", "status"),
+        help="Linux: run ClarityNet as a system service that starts at boot, in server mode (on, with sudo; --port "
+             "too), remove it (off), or show how it runs (status)")
+    add("--restore", metavar="FILE", help="load a backup file (Settings > Data > Download backup) into this copy, then "
+                                          "exit: names, groups and notes fill only empty ones, history is joined")
+    add("--replace", action="store_true", help="with --restore: replace every network and device with the backup's")
     add("--updates", type=on_off, choices=("on", "off"), env="UPDATES",
         help="install new versions by themselves while the dashboard page is closed (on, the default), "
              "or only tell you (off); remembered. The variable sets it for one run and the page can't change it")
@@ -519,12 +575,21 @@ def main():
     locked = None
     if "UPDATES" in used:                         # the variable decides for this run only (not remembered; the page's switch is locked)
         locked, args.updates = args.updates == "on", None
+    if args.service:
+        sys.exit(service(args.service, args.port))
+    if args.replace and not args.restore:
+        parser.error("--replace goes with --restore FILE.")
+    if (args.set_password or args.restore) and not args.data and service_installed() and as_root():
+        args.data = SERVICE_DATA                  # sudo on a computer with the Linux service: its data
+        print(f"\n  For the ClarityNet service ({SERVICE_DATA}).")
     if args.data:
         use_data(args.data)
     if args.self_test:
         sys.exit(self_test())
     if args.set_password:
         sys.exit(set_password())
+    if args.restore:
+        sys.exit(restore(args.restore, args.replace, args.port))
     problem = server_problem(args) if args.server else ""
     if problem:
         parser.error(problem)                     # exit code 2, like any wrong option

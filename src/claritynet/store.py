@@ -6,14 +6,16 @@
 import bisect
 import ipaddress
 import json
+import math
 import os
 import threading
 import time
 
-from .alerts import QUIET, SUMMARY, timing
-from .log import say
+from . import version_text
+from .alerts import QUIET, SUMMARY, Invalid, timing
+from .log import plain, say
 from .names import short_name
-from .system import ScanError, is_private_mac
+from .system import MAC, ScanError, is_private_mac, owned_like_folder
 from .vendors import cache_dir
 
 HISTORY = 40                                      # answer times kept per device, one per scan
@@ -46,6 +48,12 @@ RULES = {"new": True,                             # what sends an alert, and whe
 IMPORTANT = (5, 15, 60)                           # an important device may be offline this many minutes before an alert
 INTERNET_NAMES = {"cloudflare": "1.1.1.1", "google": "8.8.8.8"}   # short names for the internet check
 KIND_NAMES = ("router", "computer", "phone", "tv", "speaker", "printer", "console", "plug", "unknown")
+BACKUP_MOST = 5 * 1024 * 1024                     # the biggest backup file a restore takes (that upload route's own limit)
+BACKUP_SETTINGS = ("every", "notify", "keep", "asked", "internet", "new_net", "gone", "updates", "rules", "quiet", "summary")
+                                                  # the settings a backup holds: never update state, alert places or links
+EVENT_KINDS = frozenset(("joined", "back", "left", "offline", "online", "internet_down", "internet_back", "scans_failing", "scans_ok"))
+MOST_STAYS = 2000                                 # stays per device or network a backup may bring
+NOT_BACKUP = "This file isn't a ClarityNet backup."
 
 
 def store_file():
@@ -96,6 +104,196 @@ def _stay(sessions, now, days, gap):
     else:
         sessions.append([round(now), round(now)])
     return [stay for stay in sessions if stay[1] >= now - days * 86400]
+
+
+# ---- reading a backup: each field of a device or network is checked and tidied, or the file is refused ----
+
+def _finite(value):
+    """A number from a file, never true or false, NaN or infinity. ValueError otherwise."""
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError(value)
+    return value
+
+
+def _number(value):
+    """A time or count from a file, rounded."""
+    return round(_finite(value))
+
+
+def _count(value):
+    if type(value) is not int or value < 0:
+        raise ValueError(value)
+    return value
+
+
+def _flag(value):
+    if not isinstance(value, bool):
+        raise ValueError(value)
+    return value
+
+
+def _maybe_flag(value):
+    """True, False, or None (follow the system)."""
+    return None if value is None else _flag(value)
+
+
+def _text(limit, clean=None):
+    """Text from a file: no control characters, at most `limit` characters (or tidied by a CLEAN rule)."""
+    def check(value):
+        if not isinstance(value, str):
+            raise ValueError(value)
+        return clean(value) if clean else plain(value).strip()[:limit]
+    return check
+
+
+def _ip(value):
+    return str(ipaddress.ip_address(_text(64)(value))) if value else ""
+
+
+def _cidr(value):
+    return str(ipaddress.ip_network(_text(64)(value), strict=False)) if value else ""
+
+
+def _mac(value):
+    if not isinstance(value, str) or value and not MAC.fullmatch(value):
+        raise ValueError(value)
+    return value
+
+
+def _stays(value):
+    """[[start, end], ...], oldest first: the newest MOST_STAYS."""
+    if not isinstance(value, list):
+        raise ValueError(value)
+    stays = sorted([_number(start), _number(end)] for start, end in value)
+    if any(start > end for start, end in stays):
+        raise ValueError(value)
+    return stays[-MOST_STAYS:]
+
+
+def _history(value):
+    """[[time, answer ms or None], ...]: the newest HISTORY."""
+    if not isinstance(value, list):
+        raise ValueError(value)
+    return sorted([_number(at), None if ms is None else _finite(ms)] for at, ms in value)[-HISTORY:]
+
+
+def _ports(value):
+    if not isinstance(value, list) or any(type(port) is not int or not 0 < port < 65536 for port in value):
+        raise ValueError(value)
+    return sorted(set(value))
+
+
+DEVICE_FIELDS = {    # every field a device record may hold, and how a backup's value is checked
+    "label": _text(60, CLEAN["label"]), "group": _text(30, CLEAN["group"]), "note": _text(500, CLEAN["note"]),
+    "kind": CLEAN["kind"], "link": CLEAN["link"], "important": CLEAN["important"], "watch": _flag, "known": _flag,
+    "first_seen": _number, "last_seen": _number, "ports_at": _number, "down": _number,
+    "ip": _ip, "mac": _mac, "host": _text(255), "vendor": _text(255), "model": _text(255), "dhcp": _text(255),
+    "os": _text(255), "net": _cidr,              # net: a 1.0 file kept each device's range
+    "history": _history, "sessions": _stays, "ports": _ports, "missed": _count,
+    "present": _flag, "new": _flag, "self": _flag, "router": _flag,
+}
+NETWORK_FIELDS = {   # every field a network may hold (its devices and events apart)
+    "name": _text(60, CLEAN["label"]), "named": _flag, "cidr": _cidr, "router": _mac, "host": _text(255),
+    "first_seen": _number, "last_seen": _number, "watched": _stays, "alerts": _flag, "asked": _flag, "ports": _flag,
+    "limited": _maybe_flag,
+}
+
+
+def _key(value, empty=False):
+    """A device key or network id from a file (as server.valid_key); "" only where `empty` allows it."""
+    if not isinstance(value, str) or len(value) > 64 or not (value or empty):
+        raise Invalid("The file is damaged: a device or network has no usable name.", "file")
+    return value
+
+
+def _unknown(name):
+    return Invalid(f"The file has something this ClarityNet doesn't know ({plain(name)[:40]}). "
+                   "It may be from a newer version: update ClarityNet, then try again.", "file")
+
+
+def _fields(record, table, what):
+    """A record from a backup, each field checked and tidied by `table`. A CLEAN field that tidies to nothing is
+    left out. Invalid names an unknown field or a wrong value."""
+    if not isinstance(record, dict):
+        raise Invalid(f"The file is damaged: {what} can't be read.", "file")
+    clean = {}
+    for name, value in record.items():
+        if name not in table:
+            raise _unknown(name)
+        try:
+            value = table[name](value)
+        except (ValueError, TypeError):           # a wrong type, or a list entry of the wrong shape
+            raise Invalid(f"The file is damaged: {what} has a wrong value ({name}).", "file") from None
+        if value or name not in CLEAN:
+            clean[name] = value
+    return clean
+
+
+def _events(value):
+    """[[time, key, what], ...], oldest first: the newest EVENTS."""
+    if not isinstance(value, list):
+        raise Invalid("The file is damaged: the activity can't be read.", "file")
+    events = []
+    for entry in value:
+        if not isinstance(entry, list) or len(entry) != 3:
+            raise Invalid("The file is damaged: the activity can't be read.", "file")
+        if entry[2] not in EVENT_KINDS:
+            raise _unknown(str(entry[2]))
+        try:
+            events.append([_number(entry[0]), _key(entry[1], empty=True), entry[2]])
+        except ValueError:
+            raise Invalid("The file is damaged: the activity can't be read.", "file") from None
+    return sorted(events)[-EVENTS:]
+
+
+def _devices(value, what):
+    """A backup's devices, checked. This computer's own mark is left out: the next scan here sets it again."""
+    if not isinstance(value, dict):
+        raise Invalid(f"The file is damaged: {what} can't be read.", "file")
+    devices = {_key(key): _fields(rec, DEVICE_FIELDS, "a device") for key, rec in value.items()}
+    for rec in devices.values():
+        rec.pop("self", None)
+    return devices
+
+
+def _joined_stays(*lists):
+    """Stays from several lists as one, overlapping ones joined."""
+    joined = []
+    for start, end in sorted(stay for stays in lists for stay in stays):
+        if joined and start <= joined[-1][1]:
+            joined[-1][1] = max(joined[-1][1], end)
+        else:
+            joined.append([start, end])
+    return joined[-MOST_STAYS:]
+
+
+def _join_device(mine, theirs):
+    """Add what a backup knows about a device here: names, types, groups, notes, marks and what it said fill only
+    empty fields; first and last seen widen; answer times and stays are joined; the newer port check wins."""
+    for field in (*CLEAN, "ip", "mac", "host", "vendor", "model", "dhcp", "os"):
+        if not mine.get(field) and theirs.get(field):
+            mine[field] = theirs[field]
+    if "first_seen" in theirs:
+        mine["first_seen"] = min(mine.get("first_seen", theirs["first_seen"]), theirs["first_seen"])
+    if theirs.get("last_seen", 0) > mine.get("last_seen", 0):
+        mine["last_seen"] = theirs["last_seen"]
+    if theirs.get("history"):
+        answers = dict(map(tuple, theirs["history"] + mine.get("history", [])))     # the same time twice: this copy's
+        mine["history"] = [list(pair) for pair in sorted(answers.items())][-HISTORY:]
+    if theirs.get("sessions"):
+        mine["sessions"] = _joined_stays(mine.get("sessions", []), theirs["sessions"])
+    if theirs.get("ports_at", 0) > mine.get("ports_at", 0):
+        mine.update(ports=theirs.get("ports", []), ports_at=theirs["ports_at"])
+
+
+def _join_part(mine, theirs):
+    """A backup's devices and activity into one network here (or the devices from before the first scan)."""
+    for key, rec in theirs["devices"].items():
+        if key in mine["devices"]:
+            _join_device(mine["devices"][key], rec)
+        else:
+            mine["devices"][key] = rec
+    mine["events"] = [list(e) for e in sorted({tuple(e) for e in mine["events"] + theirs["events"]})][-EVENTS:]
 
 
 class Store:
@@ -158,7 +356,19 @@ class Store:
         if isinstance(data.get("devices"), dict):    # a 1.0 file, or no scan yet: they join the first network (see _carried)
             self._loose = self._tidy({"devices": data["devices"], "events": data.get("events")})
         if isinstance(settings, dict):
-            self.settings.update({k: v for k, v in settings.items() if k in self.settings})
+            self._take_settings(settings)
+        return self
+
+    def _take_settings(self, settings):
+        """Settings from a file (devices.json or a backup), tidied: a hand-edited or broken value becomes the default."""
+        self.settings.update({k: v for k, v in settings.items() if k in self.settings})
+        for name, choices, usual in (("every", INTERVALS, 0), ("keep", KEEP_DAYS, 30), ("gone", GONE_AFTER, 10)):
+            if type(self.settings[name]) is not int or self.settings[name] not in choices:
+                self.settings[name] = usual
+        for name in ("notify", "asked"):
+            self.settings[name] = self.settings[name] is True
+        if self.settings["new_net"] not in NEW_NET:
+            self.settings["new_net"] = "ask"
         try:
             self.settings["internet"] = internet_target(self.settings["internet"])
         except ValueError:                        # a hand-edited file: the check stays off
@@ -174,8 +384,6 @@ class Store:
             self.settings["places"] = []
         if not isinstance(self.settings["alert_link"], str):
             self.settings["alert_link"] = ""
-        if not isinstance(self.settings["gone"], int) or self.settings["gone"] not in GONE_AFTER:   # a hand-edited file
-            self.settings["gone"] = 10
         for name, usual in (("quiet", QUIET), ("summary", SUMMARY)):
             saved, self.settings[name] = self.settings[name], dict(usual)
             try:
@@ -184,7 +392,6 @@ class Store:
                 continue
             if name == "summary" and isinstance(saved.get("since"), (int, float)):
                 self.settings[name]["since"] = saved["since"]
-        return self
 
     @staticmethod
     def _tidy(network):
@@ -206,6 +413,7 @@ class Store:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 temp = self.path.with_suffix(".tmp")
                 temp.write_text(text, encoding="utf-8")
+                owned_like_folder(temp)           # --restore with sudo into the Linux service's folder
                 os.replace(temp, self.path)
             except OSError as problem:
                 raise ScanError(f"Couldn't save to {self.path} ({problem.strerror}).") from None
@@ -219,6 +427,123 @@ class Store:
                 self.save()
             except ScanError as problem:
                 say(str(problem), "ERROR")
+
+    # ---- backup and restore (Settings > Data, --restore) ----
+
+    def export(self):
+        """A backup, as JSON text: every network with its devices and activity, and the normal settings
+        (BACKUP_SETTINGS). Never the update state, alert places or links, and nothing from the other files (passwords,
+        sessions, tokens, alert secrets, the security log). restore() takes it back."""
+        with self.lock:
+            data = {"version": 2, "backup": {"made": round(time.time()), "app": version_text()},
+                    "settings": {name: self.settings[name] for name in BACKUP_SETTINGS}, "current": self.current,
+                    "networks": self.networks}
+            if self._loose["devices"]:
+                data.update(self._loose)
+            return json.dumps(data, indent=1, ensure_ascii=False)
+
+    def read_backup(self, data):
+        """Check a backup (export(), or a devices.json of this or an older version, read like load()) before anything
+        changes, and tidy it: {"made", "settings", "current", "networks", "loose"}. Invalid (field "file") says why a
+        file is refused: not a backup, from a newer version, an unknown field, or a wrong value."""
+        if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] < 1:
+            raise Invalid(NOT_BACKUP, "file")
+        if data["version"] > 2:
+            raise Invalid("This backup is from a newer ClarityNet. Update this one, then try again.", "file")
+        for name in data:
+            if name not in ("version", "backup", "settings", "current", "networks", "devices", "events"):
+                raise _unknown(name)
+        about, settings, networks = data.get("backup", {}), data.get("settings", {}), data.get("networks", {})
+        if not (isinstance(about, dict) and isinstance(settings, dict) and isinstance(networks, dict)):
+            raise Invalid("The file is damaged: it can't be read.", "file")
+        unknown = [name for name in about if name not in ("made", "app")] + [name for name in settings if name not in self.settings]
+        if unknown:
+            raise _unknown(unknown[0])
+        made = about.get("made")
+        try:
+            made = None if made is None else _number(made)
+        except ValueError:
+            raise Invalid("The file is damaged: it can't be read.", "file") from None
+        found = {}
+        for net, network in networks.items():
+            if not isinstance(network, dict):
+                raise Invalid("The file is damaged: a network can't be read.", "file")
+            devices, events = _devices(network.get("devices", {}), "a network"), _events(network.get("events", []))
+            fields = _fields({k: v for k, v in network.items() if k not in ("devices", "events")}, NETWORK_FIELDS, "a network")
+            if not fields.get("name"):                # tidied to nothing: a name like the ones new networks get
+                fields.pop("name", None)
+            found[_key(net)] = dict({"name": f"Network {len(found) + 1}", "named": False, "cidr": "", "router": "", "host": "",
+                                     "watched": [], "alerts": False, "asked": True, "ports": False}, **fields, devices=devices, events=events)
+        current = data.get("current", "")
+        return {"made": made, "settings": {k: v for k, v in settings.items() if k in BACKUP_SETTINGS},
+                "current": current if isinstance(current, str) and current in found else "", "networks": found,
+                "loose": {"devices": _devices(data.get("devices", {}), "the device list"), "events": _events(data.get("events", []))}}
+
+    @staticmethod
+    def counts(backup):
+        """What a backup holds, for its preview: networks, devices, named devices, groups, and when it was made
+        (None for a devices.json file)."""
+        devices = [rec for part in [*backup["networks"].values(), backup["loose"]] for rec in part["devices"].values()]
+        return {"networks": len(backup["networks"]), "devices": len(devices), "named": sum(1 for rec in devices if rec.get("label")),
+                "groups": len({rec["group"] for rec in devices if rec.get("group")}), "made": backup["made"]}
+
+    def restore(self, data, mode, settings=False, server=False):
+        """Load a backup (read_backup, so a refused file changes nothing). "preview" only counts it; "add" joins it to
+        what is here (_join); "replace" puts it in place of every network, device and event. Settings change only with
+        `settings` (in server mode the scans stay on). The lock is held for the whole change, file write included.
+        Returns the backup's counts."""
+        if mode not in ("preview", "add", "replace"):
+            raise ValueError(mode)
+        backup = self.read_backup(data)
+        counts = self.counts(backup)              # before the backup's networks become this copy's own
+        if mode != "preview":
+            with self.lock:
+                if mode == "replace":
+                    self.networks, self._loose, self.current = backup["networks"], backup["loose"], backup["current"]
+                else:
+                    self._join(backup)
+                if settings:
+                    every = self.settings["every"]
+                    self._take_settings(backup["settings"])
+                    if server and not self.settings["every"]:
+                        self.settings["every"] = every
+                self.save()
+        return counts
+
+    def _join(self, backup):
+        """Add a backup to what is here. Its networks join the same networks here (matched by id; a name only where
+        this copy has none) or are added. Devices from before its first scan (a 1.0 file) join the network scanned
+        now as at a first scan (_carried), or wait for the first scan. A copy that never scanned shows the backup's
+        network until its first scan, with what was set up here before."""
+        fresh = not self.networks
+        for net, theirs in backup["networks"].items():
+            mine = self.networks.setdefault(net, theirs)
+            if mine is theirs:
+                continue
+            if theirs.get("named") and not mine.get("named"):
+                mine.update(name=theirs["name"], named=True)
+            for field in ("cidr", "router", "host"):
+                if not mine.get(field) and theirs.get(field):
+                    mine[field] = theirs[field]
+            if "first_seen" in theirs:
+                mine["first_seen"] = min(mine.get("first_seen", theirs["first_seen"]), theirs["first_seen"])
+            mine["last_seen"] = max(mine.get("last_seen", 0), theirs.get("last_seen", 0))
+            mine["watched"] = _joined_stays(mine.get("watched", []), theirs.get("watched", []))
+            _join_part(mine, theirs)
+        if fresh and self.networks:
+            self.current = backup["current"] or next(iter(self.networks))
+            mine, self._loose = self._loose, {"devices": {}, "events": []}
+            self._carry_in(mine)
+        self._carry_in(backup["loose"])
+
+    def _carry_in(self, loose):
+        """Devices from before a first scan into the current network, as at a first scan; or, before any, they wait."""
+        here = self.networks.get(self.current)
+        if here is None:
+            _join_part(self._loose, loose)
+        elif loose["devices"]:
+            kept = self._carried(loose["devices"], here.get("cidr", ""))
+            _join_part(here, {"devices": kept, "events": [e for e in loose["events"] if not e[1] or e[1] in kept]})
 
     def get(self, key):
         with self.lock:

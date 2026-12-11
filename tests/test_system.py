@@ -29,6 +29,29 @@ class Run(unittest.TestCase):
         self.assertEqual(system.run([sys.executable, "-c", "import time; time.sleep(5)"], timeout=0.5), (None, ""))
 
 
+class Owners(unittest.TestCase):
+    """sudo claritynet --set-password (or --restore) in the Linux service's folder: the files stay the service's."""
+
+    def owned(self, uid, folder_uid):
+        folder = support.SANDBOX / f"owners-{self.id()}"
+        folder.mkdir(parents=True, exist_ok=True)
+        real_stat = os.stat
+        with mock.patch.object(system.os, "geteuid", return_value=uid, create=True), \
+                mock.patch.object(system.os, "chown", create=True) as chown, \
+                mock.patch.object(system.os, "stat", lambda path: mock.Mock(st_uid=folder_uid, st_gid=folder_uid + 1)
+                                  if str(path) == str(folder) else real_stat(path)):
+            self.assertEqual(system.as_root(), uid == 0)
+            system.owned_like_folder(folder / "auth.json.tmp")
+        return chown
+
+    def test_root_gives_the_file_to_the_folders_user(self):
+        self.owned(0, 61234).assert_called_once_with(support.SANDBOX / f"owners-{self.id()}" / "auth.json.tmp", 61234, 61235)
+
+    def test_otherwise_nothing_changes(self):
+        self.owned(1000, 61234).assert_not_called()                 # not root: the file is this user's anyway
+        self.owned(0, 0).assert_not_called()                        # root's own folder
+
+
 class Addresses(unittest.TestCase):
     def test_mac_helpers(self):
         self.assertEqual(system.norm_mac("A4-83-E7-1-2-3"), "a4:83:e7:01:02:03")
