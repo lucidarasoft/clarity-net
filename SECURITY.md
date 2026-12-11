@@ -7,7 +7,7 @@ Please do not open a public issue for a security problem.
 
 1. Open [Report a vulnerability](https://github.com/lucidarasoft/clarity-net/security/advisories/new)
    (the repository's **Security** tab, then **Report a vulnerability**).
-2. Say what you found, the version (`claritynet --version` or Settings > About), and the steps to see it.
+2. Say what you found, the version (`claritynet --version` or Settings > About and updates), and the steps to see it.
 3. We aim to answer within 7 days. We fix it, tell you before the fix is public, and name you in the
    release notes if you want.
 

@@ -1,52 +1,432 @@
 /* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
-/* ---------- settings panel (the gear) ---------- */
+/* ---------- settings panel (the gear): a short list of categories, each one a page; every form is a page of its own ----------
+   Narrow (under 1100 px): one page at a time, pushed in from the right. Wide: the list is a rail on the left and the
+   page sits beside it. setStack holds the pages that are open, the list first: ["", "alerts", "alerts/place"]. Each
+   level is one history entry ({settings: stack, depth}), so Back (the button, Escape, the browser, a phone's gesture)
+   goes up one level; popstate shows exactly the state it gets, so a resize or a reload never leaves Back out of step.
+   Family view and saved reports have one short flat page (flat), with no list. */
 let settingsOpen = false, beforeSettings = null;
+let setStack = [""], setDepth = 0, lastCat = "", shownPath = null, shownLayer = null;
+/* formDirty: something was typed in the form page that shows; leaveAsked: when "Press again" was said; byApp: the
+   next popstate comes from Settings' own Back (it slides, a browser Back fades); railTo: a rail click waiting for the
+   history to go back to the first level; pendingFocus: what gets the focus when the next page shows. */
+let formDirty = false, leaveAsked = 0, byApp = false, railTo = "", pendingFocus = "";
+const wideMQ = matchMedia("(min-width: 1100px)");
+const flat = () => readOnly();
+const wideOn = () => wideMQ.matches && !flat();
 
-/* `nets`: open straight on Settings > Networks (from the network menu), searching for `query`. */
-function openSettings(nets, query) {
+const CAT_ICONS = {
+  general: `<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>`,
+  scanning: `<circle cx="12" cy="12" r="8.5"/><path d="M12 12l5.2-5.2M12 7.5a4.5 4.5 0 1 0 4.5 4.5"/>`,
+  alerts: `<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5a2.2 2.2 0 0 0 4 0"/>`,
+  networks: `<path d="M2.5 9.2a13.5 13.5 0 0 1 19 0M5.6 12.6a9 9 0 0 1 12.8 0M8.8 15.9a4.6 4.6 0 0 1 6.4 0"/><circle cx="12" cy="19.2" r="1.2" fill="currentColor" stroke="none"/>`,
+  family: `<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19.5a5.5 5.5 0 0 1 11 0M15.5 5.8a3 3 0 0 1 0 5.4M17.5 14.3a5.5 5.5 0 0 1 3 5.2"/>`,
+  security: `<path d="M12 3.5l7 2.8v5.2c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6.3z"/><path d="M9 12l2.2 2.2L15.5 10"/>`,
+  apps: `<path d="M10 14l4-4M10.6 6.6l1.7-1.7a4 4 0 0 1 5.7 5.7l-1.7 1.7M13.4 17.4l-1.7 1.7a4 4 0 0 1-5.7-5.7l1.7-1.7"/>`,
+  data: `<ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>`,
+  about: `<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><circle cx="12" cy="7.9" r="1" fill="currentColor" stroke="none"/>`,
+  quit: `<path d="M12 3.5v8M7 6.5a7 7 0 1 0 10 0"/>`,
+};
+const CATS = [["general", "General"], ["scanning", "Scanning"], ["alerts", "Alerts"], ["networks", "Networks"], ["family", "Family view"],
+              ["security", "Security"], ["apps", "Connected apps"], ["data", "Data and backup"], ["about", "About and updates"]];
+const SERVER_CATS = ["family", "security", "apps"];
+const catsShown = () => CATS.filter(([key]) => !SERVER_CATS.includes(key) || (S && S.server));
+const catTitle = key => key === "about" && !S.update ? "About" : CATS.find(([k]) => k === key)[1];
+/* The pages under a category. `form`: drawn once on entry, never by a poll, and asks before what was typed is lost.
+   `ok`: the page still has what it shows (else Settings goes to its parent). */
+const SUBS = {
+  "alerts/add": {title: () => "Add a place"},
+  "alerts/place": {title: () => placeForm.id ? "Edit place" : "Add " + PLACE_KINDS[placeForm.kind].name, form: true,
+                   ok: () => !!placeForm && (!placeForm.id || !!placeOf(placeForm.id))},
+  "family/password": {title: () => famMade ? "Share with family" : famForm === "on" ? "Turn on family view" : "New family password", form: true, ok: () => !!(famForm || famMade)},
+  "security/password": {title: () => noPassword() ? "Set password" : "Change password", form: true, ok: () => pwOpen},
+  "security/two-step": {title: () => "Two-step verification", form: true, ok: () => !!(twoSetup || twoCodes || twoOff || twoAsk)},
+  "security/devices": {title: () => "Signed in"},
+  "security/log": {title: () => "Activity"},
+  "apps/mqtt": {title: () => "Home Assistant (MQTT)", form: true, ok: () => mqForm && !!S.mqtt},
+  "apps/token": {title: () => tokenMade ? "Your new token" : "New token", form: true, ok: () => tokenForm || !!(tokenMade && !tokenMade.metrics)},
+  "apps/metrics-token": {title: () => "Token for Prometheus", form: true, ok: () => mxAsk || !!(tokenMade && tokenMade.metrics)},
+};
+const LINKABLE = ["security/devices", "security/log"];          // sub pages a #settings/... link can open (the rest need a click first)
+const isForm = path => !!(SUBS[path] && SUBS[path].form);
+const catOf = path => path.split("/")[0];
+
+function pathOK(path) {
+  if (!path) return true;
+  if (!S || flat() || !catsShown().some(([key]) => key === catOf(path))) return false;
+  const sub = SUBS[path];
+  return path === catOf(path) || (!!sub && (!sub.ok || sub.ok()));
+}
+const trimStack = stack => { let n = 1; while (n < stack.length && pathOK(stack[n])) n++; return [""].concat(stack.slice(1, n)); };
+/* The page on screen: the top of the stack; on a wide screen the list is a rail, so it shows the last category. */
+function curPath() {
+  const top = setStack[setStack.length - 1];
+  if (top || !wideOn()) return top;
+  return lastCat && pathOK(lastCat) ? lastCat : "general";
+}
+const fullStack = () => wideOn() && setStack.length < 2 ? ["", curPath()] : setStack;
+function stackFor(path) {
+  if (!path) return [""];
+  const cat = catOf(path);
+  return path === cat ? ["", cat] : ["", cat, path];
+}
+function hashFor(stack) {
+  for (let i = stack.length - 1; i > 0; i--) if (!SUBS[stack[i]] || LINKABLE.includes(stack[i])) return "#settings/" + stack[i];
+  return "#settings";
+}
+/* One history entry per level: pushed going down, replaced for a sibling (a rail click). Flat pages keep the address. */
+function record(stack, push) {
+  if (push) setDepth++;
+  history[push ? "pushState" : "replaceState"]({settings: stack, depth: setDepth}, "", flat() ? undefined : location.pathname + location.search + hashFor(stack));
+}
+/* #settings/<path> in the address: the page it names, or "" for the list; null when it is not a Settings link. */
+function settingsHash() {
+  const m = /^#settings(?:\/([a-z/-]+))?$/.exec(location.hash);
+  return m ? m[1] || "" : null;
+}
+
+/* ---------- opening, moving and closing ---------- */
+/* `path`: open straight on that page ("" or none: the list, or on a wide screen the last category). opts: query and
+   filter (Networks), flash (a row to light up: "internet"), focus (a selector). Already open: go there. */
+function openSettings(path, opts) {
+  opts = opts || {};
+  if (!S) return;
+  if (settingsOpen) return path ? goTo(path, opts) : null;
+  openAt(stackFor(flat() ? "" : path || ""), 0, opts);
+}
+
+function openAt(stack, depth, opts) {
   settingsOpen = true;
   beforeSettings = document.activeElement;
-  if (nets) { netQuery = query || ""; netFilter = "all"; }
-  showNetsPage(!!nets, true);
-  if (S && S.server && !readOnly()) loadSecurity();
-  if (!calm && !nets) {                    // sections rise in once, on opening; refreshes don't replay it
-    $("settings").classList.add("anim");
-    setTimeout(() => $("settings").classList.remove("anim"), 1200);
+  setDepth = depth;
+  setStack = trimStack(stack);
+  if (wideOn() && setStack.length < 2) setStack = ["", curPath()];      // a wide screen opens on a category
+  if (!depth) record(setStack, true);
+  else if (setStack.length !== stack.length) record(setStack, false);
+  applyOpts(opts || {});
+  const drawer = $("settings");
+  document.querySelectorAll(".wrap > header, .wrap > main, .wrap > footer").forEach(el => { el.inert = true; });
+  shownPath = shownLayer = null;
+  for (const el of layers()) el.classList.remove("on", "left");
+  if (!calm) {                             // the list rises in once, on opening; refreshes and Back don't replay it
+    drawer.classList.add("anim");
+    setTimeout(() => drawer.classList.remove("anim"), 1200);
   }
-  $("settings").inert = false;
-  $("settings").setAttribute("aria-hidden", "false");
-  $("settings").classList.add("open");
+  drawer.inert = false;
+  drawer.setAttribute("aria-hidden", "false");
+  drawer.classList.add("open");
   $("scrim").classList.add("open");
-  setTimeout(() => (nets ? netsFocus() : $("set-close")).focus({preventScroll: true}), 60);
+  paint("instant", "", opts);
 }
 
-function closeSettings() {
+function applyOpts(opts) {
+  if (opts.query != null || opts.filter) { netQuery = opts.query || ""; netFilter = opts.filter || "all"; netShow = NET_PAGE; }
+  if (opts.focus) pendingFocus = opts.focus;
+}
+
+/* Go to a page from the one that shows. A category clicked in the wide rail is a sibling (replaces this level); the
+   rest goes one level down. `replaceTop`: take the place of the page that shows (the kind list, once a kind is picked). */
+function goTo(path, opts) {
+  opts = opts || {};
+  if (!pathOK(path)) return;
+  const cur = curPath(), cat = !path.includes("/");
+  if (path === cur && !opts.replaceTop) { applyOpts(opts); if (path === "networks") renderNets(); return flashRow(opts.flash); }
+  if (wideOn() && cat && opts.rail) {
+    if (askLeave()) return;
+    applyOpts(opts);
+    if (setDepth > 1) { railTo = path; history.go(-(setDepth - 1)); return; }        // popstate shows it
+    return show(["", path], "switch", true);
+  }
+  applyOpts(opts);
+  const base = opts.replaceTop ? fullStack().slice(0, -1) : fullStack();
+  const stack = cat && !wideOn() && cur === "" ? ["", path] : base.concat(path);
+  leaveGone(stack);
+  setStack = stack;
+  record(stack, !opts.replaceTop);
+  paint("push", cur, opts);
+}
+
+/* Up one level: the in-app Back, Escape. At the top it closes. */
+function backPage() {
+  if (askLeave()) return;
+  if (setDepth > 1) { byApp = true; return history.back(); }
+  const stack = fullStack().slice(0, -1);
+  if (flat() || !stack.length || (wideOn() && stack.length < 2)) return closeSettings();
+  show(stack, "back", true);
+}
+/* After Save, Cancel or Done on a form page: back at once, with no question. */
+function leaveForm(focus) {
+  formDirty = false;
+  leaveAsked = Date.now();
+  if (focus) pendingFocus = focus;
+  backPage();
+}
+
+/* A form page with something typed, or a secret shown once: the first try to leave says so, the second leaves. */
+function askLeave() {
+  const path = curPath(), secret = isForm(path) && !!(tokenMade || twoCodes || famMade);
+  if (!settingsOpen || !isForm(path) || (!secret && !formDirty)) return false;
+  if (Date.now() - leaveAsked < 4000) { leaveAsked = 0; return false; }
+  leaveAsked = Date.now();
+  toast(secret ? "Press again to leave. You will not see it again" : "Press again to discard what you typed");
+  return true;
+}
+
+/* Show `stack` (from history or Back): pages that are no longer open forget their forms. `replace`: this history
+   entry now holds it. */
+function show(stack, how, replace) {
+  const from = curPath(), next = trimStack(stack);
+  leaveGone(next);
+  setStack = next;
+  if (replace || next.length !== stack.length) record(next, false);
+  paint(how, from);
+}
+function leaveGone(next) {
+  for (const path of fullStack()) if (!next.includes(path)) leavePage(path);
+}
+/* A form page closes: what was typed or shown in it is gone (the page draws it again from nothing next time). */
+function leavePage(path) {
+  if (isForm(path)) formDirty = false;
+  if (path === "alerts/place") placeForm = null;
+  else if (path === "family/password") famForm = famMade = "";
+  else if (path === "security/password") pwOpen = false;
+  else if (path === "security/two-step") { twoSetup = twoCodes = null; twoOff = twoAsk = false; }
+  else if (path === "apps/mqtt") mqForm = false;
+  else if (path === "apps/token" || path === "apps/metrics-token") { tokenForm = mxAsk = false; tokenMade = null; }
+  else if (path === "data") { restoreCard = null; restoreError = ""; }
+}
+
+function closeSettings(fromHistory) {
   if (!settingsOpen) return;
   settingsOpen = false;
-  pwOpen = false;                          // a half-typed password doesn't wait in the closed panel
-  tokenForm = false;                       // nor a token form, nor a token shown once
-  tokenMade = null;
-  famForm = famMade = "";                  // nor a family password, nor the recovery codes shown once
-  twoSetup = twoCodes = null;
-  twoOff = false;
-  securityFrozen = "";
-  placeForm = null;                        // nor a half-filled alert place
-  placeAdding = false;
-  alertsFrozen = "";
-  restoreCard = null;                      // nor a backup waiting to be restored, nor why one was refused
-  restoreError = "";
-  backupFrozen = "";
-  $("settings").classList.remove("open");
+  fullStack().forEach(leavePage);
+  leavePage("data");
+  formDirty = false;
+  railTo = "";
+  const drawer = $("settings");
+  drawer.classList.remove("open");
   $("scrim").classList.remove("open");
-  $("settings").setAttribute("aria-hidden", "true");
-  $("settings").inert = true;
-  if (beforeSettings && beforeSettings.focus) beforeSettings.focus();
+  drawer.setAttribute("aria-hidden", "true");
+  drawer.inert = true;
+  document.querySelectorAll(".wrap > header, .wrap > main, .wrap > footer").forEach(el => { el.inert = false; });
+  if (!fromHistory && setDepth > 0) history.go(-setDepth);    // the entries Settings added go, so Back on the page works as before
+  setDepth = 0;
+  setStack = [""];
+  if (beforeSettings && beforeSettings.focus && beforeSettings.isConnected) beforeSettings.focus({preventScroll: true});
+}
+/* X, the scrim: close, unless a form asks first. */
+function closeAsked() { if (!askLeave()) closeSettings(); }
+
+addEventListener("popstate", event => {
+  const state = event.state && event.state.settings ? event.state : null, app = byApp;
+  byApp = false;
+  if (railTo && state) {
+    const to = railTo;
+    railTo = "";
+    setDepth = state.depth;
+    return show(["", to], "switch", true);
+  }
+  if (!settingsOpen) { if (state && S && !locked) openAt(state.settings, state.depth, {}); return; }
+  if (!app && askLeave()) return history.pushState({settings: setStack, depth: setDepth}, "", flat() ? undefined : location.pathname + location.search + hashFor(fullStack()));
+  if (!state) return closeSettings(true);
+  setDepth = state.depth;
+  show(state.settings, app ? "back" : "fade");
+});
+
+/* ---------- drawing ---------- */
+const layers = () => [$("set-root"), $("set-a"), $("set-b"), $("nets-body")];
+/* Put the page of curPath() on screen. how: "instant" (opening), "push" / "back" (a slide), "fade" (a browser Back:
+   the phone animates its own gesture), "switch" (wide rail: a short fade and rise). `from`: the page before. */
+function paint(how, from, opts) {
+  opts = opts || {};
+  const drawer = $("settings"), path = curPath(), wideNow = wideOn();
+  drawer.classList.toggle("wide", wideNow);
+  if (path && !path.includes("/") && !flat()) lastCat = path;
+  const root = $("set-root"), slots = [$("set-a"), $("set-b")];
+  let layer;
+  if (!path && !flat()) layer = root;
+  else if (path === "networks") layer = $("nets-body");
+  else if (shownPath === path && slots.includes(shownLayer)) layer = shownLayer;
+  else layer = shownLayer === slots[0] ? slots[1] : slots[0];
+  const old = shownLayer, fresh = layer !== old || shownPath !== path;
+  shownLayer = layer;
+  shownPath = path;
+  if (wideNow || layer === root) renderRoot();
+  if (layer === $("nets-body")) {
+    if (fresh) { $("nets-q").value = netQuery; layer.scrollTop = 0; }
+    renderNets();
+  } else if (layer !== root) drawPage(layer, path, fresh);
+  header(path);
+
+  const mode = how === "instant" ? "instant" : calm || how === "fade" || how === "switch" ? "fade" : how;
+  drawer.classList.toggle("still", mode === "instant");
+  drawer.classList.toggle("fade", mode === "fade");
+  drawer.classList.toggle("rise", how === "switch" && !calm);
+  if (layer !== old) {
+    if (mode === "push" || mode === "back") {          // start where it slides in from, without a transition
+      layer.classList.add("jump");
+      layer.classList.remove("on");
+      layer.classList.toggle("left", mode === "back");
+      void layer.offsetWidth;
+      layer.classList.remove("jump");
+    } else layer.classList.remove("left");
+    layer.classList.add("on");
+    if (old) { old.classList.remove("on"); old.classList.toggle("left", mode === "push"); }
+  }
+  for (const el of layers()) {
+    el.inert = el !== layer && !(wideNow && el === root);
+    if (el !== layer && el !== old) el.classList.remove("on");
+  }
+  if (mode === "instant") requestAnimationFrame(() => requestAnimationFrame(() => drawer.classList.remove("still")));
+  if (fresh) pageOpened(path);
+  placeFocus(how, from, layer);
+  flashRow(opts.flash);
 }
 
+/* Focus: a pushed form page, its first box (not on touch screens: the keyboard would cover the page); another page, its
+   title; Back, the row that opened the page; opening, the list's first row or the selected rail row. */
+function placeFocus(how, from, layer) {
+  const path = curPath(), want = pendingFocus;
+  pendingFocus = "";
+  let to = want && layer.querySelector(want);
+  if (to && to.matches("input") && !finePointer) to = null;
+  if (!to && (how === "back" || how === "fade") && from) to = layer.querySelector(`[data-opens="${from}"]`) || (wideOn() && $("set-root").querySelector(`[data-go="${catOf(from)}"]`));
+  if (!to && how === "switch") return;
+  if (!to && how === "instant") to = wideOn() ? $("set-root").querySelector('[aria-current="page"]') : !path || flat() ? null : $("set-title");
+  if (!to && layer === $("set-root")) to = layer.querySelector(".sr-row");
+  if (!to && layer === $("nets-body")) to = netsFocus();
+  if (!to && isForm(path) && finePointer && how === "push") to = layer.querySelector("input:not(.sr):not([type=hidden])");
+  if (!to) to = flat() ? $("set-close") : $("set-title");
+  to.focus({preventScroll: true});
+  if (how === "back" || how === "fade") requestAnimationFrame(() => { if (document.activeElement === document.body && to.isConnected) to.focus({preventScroll: true}); });   // the page shown again can lose it in its first frame
+}
+
+function header(path) {
+  const title = !path ? "Settings" : SUBS[path] ? SUBS[path].title() : catTitle(path);
+  setHTML($("set-title"), esc(title) + (path === "apps" ? info("apps") : ""));
+  const stack = fullStack(), back = !flat() && (wideOn() ? stack.length > 2 : !!path);
+  $("set-back").hidden = !back;
+  if (back) {
+    const parent = stack[stack.length - 2];
+    $("set-back").setAttribute("aria-label", "Back to " + (!parent ? "Settings" : SUBS[parent] ? SUBS[parent].title() : catTitle(parent)));
+  }
+}
+
+/* What a page needs from the server, asked when it opens (never for the list, and never by a poll). */
+function pageOpened(path) {
+  if (!S || !S.server || readOnly()) return;
+  const cat = catOf(path);
+  if (cat === "security") { loadSessions(); loadActivity(); }
+  else if (cat === "family") loadSessions();
+  else if (cat === "apps") loadTokens();
+}
+
+/* Draw or patch a page. A form page is drawn once (polls leave it as it is); the others are keyed groups. */
+function drawPage(layer, path, fresh) {
+  if (fresh || layer._page !== path) {
+    layer._page = path;
+    layer.textContent = "";
+    layer._html = null;
+    layer.scrollTop = 0;
+    layer.classList.toggle("pg-form", isForm(path));
+    if (isForm(path)) return fillForm(layer, path);
+  }
+  if (isForm(path)) return;
+  patchList(layer, (flat() ? flatPage() : PAGES[path]()).filter(Boolean), true);
+}
+function fillForm(layer, path) {
+  layer.innerHTML = `<div class="pg-in">${FORMS[path]()}</div>`;
+  if ($("pw-new")) authLength($("pw-new"));
+  if ($("fv-pass")) authLength($("fv-pass"));
+  if (path === "alerts/place") placeSubscribe();
+}
+/* A form page moves on a step (QR code, then recovery codes; form, then the new token): drawn again, focus on `to`. */
+function redrawForm(to) {
+  const path = curPath();
+  if (!isForm(path) || !shownLayer) return;
+  formDirty = false;
+  fillForm(shownLayer, path);
+  header(path);
+  const el = to && shownLayer.querySelector(to);
+  if (el && (finePointer || !el.matches("input"))) el.focus({preventScroll: true});
+  else $("set-title").focus({preventScroll: true});
+  shownLayer.scrollTop = 0;
+}
+
+/* Called by every poll and change: the list's summaries (when the list shows) and the page, patched in place. */
+function renderSettings() {
+  if (!S || !settingsOpen) return;
+  if (!byApp && !railTo && trimStack(fullStack()).length !== fullStack().length) {       // its thing is gone
+    show(fullStack(), "fade", true);
+    return toast("That was changed on another device");
+  }
+  const path = curPath();
+  if (wideOn() || shownLayer === $("set-root")) renderRoot();
+  if (path === "networks") renderNets();
+  else if (shownLayer && shownLayer !== $("set-root")) drawPage(shownLayer, path, false);
+  header(path);
+}
+
+/* The list: icon, name, one live summary line (from S only: no fetch) and a chip when something needs a look. */
+function renderRoot() {
+  const path = wideOn() ? catOf(curPath()) : "";
+  const rows = catsShown().map(([key], i) => ({key, html: rootRow(key, i, key === path)}));
+  if (!S.server) rows.push({key: "quit", html: `<li data-key="quit" style="--i:${rows.length}"><button class="sr-row sr-quit" type="button" data-set="quit">`
+    + `<span class="sr-ico">${glyph(CAT_ICONS.quit, 18, 1.7)}</span><span class="sr-txt"><b>Quit ClarityNet</b><small>Stops scans and alerts</small></span></button></li>`});
+  patchList($("sr-list"), rows, true);
+}
+function rootRow(key, i, selected) {
+  const chip = rootChip(key);
+  return `<li data-key="${key}" style="--i:${i}"><button class="sr-row" type="button" data-go="${key}" data-opens="${key}" data-rail="1" aria-labelledby="sr-${key}" aria-describedby="sr-${key}-s"${selected ? ' aria-current="page"' : ""}>`
+    + `<span class="sr-ico">${glyph(CAT_ICONS[key], 18, 1.7)}</span><span class="sr-txt"><b id="sr-${key}"><span>${esc(catTitle(key))}</span>${chip}</b>`
+    + `<small id="sr-${key}-s">${esc(rootSummary(key))}</small></span>${I.next}</button></li>`;
+}
+const THEME_NAME = {auto: "Auto theme", light: "Light theme", dark: "Dark theme"};
+const dataSize = bytes => !bytes ? "" : bytes < 1048576 ? Math.max(1, Math.round(bytes / 1024)) + " KB" : (bytes / 1048576).toFixed(1) + " MB";
+const count = (n, one, many) => `${n} ${plural(n, one, many)}`;
+function rootSummary(key) {
+  const c = cfg(), nets = S.networks || [], places = (S.alerts || {}).places || [];
+  if (key === "general") return S.server ? ((S.addresses || [])[0] || "").replace(/^https?:\/\//, "").replace(/\/+$/, "") || "Running as a server"
+    : [THEME_NAME[theme] || "Auto theme", S.startup ? "Starts at sign-in" : ""].filter(Boolean).join(" · ");
+  if (key === "scanning") return [c.every ? `Every ${c.every / 60} min` : "Background scan off", c.internet ? "Internet check on" : "Internet check off"].join(" · ");
+  if (key === "alerts") {
+    const q = quietOf(c), where = places.length ? count(places.length, "place", "places") : c.notify && !S.server ? "This computer" : "";
+    return !where ? "Not set up" : where + (q.on ? ` · Quiet ${hm(q.from)} to ${hm(q.to)}` : "");
+  }
+  if (key === "networks") return count(nets.length, "network", "networks") + (hasBells() ? ` · ${nets.filter(n => n.alerts).length} with alerts` : "");
+  if (key === "family") return S.family ? "On" : "Off";
+  if (key === "security") return noPassword() ? "Password not set" : (S.two_step || {}).on ? "Two-step on" : "Password only";
+  if (key === "apps") return [S.mqtt ? `Home Assistant ${S.mqtt.on ? "on" : "off"}` : "", `Metrics ${c.metrics ? "on" : "off"}`].filter(Boolean).join(" · ");
+  if (key === "data") return [dataSize((S.data || {}).bytes), count(nets.length, "network", "networks")].filter(Boolean).join(" · ");
+  const u = upd();
+  return [S.version, !u ? "" : u.how === "home-assistant" ? "Updated by Home Assistant" : u.latest ? "Update available"
+    : u.problem ? "Update problem" : u.how === "source" ? "Built from source" : "Up to date"].filter(Boolean).join(" · ");
+}
+/* A chip says what needs a look, in words (never a colour alone). */
+function rootChip(key) {
+  const t = S.two_step || {}, u = upd(), m = S.mqtt;
+  const failed = key === "alerts" ? ((S.alerts || {}).places || []).filter(p => p.last && !p.last.ok).length : 0;
+  if (failed) return `<em class="sr-chip bad">${failed} failed</em>`;
+  if (key === "security" && t.on && t.left <= 2) return `<em class="sr-chip warn">${count(t.left, "code", "codes")} left</em>`;
+  if (key === "apps" && m && m.on && (m.status || {}).state === "error") return `<em class="sr-chip bad">Error</em>`;
+  if (key === "about" && u && u.latest && u.how !== "home-assistant") return `<em class="sr-chip gold${u.latest.level === "critical" ? " crit" : ""}">Update ${esc(u.latest.version)}</em>`;
+  return "";
+}
+
+/* ---------- pieces of a page ---------- */
 const choice = (name, options, current) => `<div class="seg" role="group">${options.map(([value, label]) =>
   `<button type="button" data-set="${name}" data-value="${value}" aria-pressed="${String(value) === String(current)}">${label}</button>`).join("")}</div>`;
 const setRow = (label, tipKey, control, note, cls) => `<div class="set-row${cls ? " " + cls : ""}"><div><b>${label}${tipKey ? info(tipKey) : ""}</b>${note ? `<small>${note}</small>` : ""}</div>${control}</div>`;
 const setSwitch = (name, on, label) => `<button class="switch" type="button" role="switch" data-set="${name}" aria-checked="${!!on}" aria-label="${label || name}"><span class="track"><span class="thumb"></span></span></button>`;
+/* A group: a small heading (with its "i") over a rounded card of rows. `bare`: no card. */
+const group = (key, title, body, tip, bare) => !body ? null : {key, html: `<section class="sg" data-key="${key}">`
+  + (title ? `<h3>${title}${tip ? info(tip) : ""}</h3>` : "") + `<div class="${bare ? "sg-bare" : "sg-card"}">${body}</div></section>`};
+/* A row that opens a page: one big button with a chevron. `attrs`: what the click does (data-go, or an action that
+   gets the page ready); `opens`: the page, so Back puts the focus here again. */
+const goRow = (attrs, opens, label, note, end) => `<button class="set-row set-go" type="button" ${attrs} data-opens="${opens}"><div><b>${label}</b>`
+  + `${note ? `<small>${note}</small>` : ""}</div>${end || ""}${I.next}</button>`;
+/* Nothing here yet: a title, one line, and the button that starts it. */
+const emptyCard = (title, text, button) => `<div class="sg-empty"><b>${title}</b><small>${text}</small>${button || ""}</div>`;
 
 const INTERNET = [["", "Off"], ["1.1.1.1", "Cloudflare"], ["8.8.8.8", "Google"]];      // another address comes from --internet
 const internetChoices = target => INTERNET.some(([value]) => value === target) ? INTERNET : [...INTERNET, [target, target]];
@@ -54,76 +434,115 @@ function internetNote() {
   const net = S.internet || {};
   return !net.target ? "Off, nothing is sent" : net.ms != null ? `${took(net.ms)} to ${net.target}` : `Pings ${net.target} with each scan`;
 }
+const themeRow = () => setRow("Theme", "", choice("theme", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], theme));
+
+/* ---------- the category pages ---------- */
+const PAGES = {
+  general() {
+    const urls = S.addresses || [];
+    return [
+      group("look", "", themeRow() + (S.startup == null ? "" : setRow("Start at sign-in", "startup", setSwitch("startup", S.startup, "Start at sign-in")))),
+      group("program", "", setRow("ClarityNet program", S.server ? "serverstop" : "quit", "", `Running since ${day(S.started)}, ${clock(S.started)}`)),
+      S.server && group("server", "Running as a server", `<p class="sg-note">Open it on other devices at home${info("addresses")}</p><ul class="ab-addrs">`
+        + urls.map(url => `<li><span title="${esc(url)}">${esc(url)}</span><button class="copy" type="button" data-copy="${esc(url)}" aria-label="Copy ${esc(url)}" title="Copy address">${I.copy}</button></li>`).join("")
+        + "</ul>", "server"),
+    ];
+  },
+  scanning() {
+    const c = cfg();
+    return [group("scan", "",
+      setRow("Background scan", "background", choice("every", [...(S.server ? [] : [[0, "Off"]]), [60, "1 min"], [300, "5 min"], [900, "15 min"]], c.every))   // a server always scans
+      + setRow("Gone after", "gone", choice("gone", [[5, "5 min"], [10, "10 min"], [20, "20 min"], [30, "30 min"]], goneMin()), goneNote(c))
+      + setRow("Internet check", "internet", choice("internet", internetChoices(c.internet || ""), c.internet || ""), internetNote())
+      + setRow("Maker names", "makers", S.vendors ? `<span class="ok">${I.check}Installed</span>` : '<button class="btn sm" type="button" data-set="makers">Download</button>',
+               S.vendors ? "" : "About 1.4 MB, one time"))];
+  },
+  alerts: () => alertsPage(),
+  family: () => familyPage(),
+  security: () => securityPage(),
+  apps: () => appsPage(),
+  data() {
+    const data = S.data || {}, away = (S.devices || []).filter(d => d.away).length, size = dataSize(data.bytes);
+    const clear = (what, label, danger) => `<button class="btn sm${danger ? " warn" : ""}" type="button" data-clear="${what}">${label}</button>`;
+    return [
+      group("backup", "Backup", backupRows()),
+      group("history", "History",
+        setRow("Answer times", "trend", clear("history", "Clear"), `${data.answers || 0} saved`)
+        + setRow("Online history and activity", "presence", clear("sessions", "Clear"), `${count(data.stays || 0, "time", "times")} online, last ${Math.max(8, keepDays())} days`)
+        + setRow("Keep away devices", "keep", choice("keep", [[1, "1 day"], [7, "7 days"], [30, "30 days"]], keepDays()))
+        + setRow("Away devices", "away", clear("away", "Forget all"), count(away, "device", "devices"))),
+      group("reset", "Reset", setRow("Everything", "reset", clear("all", "Reset", true), "Names, groups, notes and history")),
+      group("where", "", (data.path ? `<div class="set-path"><span title="${esc(data.path)}">${esc(data.path)}</span>${size ? `<small>${size}</small>` : ""}
+          <button class="copy" type="button" data-copy="${esc(data.path)}" aria-label="Copy file location" title="Copy">${I.copy}</button></div>` : "")
+        + ((S.env || []).length ? `<p class="set-env">Settings from the environment: ${esc(S.env.join(", "))}${info("envvars")}</p>` : ""), "", true),
+    ];
+  },
+  about: () => [group("about", "", aboutCard(), "", true)],
+  "alerts/add": () => [group("kinds", "", addChoice(), "", true)],
+  "security/devices": () => devicesPage(),
+  "security/log": () => logPage(),
+};
+/* Form pages, drawn once each time they open. */
+const FORMS = {
+  "alerts/place": () => placeFormHTML(placeForm.id ? placeOf(placeForm.id) : null),
+  "family/password": () => famMade ? familyShareHTML() : familyFormHTML(),
+  "security/password": () => passwordForm(),
+  "security/two-step": () => twoStepPage(),
+  "apps/mqtt": () => mqttFormHTML(S.mqtt),
+  "apps/token": () => tokenMade ? tokenMadeHTML() : tokenFormHTML(),
+  "apps/metrics-token": () => tokenMade ? tokenMadeHTML() : metricsAskHTML(),
+};
+/* Family view and saved reports: the theme, who is looking, and the version. Nothing to change on the server. */
+function flatPage() {
+  return [
+    group("look", "", themeRow()),
+    viewer() && group("viewer", "", setRow("Viewing only", "viewer", '<button class="btn sm" type="button" data-end="me" data-me="1">Sign out</button>', "You can look, not change")),
+    group("about", "", aboutCard(), "", true),
+  ];
+}
 
 /* One card: the version and build (what a bug report needs, one tap to copy), and under it the update status and the
    automatic updates switch (updates.js), like "About" in a browser; the maker in a quiet line under the card. A source
-   build says so once, in the version line: it has no updates to show. Saved reports show the version only. */
+   build says so once, in the version line: it has no updates to show. Family view and saved reports: the version only. */
 function aboutCard() {
   const version = S.version || "", full = `ClarityNet ${version}` + (S.build ? ` (build ${S.build})` : "");
-  const u = upd(), rows = u ? updateBlock(u) : "";
+  const u = readOnly() ? null : upd(), rows = u ? updateBlock(u) : "";
   const built = S.build ? "Build " + esc(S.build) : u && u.how === "home-assistant" ? "Updated by Home Assistant"
     : "Built from source" + (u && u.how === "source" ? " · update with git pull" : "");
-  const urls = S.addresses || [];
-  const server = S.server && !SNAPSHOT ? `<div class="ab-row ab-server"><div><b>Running as a server${info("server")}</b>`
-    + `<small>Open it on other devices at home${info("addresses")}</small></div></div>`
-    + `<ul class="ab-addrs">${urls.map(url => `<li><span>${esc(url)}</span>`
-      + `<button class="copy" type="button" data-copy="${esc(url)}" aria-label="Copy ${esc(url)}" title="Copy address">${I.copy}</button></li>`).join("")}</ul>` : "";
   return `<div class="set-about"><div class="ab-top"><div class="ab-ver"><b>ClarityNet ${esc(version)}</b><small>${built}</small></div>`
-    + `<button class="copy" type="button" data-copy="${esc(full)}" aria-label="Copy version" title="Copy version">${I.copy}</button></div>${server}${rows}</div>`
+    + `<button class="copy" type="button" data-copy="${esc(full)}" aria-label="Copy version" title="Copy version">${I.copy}</button></div>${rows}</div>`
     + `<p class="ab-by">by <a class="brandlink" href="https://lucidarasoft.com" target="_blank" rel="noopener">${I.star}LucidaraSoft</a> · `
     + `<a class="lic" href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache 2.0</a></p>`;
 }
 
-function renderSettings() {
-  if (!S) return;
-  if (netPage) return renderNets();        // the main page is drawn again on the way back
-  const c = cfg(), nets = S.networks || [], data = S.data || {}, away = (S.devices || []).filter(d => d.away).length;
-  const size = data.bytes ? (data.bytes < 1048576 ? Math.max(1, Math.round(data.bytes / 1024)) + " KB" : (data.bytes / 1048576).toFixed(1) + " MB") : "";
-  const clear = (what, label, danger) => `<button class="btn sm${danger ? " warn" : ""}" type="button" data-clear="${what}">${label}</button>`;
-  const sections = [      // the page's own look first (one short row), then what the program does, which belongs together
-    ["Appearance", setRow("Theme", "", choice("theme", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], theme))],
-    !readOnly() && ["Scanning",
-      setRow("Background scan", "background", choice("every", [...(S.server ? [] : [[0, "Off"]]), [60, "1 min"], [300, "5 min"], [900, "15 min"]], c.every))   // a server always scans
-      + setRow("Gone after", "gone", choice("gone", [[5, "5 min"], [10, "10 min"], [20, "20 min"], [30, "30 min"]], goneMin()), goneNote(c))],
-    !readOnly() && ["Alerts", alertRows(c)],
-    !readOnly() && ["Networks",
-      setRow("Your networks", "netmanage", `<button class="btn sm" type="button" data-set="nets">Manage${I.next}</button>`, `${nets.length} ${plural(nets.length, "network", "networks")}`)],
-    !readOnly() && ["Internet", setRow("Internet check", "internet", choice("internet", internetChoices(c.internet || ""), c.internet || ""), internetNote())],
-    !readOnly() && ["System",
-      (S.startup == null ? "" : setRow("Start at sign-in", "startup", setSwitch("startup", S.startup)))
-      + setRow("ClarityNet program", S.server ? "serverstop" : "quit", S.server ? "" : '<button class="btn sm warn" type="button" data-set="quit">Quit</button>',
-               `Running since ${day(S.started)}, ${clock(S.started)}`)
-      + setRow("Maker names", "makers", S.vendors ? `<span class="ok">${I.check}Installed</span>` : '<button class="btn sm" type="button" data-set="makers">Download</button>',
-               S.vendors ? "" : "About 1.4 MB, one time")],
-    !readOnly() && S.server && ["Security", securityBody()],
-    !readOnly() && S.server && ["Integrations", integrationsBody()],
-    viewer() && ["Family view", setRow("Viewing only", "viewer", '<button class="btn sm" type="button" data-end="me" data-me="1">Sign out</button>',
-                                       "You can look, not change")],
-    !readOnly() && ["Data", dataFrozen(backupRows()
-      + setRow("Answer times", "trend", clear("history", "Clear"), `${data.answers || 0} saved`)
-      + setRow("Online history and activity", "presence", clear("sessions", "Clear"), `${data.stays || 0} ${plural(data.stays || 0, "time", "times")} online, last ${Math.max(8, keepDays())} days`)
-      + setRow("Keep away devices", "keep", choice("keep", [[1, "1 day"], [7, "7 days"], [30, "30 days"]], keepDays()))
-      + setRow("Away devices", "away", clear("away", "Forget all"), `${away} ${plural(away, "device", "devices")}`)
-      + setRow("Everything", "reset", clear("all", "Reset", true), "Names, groups, notes and history")
-      + (data.path ? `<div class="set-path"><span title="${esc(data.path)}">${esc(data.path)}</span>${size ? `<small>${size}</small>` : ""}
-          <button class="copy" type="button" data-copy="${esc(data.path)}" aria-label="Copy file location" title="Copy">${I.copy}</button></div>` : "")
-      + ((S.env || []).length ? `<p class="set-env">Settings from the environment: ${esc(S.env.join(", "))}${info("envvars")}</p>` : ""))],
-    [SNAPSHOT || !S.update ? "About" : "About and updates", aboutCard()],
-  ].filter(Boolean);
-  patchList($("set-body"), sections.map(([title, body], i) => ({key: title,       // each section updates on its own, controls in place
-    html: `<section class="set-sec" data-key="${title}" style="--i:${i}"><h3>${title}</h3>${body}</section>`})), true);
+/* What "Gone after" waits for in fact: two missed scans when the scans are further apart than the choice. */
+function goneNote(c) {
+  return c.every * 2 > goneMin() * 60 ? `Waits ${c.every / 30} min: two scans` : "";
 }
 
-/* ---------- backup and restore (Settings > Data): move names, groups, notes and history to another ClarityNet ----------
+/* A row a link led to (the internet chip, the rule that needs the check): a soft glow that comes and goes once. */
+function flashRow(what) {
+  if (what !== "internet" || !shownLayer) return;
+  const on = shownLayer.querySelector('[data-set="internet"][aria-pressed="true"]');
+  if (!on) return;
+  const row = on.closest(".set-row");
+  row.scrollIntoView({block: "nearest"});
+  row.classList.remove("flash");
+  row.getBoundingClientRect();                               // so a second click plays it again
+  row.classList.add("flash");
+  row.addEventListener("animationend", () => row.classList.remove("flash"), {once: true});
+  setTimeout(() => on.focus({preventScroll: true}), 80);
+}
+
+/* ---------- backup and restore (Settings > Data and backup): move names, groups, notes and history to another ClarityNet ----------
    Choosing a file shows what is in it first (the server checks it and changes nothing), then the owner picks how.
    restoreCard: {name, file, preview} while that card shows (the rows stay as they are, so a choice made in the card
    stays); restoreError: why the last file was refused, under the row until the next try. */
 const BACKUP_MOST = 5 * 1024 * 1024;
 const RESTORE_HINT = {add: "Names, groups and notes fill only empty ones. History is joined.",
                       replace: "The backup's networks and devices take the place of the ones here."};
-let restoreCard = null, restoreError = "", backupFrozen = "";
+let restoreCard = null, restoreError = "";
 
-const dataFrozen = html => restoreCard ? (backupFrozen = backupFrozen || html) : html;   // the whole Data section waits
 function backupRows() {
   return setRow("Download backup", "backup", '<button class="btn sm" type="button" data-bk="download">Download</button>', "Networks, names, groups, notes and history")
     + setRow("Restore from backup", "restore", restoreCard ? "" : '<button class="btn sm" type="button" data-bk="choose">Choose file</button>',
@@ -152,9 +571,8 @@ function restoreCardHTML() {
 function restoreOpen(card, error) {
   restoreCard = card;
   restoreError = error || "";
-  backupFrozen = "";
   renderSettings();
-  const to = $("set-body").querySelector(card ? '.bk-card [data-pick="add"]' : '[data-bk="choose"]');
+  const to = curPath() === "data" && shownLayer.querySelector(card ? '.bk-card [data-pick="add"]' : '[data-bk="choose"]');
   if (to) { to.closest(".bk-card, .set-row").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"}); to.focus({preventScroll: true}); }
 }
 
@@ -217,11 +635,7 @@ function backupAction(button) {
   else if (what === "go") runRestore(button);
 }
 
-/* What "Gone after" waits for in fact: two missed scans when the scans are further apart than the choice. */
-function goneNote(c) {
-  return c.every * 2 > goneMin() * 60 ? `Waits ${c.every / 30} min: two scans` : "";
-}
-
+/* ---------- events (one listener each, on the whole drawer) ---------- */
 $("settings").addEventListener("submit", event => {
   const id = event.target.id;
   const send = {"pw-form": savePassword, "pl-form": savePlace, "mq-form": saveMqtt, "tk-form": makeToken, "fv-form": saveFamily, "ts-form": confirmTwoStep, "ts-off": turnOffTwoStep,
@@ -232,7 +646,8 @@ $("settings").addEventListener("submit", event => {
 });
 $("settings").addEventListener("input", event => {
   const id = event.target.id;
-  if (id.startsWith("pl-")) {
+  if (isForm(curPath()) && event.target.closest("form")) formDirty = true;
+  if (id.startsWith("pl-") && id !== "pl-link") {
     authSay(event.target, "");
     if (id === "pl-server" || id === "pl-topic") placeSubscribe();
     if ($("pl-said")) { $("pl-said").className = "pl-said"; $("pl-said").textContent = ""; }   // a result says nothing about the new values
@@ -253,7 +668,107 @@ $("settings").addEventListener("change", event => {     // Enter or leaving the 
   if (event.target.id === "pl-link") saveLink(event.target);
   else if (event.target.dataset.time) saveTime(event.target);
 });
-authClicks($("set-body"));                 // Show / Hide on the password boxes
+authClicks($("settings"));                 // Show / Hide on the password boxes
+/* The drawer is a dialog: Tab goes round inside it (the page under it is inert too). */
+$("settings").addEventListener("keydown", event => {
+  if (event.key !== "Tab") return;
+  const items = [...$("settings").querySelectorAll("button, input, a[href], [tabindex='0']")].filter(el => !el.disabled && !el.closest("[inert]") && el.getClientRects().length && getComputedStyle(el).visibility !== "hidden");
+  const first = items[0], last = items[items.length - 1];
+  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+});
+/* Escape (controls.js): clear the network search, else up one level (a form with changes asks first), else close. */
+function settingsEscape(event) {
+  if (event.target.id === "nets-q" && event.target.value) { event.target.value = netQuery = ""; return renderNets(); }
+  backPage();
+}
+
+const NEW_NET_DONE = {ask: "New networks will ask about alerts", on: "New networks will send alerts", off: "New networks will stay quiet"};
+const CLEARED = {history: "Answer times cleared", sessions: "Online history and activity cleared",
+                 away: "Away devices forgotten", all: "Everything reset"};
+/* A row button that asks twice: its name says it, the rest of the row stays. */
+function sureRow(button, text) {
+  const b = button.querySelector("b"), was = b.textContent;
+  button.dataset.sure = "1";
+  b.textContent = text;
+  setTimeout(() => { if (button.isConnected && button.dataset.sure) { delete button.dataset.sure; b.textContent = was; } }, 3500);
+}
+$("settings").addEventListener("click", event => {
+  const copyBtn = event.target.closest("[data-copy]");
+  if (copyBtn) return copy(copyBtn.dataset.copy, copyBtn.dataset.said);
+  const go = event.target.closest("[data-go]");
+  if (go) return goTo(go.dataset.go, {rail: !!go.dataset.rail, flash: go.dataset.flash, filter: go.dataset.filter});
+  const set = event.target.closest("[data-set]");
+  if (set) {
+    const name = set.dataset.set, value = set.dataset.value;
+    if (name === "every") return change("/api/settings", {every: +value}, +value ? `Scanning every ${+value / 60} min` : "Background scan off");
+    if (name === "gone") return change("/api/settings", {gone: +value}, `Gone after ${+value} min missing`);
+    if (name === "keep") return change("/api/settings", {keep: +value}, `Away devices are kept ${+value} ${plural(+value, "day", "days")}`);
+    if (name === "internet") {
+      const label = (internetChoices(value).find(([v]) => v === value) || [])[1];
+      return change("/api/settings", {internet: value}, value ? `Internet check on: ${label}` : "Internet check off");
+    }
+    if (name === "new_net") return change("/api/settings", {new_net: value}, NEW_NET_DONE[value]);
+    if (name === "notify") return change("/api/settings", {notify: !cfg().notify}, cfg().notify ? "Desktop alerts off" : "Desktop alerts on");
+    if (name === "metrics") return change("/api/settings", {metrics: !cfg().metrics}, cfg().metrics ? "Prometheus metrics off" : "Prometheus metrics on");
+    if (name === "quiet" || name === "quietbreak" || name === "summary") return calmSwitch(name);
+    if (name === "theme") { setTheme(value, set); return renderSettings(); }
+    if (name === "startup") return change("/api/startup", {on: !S.startup}, S.startup ? "ClarityNet won't start at sign-in" : "ClarityNet will start at sign-in");
+    if (name === "quit") {
+      if (!set.dataset.sure) return sureRow(set, "Click again to quit");
+      return api("/api/quit", "POST", {}).catch(() => {}).finally(() => { closeSettings(); halted(); toast("ClarityNet stopped"); });
+    }
+    if (name === "makers") return $("get-makers").click();
+  }
+  const rule = event.target.closest("[data-rule]");
+  if (rule) {
+    const name = rule.dataset.rule, on = rule.getAttribute("aria-checked") !== "true", label = RULES.find(r => r[0] === name)[1];
+    return change("/api/settings", {rules: {[name]: on}}, `${on ? "Alert on" : "No alert"}: ${label.charAt(0).toLowerCase() + label.slice(1)}`);
+  }
+  const prio = event.target.closest("[data-pick], [data-tk]");
+  if (prio) {
+    const seg = prio.parentElement, before = (seg.querySelector('[aria-pressed="true"]') || {dataset: {}}).dataset.pick;
+    seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b === prio)));
+    if (isForm(curPath())) formDirty = true;
+    if (seg.dataset.field === "security" && before !== prio.dataset.pick) placeSecurity(before, prio.dataset.pick);
+    if (seg.dataset.field === "tls" && before !== prio.dataset.pick) mqttTls(before, prio.dataset.pick);
+    if (seg.dataset.field === "restore") $("bk-hint").textContent = RESTORE_HINT[prio.dataset.pick];
+    return;
+  }
+  const tok = event.target.closest("[data-tok]");
+  if (tok) return tokenAction(tok);
+  const two = event.target.closest("[data-two]");
+  if (two) return twoAction(two);
+  const fam = event.target.closest("[data-fam]");
+  if (fam) return familyAction(fam);
+  const mx = event.target.closest("[data-mx]");
+  if (mx) return metricsAction(mx);
+  const mq = event.target.closest("[data-mq]");
+  if (mq) return mqttAction(mq);
+  const bk = event.target.closest("[data-bk]");
+  if (bk) return backupAction(bk);
+  const pl = event.target.closest("[data-pl]");
+  if (pl) return placeAction(pl);
+  const sec = event.target.closest("[data-sec]"), end = event.target.closest("[data-end]");
+  if (sec) return securityAction(sec);
+  if (end) return endSession(end);
+  const button = event.target.closest("[data-clear]");
+  if (button) {
+    if (button.dataset.sure) change("/api/clear", {what: button.dataset.clear}, CLEARED[button.dataset.clear]);
+    else sure(button, "Click again");
+  }
+});
+$("gear").addEventListener("click", () => settingsOpen ? closeAsked() : openSettings());
+$("inet").addEventListener("click", () => openSettings("scanning", {flash: "internet"}));
+$("set-close").addEventListener("click", closeAsked);
+$("set-back").addEventListener("click", backPage);
+$("scrim").addEventListener("click", closeAsked);
+$("set-close").innerHTML = I.close;
+$("set-back").innerHTML = I.back;
+$("set-title").tabIndex = -1;
+/* Crossing 1100 px: the same page, now in one column or beside the rail. */
+wideMQ.addEventListener("change", () => { if (settingsOpen) paint("instant", curPath()); });
+
 
 /* Phones: a one-time tip to add ClarityNet to the home screen, with the steps for this phone's system. "Got it" (or
    installing it) answers it for good on this phone. Not in a saved report, nor once it runs from the home screen.
@@ -331,125 +846,14 @@ $("watch-offer").addEventListener("click", async event => {
   change("/api/settings", {every: 300}, done);
 });
 
-const NEW_NET_DONE = {ask: "New networks will ask about alerts", on: "New networks will send alerts", off: "New networks will stay quiet"};
-const CLEARED = {history: "Answer times cleared", sessions: "Online history and activity cleared",
-                 away: "Away devices forgotten", all: "Everything reset"};
-$("settings").addEventListener("click", event => {
-  const copyBtn = event.target.closest("[data-copy]");
-  if (copyBtn) return copy(copyBtn.dataset.copy, copyBtn.dataset.said);
-  const set = event.target.closest("[data-set]");
-  if (set) {
-    const name = set.dataset.set, value = set.dataset.value;
-    if (name === "every") return change("/api/settings", {every: +value}, +value ? `Scanning every ${+value / 60} min` : "Background scan off");
-    if (name === "gone") return change("/api/settings", {gone: +value}, `Gone after ${+value} min missing`);
-    if (name === "keep") return change("/api/settings", {keep: +value}, `Away devices are kept ${+value} ${plural(+value, "day", "days")}`);
-    if (name === "internet") {
-      const label = (internetChoices(value).find(([v]) => v === value) || [])[1];
-      return change("/api/settings", {internet: value}, value ? `Internet check on: ${label}` : "Internet check off");
-    }
-    if (name === "new_net") return change("/api/settings", {new_net: value}, NEW_NET_DONE[value]);
-    if (name === "nets") return showNetsPage(true);
-    if (name === "notify") return change("/api/settings", {notify: !cfg().notify}, cfg().notify ? "Desktop alerts off" : "Desktop alerts on");
-    if (name === "goinet") return flashInternet();
-    if (name === "metrics") { mxAsk = false; mxFrozen = ""; return change("/api/settings", {metrics: !cfg().metrics}, cfg().metrics ? "Prometheus metrics off" : "Prometheus metrics on"); }
-    if (name === "quiet" || name === "quietbreak" || name === "summary") return calmSwitch(name);
-    if (name === "theme") { setTheme(value, set); return renderSettings(); }
-    if (name === "startup") return change("/api/startup", {on: !S.startup}, S.startup ? "ClarityNet won't start at sign-in" : "ClarityNet will start at sign-in");
-    if (name === "quit") {
-      if (!set.dataset.sure) return sure(set, "Click again to quit");
-      return api("/api/quit", "POST", {}).catch(() => {}).finally(() => { closeSettings(); halted(); toast("ClarityNet stopped"); });
-    }
-    if (name === "makers") return $("get-makers").click();
-  }
-  const rule = event.target.closest("[data-rule]");
-  if (rule) {
-    const name = rule.dataset.rule, on = rule.getAttribute("aria-checked") !== "true", label = RULES.find(r => r[0] === name)[1];
-    return change("/api/settings", {rules: {[name]: on}}, `${on ? "Alert on" : "No alert"}: ${label.charAt(0).toLowerCase() + label.slice(1)}`);
-  }
-  const prio = event.target.closest("[data-pick], [data-tk]");
-  if (prio) {
-    const seg = prio.parentElement, before = (seg.querySelector('[aria-pressed="true"]') || {dataset: {}}).dataset.pick;
-    seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b === prio)));
-    if (seg.dataset.field === "security" && before !== prio.dataset.pick) placeSecurity(before, prio.dataset.pick);
-    if (seg.dataset.field === "tls" && before !== prio.dataset.pick) mqttTls(before, prio.dataset.pick);
-    if (seg.dataset.field === "restore") $("bk-hint").textContent = RESTORE_HINT[prio.dataset.pick];
-    return;
-  }
-  const tok = event.target.closest("[data-tok]");
-  if (tok) return tokenAction(tok);
-  const two = event.target.closest("[data-two]");
-  if (two) return twoAction(two);
-  const fam = event.target.closest("[data-fam]");
-  if (fam) return familyAction(fam);
-  const mx = event.target.closest("[data-mx]");
-  if (mx) return metricsAction(mx);
-  const mq = event.target.closest("[data-mq]");
-  if (mq) return mqttAction(mq);
-  const bk = event.target.closest("[data-bk]");
-  if (bk) return backupAction(bk);
-  const pl = event.target.closest("[data-pl]");
-  if (pl) return placeAction(pl);
-  const sec = event.target.closest("[data-sec]"), end = event.target.closest("[data-end]");
-  if (sec) return securityAction(sec);
-  if (end) return endSession(end);
-  const button = event.target.closest("[data-clear]");
-  if (button) {
-    if (button.dataset.sure) change("/api/clear", {what: button.dataset.clear}, CLEARED[button.dataset.clear]);
-    else sure(button, "Click again");
-  }
-});
-$("gear").addEventListener("click", () => settingsOpen ? closeSettings() : openSettings());
-/* The internet check row, lit up: from the chip on the radar, and from the internet alert rule that needs it. */
-function flashInternet() {
-  const on = $("set-body").querySelector('[data-set="internet"][aria-pressed="true"]');
-  if (!on) return;
-  const row = on.closest(".set-row");
-  row.scrollIntoView({block: "nearest"});
-  row.classList.remove("flash");
-  row.getBoundingClientRect();                               // so a second click plays it again
-  row.classList.add("flash");
-  row.addEventListener("animationend", () => row.classList.remove("flash"), {once: true});
-  setTimeout(() => on.focus({preventScroll: true}), 80);
-}
-$("inet").addEventListener("click", () => { openSettings(); flashInternet(); });
-$("set-close").addEventListener("click", closeSettings);
-$("set-back").addEventListener("click", () => showNetsPage(false));
-$("scrim").addEventListener("click", closeSettings);
-
 /* ---------- Settings > Networks: every network this computer joined, for hundreds of them ----------
    Search (past 8), All / Alerts on / Past, 50 rows at a time, and two clean-ups. Rows are keyed and patched
    in place; one listener on the page handles every row. Opening a network closes Settings and shows it. */
 const NET_PAGE = 50, OLD_DAYS = 30;
-let netPage = false, netQuery = "", netFilter = "all", netShow = NET_PAGE;
+let netQuery = "", netFilter = "all", netShow = NET_PAGE;
 const quietable = () => (S.networks || []).filter(n => !n.connected && n.alerts);
 const oldNetworks = () => (S.networks || []).filter(n => !n.connected && Date.now() / 1000 - (n.last_seen || 0) > OLD_DAYS * DAY);
-const netsFocus = () => !$("nets-find").hidden && finePointer ? $("nets-q") : $("set-back");
-
-/* Slide to the Networks page or back. `instant`: no slide (opening Settings straight on a page). */
-function showNetsPage(on, instant) {
-  const drawer = $("settings");
-  if (instant) {
-    drawer.classList.add("still");
-    requestAnimationFrame(() => requestAnimationFrame(() => drawer.classList.remove("still")));
-  }
-  netPage = on;
-  drawer.classList.toggle("on-nets", on);
-  $("set-body").inert = on;
-  $("nets-body").inert = !on;
-  $("set-back").hidden = !on;
-  setText($("set-title"), on ? "Networks" : "Settings");
-  if (on) {
-    netShow = NET_PAGE;
-    $("nets-q").value = netQuery;
-    renderNets();
-    $("nets-body").scrollTop = 0;
-  } else renderSettings();
-  if (instant) return;
-  setTimeout(() => {
-    const to = on ? netsFocus() : $("set-body").querySelector('[data-set="nets"]');
-    if (to) to.focus({preventScroll: true});
-  }, 60);
-}
+const netsFocus = () => !$("nets-find").hidden && finePointer ? $("nets-q") : $("set-title");
 
 function renderNets() {
   const nets = S.networks || [], many = nets.length > NET_MENU_ROWS, q = netQuery.trim().toLowerCase();
@@ -483,7 +887,6 @@ function renderNets() {
 }
 
 $("nets-find").insertAdjacentHTML("beforeend", I.search);
-$("set-back").innerHTML = I.back;
 $("nets-body").addEventListener("input", event => {
   if (event.target.id !== "nets-q") return;
   netQuery = event.target.value;

@@ -244,7 +244,7 @@ class Link:
 # ---- the service ----
 
 class Mqtt:
-    """Settings > Integrations > Home Assistant (MQTT), server mode. The broker settings live in the store
+    """Settings > Connected apps > Home Assistant (MQTT), server mode. The broker settings live in the store
     (settings["mqtt"], fields of store.MQTT), the password in secrets.json (alerts.Secrets, under the name "mqtt"). One
     thread keeps the connection: pings, reconnects with growing waits, and after each connect it sends again everything
     the broker should hold. Scans and the page never wait for it: sync() only notes the new facts. A device no longer

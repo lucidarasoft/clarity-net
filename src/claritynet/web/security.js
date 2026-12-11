@@ -1,14 +1,14 @@
 /* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
-/* ---------- Settings > Security and Integrations (server mode): password, two-step, family view, sessions, tokens, MQTT, metrics ---------- */
-/* Settings > Security (server mode): the password form, where the owner is signed in, access tokens and the activity
-   log (all fetched when Settings opens). tokenForm: the "New token" form is open; tokenMade: {name, token} just made. */
-let sessionRows = null, sessionsAll = false, pwOpen = false, securityFrozen = "";
-let tokenRows = null, tokenForm = false, tokenMade = null, activity = null, activityMore = false;
-/* Family view and two-step verification (security.js part below): famForm: the family password form is open ("on" or "change");
+/* ---------- Settings (server mode): Family view, Security and Connected apps, and their form pages ----------
+   Sessions, tokens and the activity log are fetched when their page opens. pwOpen: the password page is open;
+   tokenForm: the "New token" page; tokenMade: {name, token} just made, shown once; tokensAll: every token shown. */
+let sessionRows = null, pwOpen = false;
+let tokenRows = null, tokenForm = false, tokenMade = null, tokensAll = false, activity = null, activityMore = false;
+/* Family view and two-step verification: famForm: the family password page is open ("on" or "change");
    famMade: the password just set, shown once to share; twoSetup: {secret, uri} while the QR code shows; twoCodes: the
    recovery codes, shown once; twoOff: the "Turn off" form (it asks for the password); twoAsk: the password before the QR code. */
 let famForm = "", famMade = "", twoSetup = null, twoCodes = null, twoOff = false, twoAsk = false;
-const SESSIONS_SHOWN = 5;
+const SESSIONS_SHOWN = 5, TOKENS_SHOWN = 10, LOG_SHOWN = 5;
 
 /* Home Assistant's panel signs the owner in by itself: the password, for ClarityNet's own address, may not be set yet. */
 const noPassword = () => !!S.ingress && S.password === false;
@@ -30,25 +30,34 @@ function againSay(answer, id, other, go) {
   authSay(field, answer.error);
   field.focus();
 }
-/* Security: the password (Change opens a form in place), every signed-in device (this one first), access tokens and
-   the activity log. While a form is open (or a new token shows) the section is not redrawn, so what is typed, shown and
-   said in it stays. */
-const securityBusy = () => pwOpen || tokenForm || !!tokenMade || !!famForm || !!famMade || !!twoSetup || !!twoCodes || twoOff || twoAsk;
-function securityBody() {
-  if (securityBusy() && securityFrozen) return securityFrozen;
-  const rows = sessionRows || [], shown = sessionsAll ? rows : rows.slice(0, SESSIONS_SHOWN), more = rows.length - shown.length;
-  const unset = noPassword();
-  const html = setRow("Password", unset ? "hapassword" : "security", pwOpen ? "" : `<button class="btn sm" type="button" data-sec="change">${unset ? "Set" : "Change"}</button>`,
-                      unset ? (pwOpen ? "For ClarityNet's own address" : "Not set. Needed only outside Home Assistant")
-                      : pwOpen ? "Type your current password, then the new one" : "Changing it signs out other devices")
-    + (pwOpen ? passwordForm() : "")
-    + twoStepBlock() + familyBlock()
-    + setRow("Signed in", "sessions", "", sessionRows ? `${rows.length} ${plural(rows.length, "device", "devices")}` : "Looking…", "ss-head")
-    + (shown.length ? `<ul class="ss-list">${shown.map(sessionRow).join("")}</ul>` : "")
-    + (more > 0 ? `<button class="btn sm ss-more" type="button" data-sec="more">Show ${more} more</button>` : "")
-    + (rows.length > 1 ? '<div class="ss-acts"><button class="btn sm" type="button" data-sec="others">Sign out everywhere else</button></div>' : "")
-    + tokensBlock() + activityBlock();
-  return securityBusy() ? (securityFrozen = html) : html;
+/* Security: the password and two-step verification (each a page), the newest signed-in devices and the newest activity
+   (each with "See all": a page of its own). */
+const looking = '<p class="sg-wait">Looking…</p>';
+function securityPage() {
+  const t = S.two_step || {on: false, left: 0}, unset = noPassword(), rows = sessionRows || [], log = activity || [];
+  const left = t.left <= 2 ? `<b class="ts-low">${count(t.left, "recovery code", "recovery codes")} left</b>` : `${t.left} recovery codes left`;
+  return [
+    group("sign", "", goRow('data-sec="change"', "security/password", "Password",
+                            unset ? "Not set. Needed only outside Home Assistant" : "Changing it signs out other devices", unset ? '<span class="go-val">Set</span>' : "")
+      + goRow(`data-two="${t.on ? "off" : "begin"}"`, "security/two-step", "Two-step verification (2FA)", t.on ? `On · ${left}` : "Off. A code from an app after your password"), "security"),
+    group("signed", "Signed in", !sessionRows ? looking
+      : `<ul class="ss-list">${rows.slice(0, SESSIONS_SHOWN).map(sessionRow).join("")}</ul>`
+        + goRow('data-go="security/devices"', "security/devices", `All signed-in devices (${rows.length})`, "Sign out the ones you don't know"), "sessions"),
+    group("log", "Activity", !activity ? looking : !log.length ? '<p class="sg-wait">Nothing yet</p>'
+      : `<ul class="ss-list sl-list">${log.slice(0, LOG_SHOWN).map(activityRow).join("")}</ul>` + goRow('data-go="security/log"', "security/log", "All activity", "The last 90 days"), "securitylog"),
+  ];
+}
+function devicesPage() {
+  const rows = sessionRows || [];
+  return [group("all", "", !sessionRows ? looking : `<ul class="ss-list">${rows.map(sessionRow).join("")}</ul>`
+    + (rows.length > 1 ? '<div class="ss-acts"><button class="btn sm" type="button" data-sec="others">Sign out everywhere else</button></div>' : "")),
+    group("about", "", `<p class="sg-note">${count(rows.length, "device", "devices")} signed in${info("sessions")}</p>`, "", true)];
+}
+function logPage() {
+  const rows = activity || [];
+  return [group("all", "", !activity ? looking : !rows.length ? '<p class="sg-wait">Nothing yet</p>'
+    : `<ul class="ss-list sl-list">${rows.map(activityRow).join("")}</ul>`
+      + (activityMore ? '<button class="btn sm ss-more" type="button" data-sec="older">Show more</button>' : ""), "securitylog")];
 }
 
 /* ---------- access tokens: other programs read ClarityNet without the password ---------- */
@@ -56,12 +65,19 @@ const RIGHTS = [["read", "Read only"], ["change", "Read and change"]];
 const TOKEN_DAYS = [[30, "30 days"], [90, "90 days"], [365, "1 year"], [0, "Never"]];
 const fullDay = at => new Date(at * 1000).toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"});
 
-function tokensBlock() {
-  const rows = tokenRows || [], busy = tokenForm || tokenMade;
-  return setRow("Access tokens", "tokens", busy ? "" : '<button class="btn sm" type="button" data-tok="new">New token</button>',
-                !tokenRows ? "Looking…" : rows.length ? `${rows.length} ${plural(rows.length, "token", "tokens")}` : "For Home Assistant or your own scripts", "ss-head tk-head")
-    + (tokenMade && !tokenMade.metrics ? tokenMadeHTML() : tokenForm ? tokenFormHTML() : "")
-    + (rows.length ? `<ul class="ss-list">${rows.map(tokenRow).join("")}</ul>` : "");
+/* Connected apps: Home Assistant, Prometheus and access tokens (10, then "Show all"). */
+function appsPage() {
+  const m = S.mqtt, rows = tokenRows || [], shown = tokensAll ? rows : rows.slice(0, TOKENS_SHOWN);
+  const tokens = !tokenRows ? looking : !rows.length
+    ? emptyCard("No tokens yet", "Make one for Home Assistant or your own scripts.", '<button class="btn sm solid" type="button" data-tok="new" data-opens="apps/token">New token</button>')
+    : `<ul class="ss-list">${shown.map(tokenRow).join("")}</ul>`
+      + (rows.length > shown.length ? `<button class="btn sm ss-more" type="button" data-tok="all">Show all ${rows.length}</button>` : "")
+      + goRow('data-tok="new"', "apps/token", "New token", "For a program that reads ClarityNet", `<span class="go-ico">${PLUS}</span>`);
+  return [
+    m && group("ha", "Home Assistant", goRow('data-mq="open"', "apps/mqtt", "Home Assistant (MQTT)", mqttNote(m), m.on ? "" : '<span class="go-val">Set up</span>'), "mqtt"),
+    group("prom", "Prometheus", metricsRows(), "metrics"),
+    group("tokens", "Access tokens", tokens, "tokens"),
+  ];
 }
 
 function tokenRow(t) {
@@ -100,15 +116,6 @@ function tokenMadeHTML() {
   </div>`;
 }
 
-function tokenOpen(open) {
-  tokenForm = open;
-  tokenMade = null;
-  securityFrozen = "";
-  renderSettings();
-  const to = open ? $("tk-name") : $("set-body").querySelector('[data-tok="new"]');
-  if (to) { to.closest(".pl-form, .set-row").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"}); to.focus({preventScroll: true}); }
-}
-
 async function makeToken(form) {
   const name = $("tk-name"), go = form.querySelector(".tk-go");
   if (go.disabled) return;
@@ -123,10 +130,7 @@ async function makeToken(form) {
   tokenRows = answer.body.tokens;
   tokenForm = false;
   tokenMade = {name: tokenRows.find(t => t.id === answer.body.id).name, token: answer.body.token};
-  securityFrozen = "";
-  renderSettings();
-  const copyBtn = $("set-body").querySelector(".tk-code [data-copy]");
-  if (copyBtn) { copyBtn.closest(".tk-made").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"}); copyBtn.focus({preventScroll: true}); }
+  redrawForm(".tk-code [data-copy]");
   loadActivity();
 }
 
@@ -137,7 +141,7 @@ async function removeToken(button) {
     tokenRows = (await api("/api/tokens/remove", "POST", {id: button.dataset.id})).tokens;
     renderSettings();
     toast(`Removed ${row ? row.name : "the token"}. It works no more`, I.check);
-    const next = $("set-body").querySelector('[data-tok="remove"]') || $("set-body").querySelector('[data-tok="new"]');
+    const next = shownLayer.querySelector('[data-tok="remove"]') || shownLayer.querySelector('[data-tok="new"]');
     if (next) next.focus({preventScroll: true});
     loadActivity();
   } catch (err) { toast(err.fromScanner ? err.message : "ClarityNet doesn't answer"); }
@@ -145,8 +149,9 @@ async function removeToken(button) {
 
 function tokenAction(button) {
   const what = button.dataset.tok;
-  if (what === "new") tokenOpen(true);
-  else if (what === "cancel" || what === "done") tokenOpen(false);
+  if (what === "new") { tokenForm = true; tokenMade = null; goTo("apps/token"); }
+  else if (what === "all") { tokensAll = true; renderSettings(); }
+  else if (what === "cancel" || what === "done") leaveForm();
   else if (what === "remove") removeToken(button);
 }
 
@@ -159,52 +164,30 @@ function metricsAddress() {
   return (pageElsewhere() && there ? there.replace(/\/+$/, "") : location.origin) + "/metrics";
 }
 
-function integrationsBody() {
-  return mqttRows() + metricsRows();
-}
-
-/* "Make a token" asks for the password first (mxAsk); while that form is open the rows are not redrawn. */
-let mxAsk = false, mxFrozen = "";
+/* Prometheus: the switch, where it reads (to copy), and a token for it ("Make a token" opens its page). */
+let mxAsk = false;
 function metricsRows() {
-  if (mxAsk && mxFrozen) return mxFrozen;
   const on = !!cfg().metrics, url = metricsAddress(), made = (tokenRows || []).filter(t => t.name.startsWith("Prometheus"));
-  const last = made[0], note = !made.length ? "Read only, for Prometheus"
-    : `${last.name} · ${last.used ? "Used " + ago(last.used) : "Not used yet"}`;
-  const html = setRow("Prometheus metrics", "metrics", setSwitch("metrics", on, "Prometheus metrics"), on ? "Counts and answer times at /metrics" : "Off")
+  const last = made[0], note = !made.length ? "Read only, for Prometheus" : `${last.name} · ${last.used ? "Used " + ago(last.used) : "Not used yet"}`;
+  return setRow("Prometheus metrics", "", setSwitch("metrics", on, "Prometheus metrics"), on ? "Counts and answer times at /metrics" : "Off")
     + (on ? `<div class="set-path mx-url"><span title="${esc(url)}">${esc(url)}</span>`
       + `<button class="copy" type="button" data-copy="${esc(url)}" data-said="the address" aria-label="Copy the scrape address" title="Copy">${I.copy}</button></div>`
-      + (tokenMade && tokenMade.metrics ? tokenMadeHTML() : mxAsk ? metricsAskHTML()
-        : setRow("Access token", "", '<button class="btn sm" type="button" data-mx="token">Make a token</button>', tokenRows ? note : "Looking…")) : "");
-  return mxAsk ? (mxFrozen = html) : html;
+      + goRow('data-mx="token"', "apps/metrics-token", "Make a token", tokenRows ? note : "Looking…") : "");
 }
 
 function metricsAskHTML() {
-  return `<form class="pw-form mx-ask" id="mx-ask" novalidate aria-label="Make a token for Prometheus">
+  return `<p class="pg-lead">A read-only token for Prometheus, shown once.</p><form class="pw-form mx-ask" id="mx-ask" novalidate aria-label="Make a token for Prometheus">
     ${againHTML("mx-cur")}
     <div class="pw-acts"><button class="btn sm" type="button" data-mx="cancel">Cancel</button><button class="btn sm solid mx-go" type="submit">Make token</button></div>
   </form>`;
 }
 
-function mxShow(ask, to) {
-  mxAsk = ask;
-  mxFrozen = "";
-  renderSettings();
-  const el = to && $("set-body").querySelector(to);
-  if (el) { el.closest(".pw-form, .set-row").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"}); el.focus({preventScroll: true}); }
-}
-
 async function metricsAction(button) {
   const what = button.dataset.mx;
-  if (what === "done") {
-    tokenMade = null;
-    securityFrozen = "";
-    renderSettings();
-    const to = $("set-body").querySelector('[data-mx="token"]');
-    return to && to.focus({preventScroll: true});
-  }
-  if (what === "cancel") return mxShow(false, '[data-mx="token"]');
-  if (!noPassword()) return mxShow(true, "#mx-cur");
-  makeMetricsToken(button);
+  if (what === "done" || what === "cancel") return leaveForm('[data-opens="apps/metrics-token"]');
+  mxAsk = true;                 // its page asks for the password (none in Home Assistant's panel without one), then shows the token
+  tokenMade = null;
+  goTo("apps/metrics-token");
 }
 
 /* A read-only token named Prometheus (Prometheus 2 ...), shown once. `go`: the button that waits; the password box, if any, is in its form. */
@@ -222,11 +205,7 @@ async function makeMetricsToken(go) {
   tokenForm = false;
   tokenMade = {name, token: answer.body.token, metrics: true};
   mxAsk = false;
-  mxFrozen = "";
-  securityFrozen = "";
-  renderSettings();
-  const copyBtn = $("set-body").querySelector(".tk-code [data-copy]");
-  if (copyBtn) { copyBtn.closest(".tk-made").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"}); copyBtn.focus({preventScroll: true}); }
+  redrawForm(".tk-code [data-copy]");
   loadActivity();
 }
 
@@ -235,7 +214,7 @@ async function makeMetricsToken(go) {
    connection is, and Change opens the form, which also holds Turn off (it asks twice: Home Assistant then removes the
    entities). While the form is open the rows are not redrawn, so what is typed stays. */
 const MQTT_PORT = {plain: 1883, tls: 8883};
-let mqForm = false, mqFrozen = "";
+let mqForm = false;
 const mqttIcon = () => `<span class="pl-ico">${glyph(`<path d="M4 11.5L12 4.5l8 7M6.5 9.5v10h11v-10"/><circle cx="12" cy="14.5" r="1.6" fill="currentColor" stroke="none"/>`, 18, 1.7)}</span>`;
 
 function mqttNote(m) {
@@ -244,15 +223,6 @@ function mqttNote(m) {
   if (st.state === "error") return `<span class="mq-bad">${esc(st.text)}</span>`;
   if (st.state !== "connected") return "Connecting…";
   return `Connected · ${watched ? `${watched} watched ${plural(watched, "device", "devices")}` : "Watch a device to add it"}`;
-}
-
-function mqttRows() {
-  const m = S.mqtt;
-  if (!m) return "";
-  if (mqForm && mqFrozen) return mqFrozen;
-  const html = setRow("Home Assistant (MQTT)", "mqtt", mqForm ? "" : `<button class="btn sm" type="button" data-mq="open">${m.on ? "Change" : "Set up"}</button>`, mqttNote(m), "mq-head")
-    + (mqForm ? mqttFormHTML(m) : "");
-  return mqForm ? (mqFrozen = html) : html;
 }
 
 function mqttFormHTML(m) {
@@ -269,16 +239,6 @@ function mqttFormHTML(m) {
     <div class="pw-acts">${m.on ? '<button class="btn sm warn" type="button" data-mq="off">Turn off</button>' : ""}
       <button class="btn sm" type="button" data-mq="cancel">Cancel</button><button class="btn sm solid mq-go" type="submit">${m.on ? "Save" : "Save and turn on"}</button></div>
   </form>`;
-}
-
-function mqttOpen(open) {
-  mqForm = open;
-  mqFrozen = "";
-  renderSettings();
-  const to = open ? $("mq-host") : $("set-body").querySelector('[data-mq="open"]');
-  if (!to) return;
-  to.closest(".pl-form, .set-row").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"});
-  if (!open || finePointer) to.focus({preventScroll: true});
 }
 
 /* What the form holds, as /api/integrations takes it: the password only when typed (the page never has the saved one). */
@@ -336,7 +296,7 @@ async function saveMqtt(form) {
   const was = !!S.mqtt.on, answer = await mqttPost({action: "save", mqtt: Object.assign(mqttData(form), {on: true})}, go);
   if (!answer) return;
   S = answer;
-  mqttOpen(false);
+  leaveForm();
   render(true);
   toast(was ? "Saved" : "Home Assistant (MQTT) on. Watched devices show up there", I.check);
   loadActivity();
@@ -344,14 +304,15 @@ async function saveMqtt(form) {
 
 async function mqttAction(button) {
   const what = button.dataset.mq;
-  if (what === "open" || what === "cancel") return mqttOpen(what === "open");
+  if (what === "open") { mqForm = true; return goTo("apps/mqtt"); }
+  if (what === "cancel") return leaveForm();
   if (what === "test") return testMqtt(button);
   if (what !== "off") return;
   if (!button.dataset.sure) return sure(button, "Click again to turn off");
   const answer = await mqttPost({action: "save", mqtt: {on: false}}, button);
   if (!answer) return;
   S = answer;
-  mqttOpen(false);
+  leaveForm();
   render(true);
   toast("Home Assistant (MQTT) off. Its entities are removed", I.check);
   loadActivity();
@@ -409,13 +370,6 @@ function activityRow(e) {
     <div><b><span>${esc(say)}</span>${count}</b><small title="${esc(stamp(e.at))}">${esc(facts)}</small></div></li>`;
 }
 
-function activityBlock() {
-  const rows = activity || [];
-  return setRow("Activity", "securitylog", "", !activity ? "Looking…" : rows.length ? "Newest first" : "Nothing yet", "ss-head")
-    + (rows.length ? `<ul class="ss-list sl-list">${rows.map(activityRow).join("")}</ul>` : "")
-    + (activityMore ? '<button class="btn sm ss-more" type="button" data-sec="older">Show more</button>' : "");
-}
-
 /* The newest 20 again (after a change), or `older`: the next 20 under the ones shown. */
 async function loadActivity(older) {
   try {
@@ -450,13 +404,16 @@ function passwordForm() {
 
 /* ---------- two-step verification: a code from an authenticator app after the password ---------- */
 const groupKey = key => key.replace(/(.{4})/g, "$1 ").trim();     // JBSW Y3DP ...: easier to type by hand
-function twoStepBlock() {
-  const t = S.two_step || {on: false, left: 0}, busy = twoSetup || twoCodes || twoOff || twoAsk;
-  const left = t.left <= 2 ? `<b class="ts-low">${t.left} recovery ${plural(t.left, "code", "codes")} left</b>` : `${t.left} recovery codes left`;
-  const note = twoCodes ? "On" : t.on ? `On · ${left}${info("recovery")}` : twoSetup ? "Scan the code, then type what your app shows" : twoAsk ? "Type your password to go on" : "A code from an app after your password";
-  const button = busy ? "" : t.on ? '<button class="btn sm" type="button" data-two="off">Turn off</button>' : '<button class="btn sm" type="button" data-two="begin">Turn on</button>';
-  return setRow("Two-step verification", "twostep", button, note, "ts-head")
-    + (twoCodes ? recoveryHTML() : twoSetup ? twoSetupHTML() : twoOff ? twoOffHTML() : twoAsk ? twoAskHTML() : "");
+/* The two-step page, by step: the password first, then the QR code and the first code, then the recovery codes shown
+   once; or, when it is on, Turn off (with the password). */
+function twoStepPage() {
+  const t = S.two_step || {on: false, left: 0};
+  const lead = `<p class="pg-lead">After your password, ClarityNet asks for a 6-digit code from an app on your phone.${info("twostep")}</p>`;
+  if (twoCodes) return recoveryHTML();
+  if (twoSetup) return twoSetupHTML();
+  if (twoOff) return `<p class="pg-lead">Two-step verification is on. ${count(t.left, "recovery code", "recovery codes")} left.${info("recovery")}</p>`
+    + `<p class="pg-sub">Type your password to turn it off.</p>` + twoOffHTML();
+  return lead + (noPassword() ? "" : `<p class="pg-sub">Type your password to go on.</p>`) + twoAskHTML();
 }
 
 function twoSetupHTML() {
@@ -500,29 +457,19 @@ function twoAskHTML() {
   </form>`;
 }
 
-/* Open or close one of the cards; `to` gets the focus afterwards. */
-function twoShow(changes, to) {
-  if ("setup" in changes) twoSetup = changes.setup;
-  if ("codes" in changes) twoCodes = changes.codes;
-  if ("off" in changes) twoOff = changes.off;
-  if ("ask" in changes) twoAsk = changes.ask;
-  securityFrozen = "";
-  renderSettings();
-  const el = to && $("set-body").querySelector(to);
-  if (el) { el.closest(".pl-form, .pw-form, .set-row").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"}); el.focus({preventScroll: true}); }
-}
-
 async function twoAction(button) {
   const what = button.dataset.two;
-  if (what === "begin") return noPassword() ? beginTwoStep(button) : twoShow({ask: true}, "#ts-cur");
-  if (what === "off") return twoShow({off: true}, "#ts-pass");
-  if (what === "cancel") return twoShow({setup: null, off: false, ask: false}, '[data-two="begin"], [data-two="off"]');
+  if (what === "begin") {
+    twoAsk = true;
+    return goTo("security/two-step");
+  }
+  if (what === "off") { twoOff = true; return goTo("security/two-step"); }
+  if (what === "cancel" || what === "done") return leaveForm();
   if (what === "download") {
     const text = ["ClarityNet recovery codes", `For ${homeAddress()}`, `Made ${new Date().toLocaleString()}`, "",
       "Each code signs you in once, in place of a code from your app.", "", ...twoCodes.map((code, i) => `${i + 1}. ${code}`), ""].join("\r\n");
     return saveFile(new Blob([text], {type: "text/plain"}), "recovery-codes", "txt", true);
   }
-  if (what === "done") return twoShow({codes: null}, '[data-two="off"]');
 }
 
 /* The secret and its QR code (after the password, when there is one). `go`: the button that waits. */
@@ -533,7 +480,9 @@ async function beginTwoStep(go) {
   authBusy(go);
   if (answer.status === 401) return signedOut();
   if (!answer.ok) return $("ts-cur") ? againSay(answer, "ts-cur", $("ts-cur"), go) : toast(answer.error);
-  twoShow({setup: answer.body, ask: false}, "#ts-code");
+  twoSetup = answer.body;
+  twoAsk = false;
+  redrawForm("#ts-code");
 }
 
 async function confirmTwoStep(form) {
@@ -551,7 +500,9 @@ async function confirmTwoStep(form) {
     return field.select();
   }
   S.two_step = {on: true, left: answer.body.recovery.length};      // the next state says the same
-  twoShow({setup: null, codes: answer.body.recovery}, '.rc-made [data-copy]');
+  twoSetup = null;
+  twoCodes = answer.body.recovery;
+  redrawForm(".rc-made [data-copy]");
   toast("Two-step verification is on", I.check);
   loadActivity();
 }
@@ -570,7 +521,7 @@ async function turnOffTwoStep(form) {
     return pass.focus();
   }
   S.two_step = {on: false, left: 0};
-  twoShow({off: false}, '[data-two="begin"]');
+  leaveForm('[data-two="begin"]');
   toast("Two-step verification is off", I.check);
   loadActivity();
 }
@@ -583,13 +534,19 @@ function homeAddress() {
   return (pageElsewhere() && there ? there : location.origin).replace(/\/+$/, "");
 }
 
-function familyBlock() {
-  const on = !!S.family, busy = famForm || famMade, signed = (sessionRows || []).filter(r => r.role === "viewer").length;
-  const note = famMade ? "On" : famForm ? (on ? "A new one signs your family out" : "Your family signs in with this password")
-    : on ? (sessionRows ? `On · ${signed ? `${signed} family ${plural(signed, "device", "devices")} signed in` : "Nobody signed in yet"}` : "On") : "Off";
-  const buttons = busy ? "" : on ? '<span class="fv-acts"><button class="btn sm" type="button" data-fam="change">New password</button>'
-    + '<button class="btn sm" type="button" data-fam="off">Turn off</button></span>' : '<button class="btn sm" type="button" data-fam="on">Turn on</button>';
-  return setRow("Family view", "family", buttons, note, "fv-head") + (famMade ? familyShareHTML() : famForm ? familyFormHTML() : "");
+/* Family view: off, one card to turn it on; on, the password (a page), the address to share, and the family devices
+   signed in, each with Sign out. */
+function familyPage() {
+  if (!S.family) return [group("off", "", emptyCard("Family view is off", "Let others at home look, not change.",
+    '<button class="btn sm solid" type="button" data-fam="on" data-opens="family/password">Turn on</button>'), "family")];
+  const url = homeAddress(), fam = (sessionRows || []).filter(r => r.role === "viewer");
+  return [
+    group("fam", "", setRow("Family view", "family", '<button class="btn sm" type="button" data-fam="off">Turn off</button>', "On. They can look, not change")
+      + goRow('data-fam="change"', "family/password", "Family password", "A new one signs your family out")
+      + setRow("Address for family", "familyshare", `<button class="copy" type="button" data-copy="${esc(url)}" data-said="the address" aria-label="Copy the address" title="Copy">${I.copy}</button>`,
+               `<span class="fv-url">${esc(url)}</span>`)),
+    group("devs", "Family devices", !sessionRows ? looking : fam.length ? `<ul class="ss-list">${fam.map(sessionRow).join("")}</ul>` : '<p class="sg-wait">Nobody signed in yet</p>'),
+  ];
 }
 
 function familyFormHTML() {
@@ -618,20 +575,10 @@ function familyShareHTML() {
   </div>`;
 }
 
-function famShow(form, made, to) {
-  famForm = form;
-  famMade = made;
-  securityFrozen = "";
-  renderSettings();
-  if (form) authLength($("fv-pass"));
-  const el = to && $("set-body").querySelector(to);
-  if (el) { el.closest(".pl-form, .pw-form, .set-row").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"}); el.focus({preventScroll: true}); }
-}
-
 async function familyAction(button) {
   const what = button.dataset.fam;
-  if (what === "on" || what === "change") return famShow(what, "", "#fv-pass");
-  if (what === "cancel" || what === "done") return famShow("", "", S.family ? '[data-fam="change"]' : '[data-fam="on"]');
+  if (what === "on" || what === "change") { famForm = what; famMade = ""; return goTo("family/password"); }
+  if (what === "cancel" || what === "done") return leaveForm();
   if (what === "suggest") {
     try { authFill($("fv-pass"), $("fv-again"), (await api("/api/passphrase", "POST", {})).passphrase, $("fv-written")); }
     catch (err) { toast(err.fromScanner ? err.message : "ClarityNet doesn't answer"); }
@@ -643,8 +590,8 @@ async function familyAction(button) {
       S = await api("/api/viewer", "POST", {off: true});
       render(true);
       toast("Family view off. Family devices are signed out", I.check, 3600);
-      loadSecurity();
-      const on = $("set-body").querySelector('[data-fam="on"]');
+      loadSessions();
+      const on = shownLayer.querySelector('[data-fam="on"]');
       if (on) on.focus({preventScroll: true});
     } catch (err) { toast(err.fromScanner ? err.message : "ClarityNet doesn't answer"); }
   }
@@ -663,34 +610,30 @@ async function saveFamily(form) {
   if (answer.status === 401) return signedOut();
   if (!answer.ok) return againSay(answer, "fv-cur", pass, go);
   S = answer.body;
-  famShow("", pass.value, ".fv-made [data-copy]");
+  famForm = "";
+  famMade = pass.value;
+  redrawForm(".fv-made [data-copy]");
   render(true);
   toast(changing ? "New family password. Family devices are signed out" : "Family view on", I.check, 3600);
-  loadSecurity();
+  loadSessions();
 }
 
-async function loadSecurity() {
-  try {
-    const [sessions, tokens] = await Promise.all([api("/api/sessions", "POST", {}), api("/api/tokens", "POST", {})]);
-    sessionRows = sessions.sessions;
-    tokenRows = tokens.tokens;
-    renderSettings();
-  } catch (err) { /* signed out: the sign-in card shows; offline: the list waits for the next opening */ }
-  loadActivity();
+async function loadSessions() {
+  try { sessionRows = (await api("/api/sessions", "POST", {})).sessions; renderSettings(); }
+  catch (err) { /* signed out: the sign-in card shows; offline: the list waits for the next opening */ }
+}
+async function loadTokens() {
+  try { tokenRows = (await api("/api/tokens", "POST", {})).tokens; renderSettings(); }
+  catch (err) { /* as above */ }
 }
 
 async function securityAction(button) {
   const what = button.dataset.sec;
-  if (what === "change" || what === "cancel") {
-    pwOpen = what === "change";
-    securityFrozen = "";
-    renderSettings();
-    if (pwOpen) authLength($("pw-new"));
-    const to = pwOpen ? $("pw-cur") || $("pw-new") : $("set-body").querySelector('[data-sec="change"]');
-    if (to) to.focus();
-  } else if (what === "more") {
-    sessionsAll = true;
-    renderSettings();
+  if (what === "change") {
+    pwOpen = true;
+    goTo("security/password");
+  } else if (what === "cancel") {
+    leaveForm();
   } else if (what === "older") {
     loadActivity(true);
   } else if (what === "suggest") {
@@ -719,7 +662,7 @@ async function endSessions(body, done) {
     renderSettings();
     toast(done, I.check);
     loadActivity();
-    const next = $("set-body").querySelector("[data-end]");    // the button pressed is gone: the focus moves on, not to the page
+    const next = shownLayer && shownLayer.querySelector("[data-end]");    // the button pressed is gone: the focus moves on, not to the page
     if (next && (!document.activeElement || document.activeElement === document.body)) next.focus();
   } catch (err) { toast(err.fromScanner ? err.message : "ClarityNet doesn't answer"); }
 }
@@ -734,14 +677,11 @@ async function savePassword(form) {
   authBusy(go);
   if (answer.status === 401) return signedOut();
   if (answer.ok) {
-    pwOpen = false;
-    securityFrozen = "";
     if (!cur) S.password = true;
-    renderSettings();
+    leaveForm();
     toast(cur ? "Password changed. Other devices are signed out" : "Password set. ClarityNet's own address asks for it", I.check, 3600);
-    loadSecurity();
-    const change = $("set-body").querySelector('[data-sec="change"]');
-    return change && change.focus();
+    loadSessions();
+    return loadActivity();
   }
   const field = answer.field === "new" || !cur ? pass : cur;
   if (answer.wait) return authWait(field, go, answer.wait, "throttle");

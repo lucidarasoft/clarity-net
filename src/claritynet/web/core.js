@@ -87,10 +87,9 @@ const TIPS = {
   newnet: "ClarityNet keeps each network apart, known by its router. This network's devices, history and alerts stay with it. Choose if it may send alerts.",
   newnets: "What happens when this computer joins a network for the first time. Ask: a notice asks you. On: that network sends alerts. Off: it stays quiet. You can change each network later.",
   netbells: "A network with its bell on sends alerts: a new device joined, or a device you watch came or went. A network you only visit, like a cafe, can stay quiet.",
-  netmanage: "Every network this computer joined. Choose their port checks and alerts, rename them, or forget old ones.",
   portchecks: "Port checks find what each device offers, like a web page, file sharing or printing. They knock on a few well-known ports, slowly. Security software on other devices may still see this as a scan, so they are off on networks you only visit. Turn them on for networks you trust, like your home.",
   services: "What this device offers, found by a port check. On networks with Port checks on (Settings > Networks), devices are checked once a day. Check services checks this one device now, slowly, about 20 seconds. A web page you can open is a link.",
-  uptime: "How much of the time this device answered while ClarityNet was watching. Time ClarityNet was off counts as no data. A gap shorter than the Gone after time (Settings) is not an outage. Needs background scans.",
+  uptime: "How much of the time this device answered while ClarityNet was watching. Time ClarityNet was off counts as no data. A gap shorter than the Gone after time (Settings > Scanning) is not an outage. Needs background scans.",
   upcard: "Devices you marked Important, with how much of the last 7 days they were online. Green: online. Red: offline. Grey: no data.",
   moreports: "Looks at about 100 common doors, slowly, so the device doesn't think it is under attack. Takes about 2 minutes. Only check devices you own.",
   netquiet: "Turns alerts off for every network this computer is not on now. Scans and history go on as before.",
@@ -100,7 +99,7 @@ const TIPS = {
   missing: "Not seen in the last scan. Phones often sleep, so ClarityNet waits a little before it counts a device as gone.",
   gone: () => "How long a device must be missing before it counts as gone. Longer means fewer 'left' and 'back' events from sleeping phones."
     + (S && S.settings && S.settings.every * 2 > goneMin() * 60 ? ` With scans every ${S.settings.every / 60} min, it waits for two missed scans (${S.settings.every / 30} min).` : ""),
-  away: () => `Seen before, but not found in this scan. Listed for ${keepDays()} ${plural(keepDays(), "day", "days")} (Settings), or until you forget it. Short visits by devices nobody named go a day after they leave.`,
+  away: () => `Seen before, but not found in this scan. Listed for ${keepDays()} ${plural(keepDays(), "day", "days")} (Settings > Data and backup), or until you forget it. Short visits by devices nobody named go a day after they leave.`,
   keep: "How long devices that left stay in the list. Short visits by unnamed devices, like guests in a cafe, go after a day. Devices you named or set up are always kept.",
   views: "Devices, Insights and Activity. Keys 1, 2 and 3 switch between them.",
   new: "First seen after your first scan. Opening or naming it clears New. Mark it as known once you recognise it.",
@@ -117,19 +116,19 @@ const TIPS = {
   wake: "Sends a Wake-on-LAN signal. Works for wired computers that have it turned on.",
   router: "Your router's own page. It usually lists the names of all devices, even phones that hide them here.",
   alone: "Nothing else answered. On a guest network, the router often hides devices from each other.",
-  activity: () => `Devices joining, coming back and going away, as seen by the scans, newest first. Visitors coming and going close together fold into one line. Kept ${Math.max(8, keepDays())} days (Keep in Settings).`,
+  activity: () => `Devices joining, coming back and going away, as seen by the scans, newest first. Visitors coming and going close together fold into one line. Kept ${Math.max(8, keepDays())} days (Settings > Data and backup).`,
   fold: "Devices nobody named, grouped or marked as known, coming and going close together. Open the line to see each one.",
-  watch: "Tells you when this device comes online or goes away, on this page and wherever alerts go (Settings, Alerts). With Background scan on, this works even when the page is closed.",
+  watch: "Tells you when this device comes online or goes away, on this page and wherever alerts go (Settings > Alerts). With Background scan on, this works even when the page is closed.",
   note: "Your own note, for example where the device is. Saved on this computer only.",
-  insights: "Built from this app's scans, for this network only. Turn on Background scan in Settings to keep the charts full, even with this page closed.",
+  insights: "Built from this app's scans, for this network only. Turn on Background scan in Settings > Scanning to keep the charts full, even with this page closed.",
   watched: "ClarityNet sees a network only while this computer is on it. Time away is left out of the averages and shows hatched in the chart.",
-  presence: "When the device was online, from this app's scans. A gap means it was missing longer than Gone after (Settings), or ClarityNet was not scanning.",
+  presence: "When the device was online, from this app's scans. A gap means it was missing longer than Gone after (Settings > Scanning), or ClarityNet was not scanning.",
   ping: "Checks the device three times, right now. Each box is one try and how long the answer took. A shorter bar is faster. \"port\" means it ignored the ping but answered on a network port.",
   group: "Put devices in groups, like rooms or people. Then filter the list by group.",
   ssh: "The command to log in to this device from a terminal. The button copies it.",
   link: "Only the router knows for sure how each device connects. This computer is detected. Others are a guess (phones use Wi-Fi), and you can set it in Your settings. Icons show only when your network has both.",
   keepwatch: () => "Scans every 5 minutes in the background" + (S && S.startup != null ? " and starts ClarityNet quietly when you sign in" : "")
-    + ". Alerts, online history and insights then keep working with this page closed. Change it any time in Settings.",
+    + ". Alerts, online history and insights then keep working with this page closed. Change it any time in Settings > Scanning.",
   background: "Keeps scanning while ClarityNet runs, even with this page closed. Needed for online history, insights and alerts.",
   internet: "Online or Offline comes from your computer's own internet check, so nothing extra is sent.\n"
     + "When on, ClarityNet also pings one address with each scan to show how fast the internet answers. "
@@ -174,7 +173,7 @@ const TIPS = {
     + "to mark it known (each button works once, within a day). Several new devices: Open shows them all.",
   alertlink: "Alerts link here. Use an address your phone can open. Leave it empty to use the first address ClarityNet shows.",
   startup: "Starts ClarityNet quietly when you sign in to this computer (Windows, macOS or Linux), without opening the page. To see the page later, start ClarityNet again: it opens the one already running.",
-  quit: "Stops the ClarityNet program. Scanning, the activity log and alerts stop until you start it again.",
+  quit: "To stop the program, use Quit ClarityNet at the bottom of Settings. Scanning, the activity log and alerts then stop until you start it again.",
   envvars: "Some settings were given when ClarityNet started (environment variables). Change them where ClarityNet is started, for example in your Docker compose file or the Home Assistant add-on's Configuration tab.",
   server: "ClarityNet runs on this computer all day and you open it from other devices. Programs that act on this computer's own screen are hidden.",
   addresses: "Open one of these on any phone or computer at home. They work only on your home network.",
@@ -191,6 +190,7 @@ const TIPS = {
     + "Running out? Turn two-step verification off and on again for 10 new ones.",
   sessions: "Each phone or browser that is signed in. Sign out any you don't know.",
   securitylog: "Sign-ins and security changes from the last 90 days. If you see one you don't know, change your password.",
+  apps: "Other programs that read ClarityNet: Home Assistant, Prometheus or your own scripts. Each gets its own token, and you can remove it at any time.",
   tokens: "Let other programs like Home Assistant read ClarityNet without your password. Remove a token to stop that program.",
   tokenrights: "Read only: the program reads devices and events. Read and change: it can also scan, rename devices and change settings. A token can never change the password, see sign-ins or make tokens.",
   tokenhow: "For example: curl -H \"Authorization: Bearer cn_...\" http://<server>:8765/api/v1/devices. The server guide (docs/api.md) has more.",
@@ -233,7 +233,7 @@ const TIPS = {
     + "ClarityNet follows your system when it says the connection is limited.",
   about: () => SNAPSHOT ? "A saved report. Run ClarityNet to scan again."
     : S && S.server ? "Results stay on the server. ClarityNet keeps running there all day, with or without this page open."
-    : "Results stay on this computer. ClarityNet keeps running after you close this page. To stop it, use Quit in Settings.",
+    : "Results stay on this computer. ClarityNet keeps running after you close this page. To stop it, use Quit ClarityNet in Settings.",
 };
 const info = key => `<button class="info" type="button" data-tip="${key}" aria-label="More information" aria-expanded="false">i</button>`;
 const fillInfo = root => root.querySelectorAll("span[data-info]").forEach(el => { el.outerHTML = info(el.dataset.info); });
@@ -254,8 +254,8 @@ const viewer = () => !!(S && S.role === "viewer");
 const readOnly = () => !!SNAPSHOT || viewer();
 const alertsAny = () => (!!cfg().notify && !(S && S.server)) || !!(S && S.alerts && S.alerts.places.length);   // desktop notices or a place
 /* What a toast adds when an alert would reach nobody yet: there is nowhere to send it, or its rule (Tell me when) is off. */
-const alertHint = rule => !alertsAny() ? (S.server ? ". Add a place for alerts in Settings" : ". Turn on alerts in Settings")
-  : S.alerts && S.alerts.rules && S.alerts.rules[rule] === false ? ". Its alert is off in Settings" : "";
+const alertHint = rule => !alertsAny() ? (S.server ? ". Add a place for alerts in Settings > Alerts" : ". Turn on alerts in Settings > Alerts")
+  : S.alerts && S.alerts.rules && S.alerts.rules[rule] === false ? ". Its alert is off in Settings > Alerts" : "";
 let theme = keep.get("theme", "auto");
 let filter = "all", query = "", order = keep.get("sort", "status"), groupSel = "";
 let mixedLinks = false;                // show Wi-Fi / cable icons only when the network has both
@@ -326,6 +326,7 @@ function halted() {
 function signedOut() {
   if (locked) return;
   locked = true;
+  const page = settingsOpen && !flat() ? curPath() : null;        // Settings opens there again once signed in
   closeSettings();
   closeMenu();
   closeWho();
@@ -343,6 +344,7 @@ function signedOut() {
     wrap.inert = false;
     locked = false;
     stateTag = "";                     // the next answer is drawn in full
+    if (page !== null) linkedSettings = page;
     poll();
     toast("Signed in", I.check);
   });

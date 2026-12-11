@@ -9,7 +9,17 @@ let linkedDevice = SNAPSHOT ? "" : deviceHash();
 /* An alert about several new devices links to /#filter=new: the list opens on New, where "Mark all known" is. */
 const newHash = () => location.hash === "#filter=new";
 if (!SNAPSHOT && newHash()) { filter = "new"; view = "devices"; }
+/* /#settings/<page> opens Settings on that page once the first state is in (after sign-in, where that is needed). The
+   address first becomes the plain page, so Back from Settings never leaves ClarityNet. */
+let linkedSettings = SNAPSHOT ? null : settingsHash();
+if (linkedSettings !== null) history.replaceState(null, "", location.pathname + location.search);
 if (!SNAPSHOT) addEventListener("hashchange", () => {
+  const page = settingsHash();
+  if (page !== null) {                 // Settings' own history entries are shown by popstate (settings.js); a typed link opens it
+    if (history.state && history.state.settings) return;
+    history.replaceState(null, "", location.pathname + location.search);
+    return S ? openSettings(page) : (linkedSettings = page);
+  }
   const key = deviceHash();
   if (key && shownAt !== null) openDevice(key); else if (key) linkedDevice = key;
   else if (newHash()) { filter = "new"; showView("devices"); render(true); history.replaceState(null, "", location.pathname); }
@@ -20,7 +30,7 @@ function showView(next, focus) {
   const changed = next !== view;
   view = next;
   keep.set("view", view);
-  if (!SNAPSHOT) history.replaceState(null, "", view === "devices" ? location.pathname : "#" + view);
+  if (!SNAPSHOT && !settingsOpen) history.replaceState(null, "", view === "devices" ? location.pathname : "#" + view);
   for (const name of VIEWS) {
     const tab = document.querySelector(`[data-view="${name}"]`), panel = $("view-" + name);
     tab.setAttribute("aria-selected", String(name === view));

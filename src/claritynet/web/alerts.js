@@ -1,23 +1,30 @@
 /* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
 /* ---------- Settings > Alerts: where alerts go, the place forms, Tell me when, quiet times ---------- */
-/* Alerts, all in one place: where they go (this computer's desktop notices, and the places the owner adds), the address
-   their links open, and, while any alerts are on, what new networks do and which networks alert. */
-function alertRows(c) {
-  if (placeForm && alertsFrozen) return alertsFrozen;
-  const a = S.alerts || {}, places = a.places || [], nets = S.networks || [], on = nets.filter(n => n.alerts).length, busy = placeForm || placeAdding;
-  const html = setRow("Send alerts to", "places", busy ? "" : `<button class="btn sm" type="button" data-pl="add">Add${I.next}</button>`,
-                      places.length || (c.notify && !S.server) ? "" : "Nowhere yet: add your phone")
-    + `<ul class="pl-list">${S.server ? "" : desktopRow(c)}${places.map(p => placeForm && placeForm.id === p.id ? `<li>${placeFormHTML(p)}</li>` : placeRow(p)).join("")}</ul>`
-    + (placeAdding ? addChoice() : placeForm && !placeForm.id ? placeFormHTML(null) : "")
-    + (places.length ? linkRow(a) : "")
-    + (alertsAny() ? rulesHTML(c) + calmRows(c) : "")
-    + (alertsAny() ? setRow("New networks", "newnets", choice("new_net", [["ask", "Ask"], ["on", "On"], ["off", "Off"]], c.new_net || "ask"), S.server ? "When ClarityNet joins one" : "When this computer joins one", "set-dep")
-      + (nets.length > 1 ? setRow("Networks that alert", "netbells", `<button class="btn sm" type="button" data-set="nets">Choose${I.next}</button>`, `${on} of ${nets.length}`, "set-dep") : "") : "");
-  return placeForm ? (alertsFrozen = html) : html;
+/* Alerts, all in one place: where they go (this computer's desktop notices, the places the owner adds, and the address
+   their links open), and, while any alerts go somewhere, what they tell, when, and from which networks. With nowhere
+   to send them yet, the kinds of place show at once, so the first one is one tap away. */
+const PLUS = glyph(`<path d="M12 5.5v13M5.5 12h13"/>`, 18, 1.8);
+function alertsPage() {
+  const c = cfg(), a = S.alerts || {}, places = a.places || [], nets = S.networks || [], on = nets.filter(n => n.alerts).length;
+  const empty = !places.length && (S.server || !c.notify);
+  const to = `<ul class="pl-list">${S.server ? "" : desktopRow(c)}${places.map(placeRow).join("")}</ul>`
+    + (empty ? emptyCard("No alerts yet", S.server ? "Add your phone to know when a new device joins." : "Turn on This computer, or add your phone to know when a new device joins.") + addChoice()
+       : goRow('data-go="alerts/add"', "alerts/add", "Add a place", "Phone, chat, email or webhook", `<span class="go-ico">${PLUS}</span>`))
+    + (places.length ? linkRow(a) : "");
+  const any = alertsAny();
+  return [
+    group("to", "Send alerts to", to, "places"),
+    any && group("when", "Tell me when", rulesHTML(c), "rules"),
+    any && group("calm", "Quiet times", calmRows(c)),
+    any && group("nets", "Which networks",
+      setRow("New networks", "newnets", choice("new_net", [["ask", "Ask"], ["on", "On"], ["off", "Off"]], c.new_net || "ask"), S.server ? "When ClarityNet joins one" : "When this computer joins one")
+      + (nets.length > 1 ? goRow('data-go="networks" data-filter="on"', "networks", "Networks that alert", `${on} of ${nets.length}`) : "")),
+  ];
 }
+const placeOf = id => ((S.alerts || {}).places || []).find(p => p.id === id);
 
-/* ---------- alert places: one row each, an inline form to add, edit, test or remove one ---------- */
-let placeForm = null, placeAdding = false, alertsFrozen = "", placeClear = new Set();
+/* ---------- alert places: one row each (a tap opens its page: edit, test or remove), and the page to add one ---------- */
+let placeForm = null, placeClear = new Set();
 /* Each kind of place: its name, a short note for the Add list, an example name, whether its form has a "How to get
    this" tip (TIPS key = the kind), and its fields: [field, label, options]. Options: `secret` (kept on the server, shown
    as ••••abcd), `saved` (a secret address, shown with its site), `need` (what to say when it is left empty), `seg`
@@ -77,7 +84,7 @@ const placeTitle = p => p.name || PLACE_KINDS[p.kind].name;
 const savedText = (p, field, o) => !p ? "" : o.saved ? `${p.site}/${p[field]}` : o.secret ? p[field] || "" : "";
 
 function desktopRow(c) {
-  return `<li class="pl-row" data-key="desktop">${placeIcon("desktop")}<div><b>This computer${info("alerts")}</b><small>Desktop notices</small></div>${setSwitch("notify", c.notify)}</li>`;
+  return `<li class="pl-row pl-here" data-key="desktop">${placeIcon("desktop")}<div><b>This computer${info("alerts")}</b><small>Desktop notices</small></div>${setSwitch("notify", c.notify)}</li>`;
 }
 
 /* Where it sends (the address for email), whether it takes only important alerts, and the last send: when it worked,
@@ -91,16 +98,15 @@ function placeLast(p) {
 }
 
 function placeRow(p) {
-  return `<li class="pl-row" data-key="${esc(p.id)}">${placeIcon(p.kind)}<div><b><span>${esc(placeTitle(p))}</span></b>${placeLast(p)}</div>
-    <button class="btn sm" type="button" data-pl="edit" data-id="${esc(p.id)}" aria-label="Edit ${esc(placeTitle(p))}">Edit</button></li>`;
+  return `<li data-key="${esc(p.id)}"><button class="pl-row set-go" type="button" data-pl="edit" data-id="${esc(p.id)}" data-opens="alerts/place">${placeIcon(p.kind)}`
+    + `<div><b><span>${esc(placeTitle(p))}</span></b>${placeLast(p)}</div>${I.next}</button></li>`;
 }
 
-/* The Add list: every kind, in three short groups. */
+/* The Add list: every kind, in three short groups. A pick opens its form. */
 function addChoice() {
   const groups = ["Phone", "Chat", "Other"].map(group => `<p class="pl-group">${group}</p>` + Object.entries(PLACE_KINDS).filter(([, k]) => k.group === group)
     .map(([kind, k]) => `<button class="pl-pick" type="button" data-pl="new" data-kind="${kind}">${placeIcon(kind)}<span><b>${k.name}</b><small>${k.note}</small></span>${I.next}</button>`).join(""));
-  return `<div class="pl-add" role="group" aria-label="Add a place for alerts">${groups.join("")}
-    <button class="btn sm pl-cancel" type="button" data-pl="cancel">Cancel</button></div>`;
+  return `<div class="pl-add" role="group" aria-label="Add a place for alerts">${groups.join("")}</div>`;
 }
 
 /* A text box of the place form, with its label and error line. `secret`: a saved value shows only as ••••abcd and is
@@ -138,7 +144,7 @@ function placeFormHTML(p) {
   }).join("");
   const prio = PRIORITY[kind] ? placeSeg("priority", "Priority", kind === "ntfy" ? "ntfyprio" : "placeprio", PRIORITY[kind], p ? p.priority : PRIORITY_USUAL[kind], true) : "";
   return `<form class="pl-form" id="pl-form" novalidate aria-label="${title}" data-kind="${kind}">
-    <div class="pl-head">${placeIcon(kind)}<b>${title}</b>${K.how ? `<span class="pl-howto">How to get this${info(kind)}</span>` : ""}</div>
+    <div class="pl-head">${placeIcon(kind)}<b>${p ? esc(placeTitle(p)) : K.name}</b>${K.how ? `<span class="pl-howto">How to get this${info(kind)}</span>` : ""}</div>
     ${placeField("pl-name", "Name", p ? p.name : "", {placeholder: K.example, max: 40})}
     ${fields}${prio}${kind === "ntfy" ? `<div class="pl-sub" id="pl-sub"></div>` + (S.server ? `<p class="pl-note">Buttons: Open, It's mine${info("alertactions")}</p>` : "") : ""}
     ${placeSeg("send", "Send", "send", [["all", "All alerts"], ["important", "Only important"]], p ? p.send || "all" : "all")}
@@ -202,29 +208,12 @@ function placeProblem(form) {
   return null;
 }
 
+/* Open the form page for a new place of `kind`, or for place `id`. From the kind list, the form takes its place. */
 function openPlaceForm(kind, id) {
-  placeAdding = false;
   placeClear = new Set();
   placeForm = {kind, id: id || "", topic: id ? "" : randomTopic()};
-  alertsFrozen = "";
-  renderSettings();
-  placeSubscribe();
-  const first = $(id ? "pl-name" : kind === "ntfy" ? "pl-topic" : "pl-" + PLACE_KINDS[kind].fields[0][0]);
-  if (first) {
-    first.closest(".pl-form").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"});
-    if (finePointer) first.focus({preventScroll: true});
-  }
-}
-
-function closePlaceForm(focusId) {
-  placeForm = null;
-  placeAdding = false;
-  alertsFrozen = "";
-  renderSettings();
-  const to = (focusId && $("set-body").querySelector(`[data-pl="edit"][data-id="${CSS.escape(focusId)}"]`)) || $("set-body").querySelector('[data-pl="add"]');
-  if (!to) return;
-  to.closest(".pl-row, .set-row").scrollIntoView({block: "nearest"});     // the form was taller: keep the place in view
-  to.focus({preventScroll: true});
+  pendingFocus = "#" + (id ? "pl-name" : kind === "ntfy" ? "pl-topic" : "pl-" + PLACE_KINDS[kind].fields[0][0]);
+  goTo("alerts/place", {replaceTop: curPath() === "alerts/add"});
 }
 
 /* Send what the form holds; 400 names the box that is wrong. Returns the answer, or null after showing a problem. */
@@ -263,7 +252,7 @@ async function savePlace(form) {
   if (!answer) return;
   const id = placeForm.id || ((answer.alerts || {}).places || []).slice(-1).map(p => p.id)[0];
   S = answer;
-  closePlaceForm(id);
+  leaveForm(`[data-pl="edit"][data-id="${CSS.escape(id)}"]`);
   render(true);
   toast(adding ? `${PLACE_KINDS[form.dataset.kind].name} added. Alerts go there now` : "Saved", I.check);
 }
@@ -273,23 +262,22 @@ async function removePlace(button) {
   const answer = await placePost({action: "remove", id: button.dataset.id}, button);
   if (!answer) return;
   S = answer;
-  closePlaceForm();
+  leaveForm('[data-opens="alerts/add"]');
   render(true);
   toast("Removed", I.check);
 }
 
 function placeAction(button) {
   const what = button.dataset.pl;
-  if (what === "add") { placeAdding = true; renderSettings(); const pick = $("set-body").querySelector(".pl-pick"); if (pick) pick.focus(); }
-  else if (what === "new") openPlaceForm(button.dataset.kind);
-  else if (what === "edit") { const p = ((S.alerts || {}).places || []).find(x => x.id === button.dataset.id); if (p) openPlaceForm(p.kind, p.id); }
-  else if (what === "cancel") closePlaceForm(placeForm && placeForm.id);
+  if (what === "new") openPlaceForm(button.dataset.kind);
+  else if (what === "edit") { const p = placeOf(button.dataset.id); if (p) openPlaceForm(p.kind, p.id); }
+  else if (what === "cancel") leaveForm();
   else if (what === "test") testPlace(button);
   else if (what === "remove") removePlace(button);
   else if (what === "clear") {
     const id = button.dataset.field;
     if (placeClear.has(id)) placeClear.delete(id); else placeClear.add(id);
-    const p = ((S.alerts || {}).places || []).find(x => x.id === placeForm.id), [field, , o] = PLACE_KINDS[placeForm.kind].fields.find(f => "pl-" + f[0] === id);
+    const p = placeOf(placeForm.id), [field, , o] = PLACE_KINDS[placeForm.kind].fields.find(f => "pl-" + f[0] === id);
     $(id + "-hint").innerHTML = placeClear.has(id) ? `Removed at Save. <button class="a-link" type="button" data-pl="clear" data-field="${id}">Keep it</button>`
       : `Saved ${esc(savedText(p, field, o))}. Leave empty to keep it. <button class="a-link" type="button" data-pl="clear" data-field="${id}">Remove</button>`;
     $(id + "-hint").querySelector("button").focus();
@@ -306,12 +294,12 @@ function rulesHTML(c) {
   const on = (S.alerts || {}).rules || {}, marked = (S.devices || []).filter(d => d.important).length;
   const rows = RULES.filter(([name]) => (name !== "signin" || S.server) && (name !== "update" || S.update)).map(([name, label, tip]) => {
     const needs = name === "internet" && !c.internet;
-    const note = needs ? `<small>Needs the internet check · <button class="a-link" type="button" data-set="goinet">Turn it on</button></small>`
+    const note = needs ? `<small>Needs the internet check · <button class="a-link" type="button" data-go="scanning" data-flash="internet" data-opens="scanning">Turn it on</button></small>`
       : name === "important" ? `<small>${marked ? `${marked} ${plural(marked, "device", "devices")} marked` : "Mark one in its details"}</small>` : "";
     return `<li class="rl-row${needs ? " rl-off" : ""}" data-key="${name}"><div><span>${label}${info(tip)}</span>${note}</div>
       <button class="switch" type="button" role="switch" data-rule="${name}" aria-checked="${!!on[name] && !needs}" aria-label="${label}"${needs ? " disabled" : ""}><span class="track"><span class="thumb"></span></span></button></li>`;
   });
-  return `<div class="set-row rl-head"><div><b>Tell me when${info("rules")}</b></div></div><ul class="rl-list">${rows.join("")}</ul>`;
+  return `<ul class="rl-list">${rows.join("")}</ul>`;
 }
 
 /* When alerts go out: quiet hours (two times, and whether new devices still alert), the daily summary (one time) and
@@ -323,7 +311,7 @@ const timeBox = (name, field, label, value) => `<label class="cm-time"><span>${l
   value="${esc(value)}" required aria-describedby="cm-${name}-err" aria-label="${label === "At" ? "Daily summary time" : `Quiet hours ${label.toLowerCase()}`}"></label>`;
 function calmRows(c) {
   const q = quietOf(c), s = summaryOf(c);
-  return setRow("Quiet hours", "quiethours", setSwitch("quiet", q.on, "Quiet hours"), q.on ? `${hm(q.from)} to ${hm(q.to)}` : "Alerts come at any time", "cm-head")
+  return setRow("Quiet hours", "quiethours", setSwitch("quiet", q.on, "Quiet hours"), q.on ? `${hm(q.from)} to ${hm(q.to)}` : "Alerts come at any time")
     + (q.on ? `<div class="set-row set-dep cm-times">${timeBox("quiet", "from", "From", q.from)}${timeBox("quiet", "to", "To", q.to)}
         <p class="a-err cm-err" id="cm-quiet-err" aria-live="polite"></p></div>`
       + setRow("New devices still alert", "quietbreak", setSwitch("quietbreak", q.new_break, "New devices still alert"), "", "set-dep") : "")

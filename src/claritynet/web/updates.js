@@ -164,7 +164,7 @@ function updClick(event) {
   if (what === "seen") return change("/api/update", {action: "seen"});
   if (what === "details") return copyDetails();
   if (what === "check") return checkNow();
-  if (what === "how") return openSettings();
+  if (what === "how") return openSettings("about");
   if (what === "auto") return change("/api/settings", {updates: !u.auto}, u.auto ? "Automatic updates off" : "Automatic updates on");
   if (what === "cancel") return change("/api/update", {action: "cancel"}, "Download stopped");
   if (what === "download") return change("/api/update", {action: "download"}, `Downloading ClarityNet ${L ? L.version : ""}`).then(poll);
@@ -175,7 +175,7 @@ function updClick(event) {
   }
 }
 $("watch-offer").addEventListener("click", updClick);
-$("set-body").addEventListener("click", updClick);
+$("settings").addEventListener("click", updClick);
 
 /* ---------- the installing card, and coming back on the new version ---------- */
 function runHTML(version) {

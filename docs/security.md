@@ -72,7 +72,7 @@ Result: **Pass**, **Fixed** (a gap the first pass found, closed for 1.1) or **N/
 | Checked on the server; only a hash stored | Pass | SHA-256 in `sessions.json` |
 | A new session ID at sign-in | Pass | |
 | Idle and absolute time-outs, on the server | Pass | See above |
-| Sign-out ends the session on the server, and is easy to find | Pass | Settings > Security (and Settings > Family view for a family session) |
+| Sign-out ends the session on the server, and is easy to find | Pass | Settings > Security (and Settings > Sign out for a family session) |
 | Other sessions end after a password change; the option after other sign-in changes | Pass | Password: every other device is signed out (also after `--set-password`). Two-step on or off: **Sign out everywhere else** |
 | See and end active sessions | Pass | Settings > Security |
 | Ask for the password again before changes to how anyone signs in | Fixed | Now also for a new access token, a family password and turning two-step on (before: only a password change and two-step off). Ending sessions and turning family view off only take access away, so they don't ask. In Home Assistant's panel with no password set yet there is none to ask |

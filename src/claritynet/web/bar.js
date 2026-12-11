@@ -25,7 +25,7 @@ function bar() {
   setText($("m-status"), text);              // phones show the status in the summary, not the bar
   $("status").classList.toggle("stopped", stopped);
   $("m-status").classList.toggle("stopped", stopped);
-  const title = stopped ? "Start ClarityNet again to scan" : busy && S ? S.phase : auto ? "Background scan is on (Settings)" : "";
+  const title = stopped ? "Start ClarityNet again to scan" : busy && S ? S.phase : auto ? "Background scan is on (Settings > Scanning)" : "";
   if ($("status").title !== title) $("status").title = title;
 }
 
@@ -108,8 +108,7 @@ function alertsNote(note) {
 function alertsOn() {
   if (!S.server) return change("/api/settings", {notify: true}, "Desktop alerts on");
   closeMenu();
-  if (!settingsOpen) openSettings(); else if (netPage) showNetsPage(false);
-  setTimeout(() => { const add = $("set-body").querySelector('[data-pl="add"]'); if (add) { add.scrollIntoView({block: "center"}); add.focus({preventScroll: true}); } }, 120);
+  openSettings("alerts/add");
 }
 
 /* The bell: alerts on or off for one network. Turning them on rings it once. */

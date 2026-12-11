@@ -568,7 +568,7 @@ def make_parser():
         help="run ClarityNet in server mode from every boot, before anyone signs in (on: sudo, or on Windows a "
              "terminal opened as administrator; --port too), remove it (off), or show how it runs (status). Linux: a "
              "system service; Windows: a scheduled task; macOS: a LaunchDaemon")
-    add("--restore", metavar="FILE", help="load a backup file (Settings > Data > Download backup) into this copy, then "
+    add("--restore", metavar="FILE", help="load a backup file (Settings > Data and backup > Download backup) into this copy, then "
                                           "exit: names, groups and notes fill only empty ones, history is joined")
     add("--replace", action="store_true", help="with --restore: replace every network and device with the backup's")
     add("--updates", type=on_off, choices=("on", "off"), env="UPDATES",
@@ -748,7 +748,7 @@ def main():
                                                  server=args.server)
     alerts = None if args.save else Alerts(store, None if args.demo else cache_dir() / "secrets.json", server=args.server,   # a report sends none
                                            state_path=None if args.demo else cache_dir() / "alerts.json")
-    mqtt = Mqtt(store, alerts.secrets) if args.server else None     # Home Assistant presence (Settings > Integrations)
+    mqtt = Mqtt(store, alerts.secrets) if args.server else None     # Home Assistant presence (Settings > Connected apps)
     scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store, updater=updater, server=args.server, env=used,
                       alerts=alerts, mqtt=mqtt)
 
