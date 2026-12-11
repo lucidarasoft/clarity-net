@@ -279,7 +279,7 @@ class Scanner:
         base = self.link_base()
 
         def about(key, **fields):
-            return dict(fields, device=self._alert_device(key), link=device_link(base, key))
+            return dict(fields, device=self.alert_device(key), link=device_link(base, key))
         alerts = [about(e[1], event="joined", time=e[0], rule="new", level="normal") for e in fresh if e[2] == "joined"] if rule("new") else []
         alerts += [about(e[1], event=e[2], time=e[0], rule="watch", level="normal") for e in fresh
                    if e[2] in ("back", "left") and self.store.get(e[1]).get("watch")] if rule("watch") else []
@@ -342,7 +342,7 @@ class Scanner:
                            "reason": latest.get("reason", ""), "link": self.link_base(),
                            "level": "important" if critical else "normal", "rule": None if critical else "update"}], self.link_base())
 
-    def _alert_device(self, key):
+    def alert_device(self, key):
         """What an alert tells about one device, as the page names it."""
         rec = self.store.get(key)
         raw = next((d for d in self.devices if (d["mac"] or d["ip"]) == key), None) or away_device(rec)

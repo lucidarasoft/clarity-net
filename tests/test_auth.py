@@ -2,7 +2,7 @@
 # Author: Oshan Pitigala
 # SPDX-License-Identifier: Apache-2.0
 """auth.py: password rules and hashes, auth.json, the setup code, sessions (limits, writes, restarts), the security
-log and access tokens."""
+log, access tokens and the one-time codes on alert buttons."""
 
 import base64
 import contextlib
@@ -1009,6 +1009,51 @@ class TwoStep(unittest.TestCase):
     def test_otp_address(self):
         self.assertEqual(auth.otp_uri("JBSWY3DPEHPK3PXP", "my nas"),
                          "otpauth://totp/ClarityNet:my%20nas?secret=JBSWY3DPEHPK3PXP&issuer=ClarityNet&algorithm=SHA1&digits=6&period=30")
+
+
+class ActionCodes(unittest.TestCase):
+    """#44: the one-time codes on "It's mine" buttons: once, a day, one device, hashes only, at most 500."""
+
+    def test_once_for_its_own_device_then_already_done(self):
+        codes = auth.ActionCodes()
+        tv, nas = codes.make("aa:aa:aa:aa:aa:aa", now=1000), codes.make("bb:bb:bb:bb:bb:bb", now=1000)
+        self.assertGreaterEqual(len(tv), 43)                                   # 32 random bytes
+        self.assertEqual(codes.use(nas, now=1001), ("bb:bb:bb:bb:bb:bb", "known"))   # each code names only its device
+        self.assertEqual(codes.use(tv, now=1001), ("aa:aa:aa:aa:aa:aa", "known"))
+        for code in (tv, nas):
+            with self.assertRaises(Refused) as caught:
+                codes.use(code, now=1002)
+            self.assertEqual((caught.exception.status, str(caught.exception)), (410, auth.ALREADY_DONE))
+        with self.assertRaises(ValueError):
+            codes.make("aa:aa:aa:aa:aa:aa", "forget")                         # one action only
+
+    def test_too_old_unknown_and_odd_codes(self):
+        codes = auth.ActionCodes()
+        code = codes.make("aa:aa:aa:aa:aa:aa", now=1000)
+        for given, now in ((code, 1000 + auth.ACTION_LIFE), ("x" * 43, 1001), ("", 1001), (None, 1001), ("y" * 500, 1001)):
+            with self.assertRaises(Refused) as caught:
+                codes.use(given, now=now)
+            self.assertEqual((caught.exception.status, str(caught.exception)), (410, auth.TOO_OLD), given)
+        self.assertEqual(codes.items, {})                                      # the old one is gone
+
+    def test_hashes_only_and_read_back(self):
+        codes = auth.ActionCodes()
+        code = codes.make("aa:aa:aa:aa:aa:aa", now=time.time())
+        saved = json.loads(json.dumps(codes.saved()))
+        self.assertNotIn(code, json.dumps(saved))
+        self.assertEqual(set(saved[0]), {"hash", "key", "action", "made", "used"})
+        again = auth.ActionCodes(saved + [{"hash": "x"}, 7, {"hash": "y", "key": "k", "action": "forget", "made": 1, "used": False}])
+        self.assertEqual(len(again.items), 1)                                  # odd entries are skipped
+        self.assertEqual(again.use(code), ("aa:aa:aa:aa:aa:aa", "known"))
+
+    def test_at_most_500_the_oldest_go_first(self):
+        codes = auth.ActionCodes()
+        first = codes.make("aa:aa:aa:aa:aa:00", now=1000)
+        for n in range(auth.MOST_ACTIONS):
+            codes.make(f"aa:aa:aa:aa:{n // 256:02x}:{n % 256:02x}", now=1001 + n)
+        self.assertEqual(len(codes.items), auth.MOST_ACTIONS)
+        with self.assertRaises(Refused):
+            codes.use(first, now=2000)
 
 
 if __name__ == "__main__":

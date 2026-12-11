@@ -38,7 +38,8 @@ CSS_FILES = ("base.css", "hero.css", "list.css", "views.css", "settings.css", "u
 JS_FILES = ("signin.js", "core.js", "bar.js", "list.js", "views.js", "detail.js", "radar.js", "qr.js", "settings.js", "updates.js", "who.js", "controls.js")    # one scope, in this order
 AUTH_CSS, AUTH_JS = ("base.css", "auth.css"), ("signin.js", "auth.js")         # the setup and sign-in page (server mode)
 PAGES = ("/", "/index.html")
-OPEN = ("/api/setup", "/api/login", "/api/login/code", "/api/logout")  # server mode: the only routes that need no session
+OPEN = ("/api/setup", "/api/login", "/api/login/code", "/api/logout",  # server mode: the only routes that need no session
+        "/api/alert-action")                      # (an alert button carries a one-time code instead)
 SESSION_ONLY = ("/api/password", "/api/passphrase", "/api/sessions", "/api/sessions/end",    # the owner's own, never a token
                 "/api/security-log", "/api/tokens", "/api/tokens/new", "/api/tokens/remove", "/api/viewer", "/api/two-step")
 VIEWER_OK = ("/api/ping",)                        # all a family (viewer) session may change: every other route is 403
@@ -872,6 +873,29 @@ class Handler(BaseHTTPRequestHandler):
         """An alert place was added, changed or removed: a line in the security log, named as the page shows it."""
         self.note(f"place_{what}", config.get("name") or label(config))
 
+    def alert_action(self):
+        """An "It's mine" button on a phone alert (ntfy): {"code"}, with no session: the one-time code is the right to
+        mark that one device known, once, for a day (auth.ActionCodes). 410 when it was used, is too old, or its device
+        was forgotten; an unknown code counts as a wrong try (429 while this address waits)."""
+        code, auth, alerts, store = self.body().get("code"), self.server.auth, self.scanner.alerts, self.scanner.store
+        if not isinstance(code, str) or not code or not alerts:
+            raise ValueError
+        address, device = str(self.client_ip()), self.device()
+        auth.throttle.gate(address, "code")
+        try:
+            key, _ = alerts.use_code(code)        # "known" is the only action
+        except signin.Refused as problem:
+            if str(problem) == signin.TOO_OLD:
+                auth.failed(address, device, "action_failed")
+            raise
+        with store.lock:                          # forgotten meanwhile? (one lock for the look and the change)
+            if key not in store.devices:
+                raise signin.Refused(410, "That device is gone.")
+            store.update(key, {"known": True})
+        self.who = ""
+        self.note("alert_known", self.scanner.alert_device(key)["name"])
+        return {"ok": True}
+
     def security_log(self):
         """Settings > Security > Activity: {"before"?: time} -> 20 entries older than that, newest first."""
         before = self.body().get("before")
@@ -974,6 +998,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/sessions": (sessions, UNREADABLE),
         "/api/sessions/end": (end_sessions, UNREADABLE),
         "/api/security-log": (security_log, UNREADABLE),
+        "/api/alert-action": (alert_action, UNREADABLE),
         "/api/tokens": (tokens, UNREADABLE),
         "/api/tokens/new": (new_token, "Choose a name, what it may do and when it ends."),
         "/api/tokens/remove": (remove_token, "That token is gone already."),

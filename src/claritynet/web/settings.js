@@ -420,13 +420,15 @@ const SEC_SAY = {
   place_removed: e => `Removed alert place ${e.what}`,
   backup: () => "Downloaded a backup",
   restore: e => e.what === "replace" ? "Restored a backup in place of everything" : "Restored a backup, added to what was here",
+  alert_known: e => `Marked ${e.what || "a device"} known from an alert`,
+  action_failed: () => "Old or wrong alert button",
 };
-const BAD_EVENTS = ["failed", "code", "lockout", "token_failed", "code_failed"];
+const BAD_EVENTS = ["failed", "code", "lockout", "token_failed", "code_failed", "action_failed"];
 function secIcon(e) {
   if (BAD_EVENTS.includes(e.event)) return I.alert;
   if (e.event.startsWith("token")) return I.code;
   if (e.event.startsWith("viewer")) return I.eye;
-  if (e.event.startsWith("place")) return I.bellSm;
+  if (e.event.startsWith("place") || e.event === "alert_known") return I.bellSm;
   if (e.event === "backup" || e.event === "restore") return I.download;
   if (["signin", "signout", "setup"].includes(e.event) && e.device) return sessionIcon(e.device);
   return I.shield;
@@ -1100,7 +1102,7 @@ function placeFormHTML(p) {
   return `<form class="pl-form" id="pl-form" novalidate aria-label="${title}" data-kind="${kind}">
     <div class="pl-head">${placeIcon(kind)}<b>${title}</b>${K.how ? `<span class="pl-howto">How to get this${info(kind)}</span>` : ""}</div>
     ${placeField("pl-name", "Name", p ? p.name : "", {placeholder: K.example, max: 40})}
-    ${fields}${prio}${kind === "ntfy" ? `<div class="pl-sub" id="pl-sub"></div>` : ""}
+    ${fields}${prio}${kind === "ntfy" ? `<div class="pl-sub" id="pl-sub"></div>` + (S.server ? `<p class="pl-note">Buttons: Open, It's mine${info("alertactions")}</p>` : "") : ""}
     ${placeSeg("send", "Send", "send", [["all", "All alerts"], ["important", "Only important"]], p ? p.send || "all" : "all")}
     <div class="pl-test"><button class="btn sm" type="button" data-pl="test">Send a test</button><p class="pl-said" id="pl-said" aria-live="polite"></p></div>
     <div class="pw-acts">${p ? `<button class="btn sm warn pl-remove" type="button" data-pl="remove" data-id="${esc(p.id)}">Remove</button>` : ""}

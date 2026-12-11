@@ -610,6 +610,9 @@ class RestoreAndService(unittest.TestCase):
         helper.assert_not_called()
 
     def test_service_commands(self):
+        linux = mock.patch.object(cli, "SYSTEM", "Linux")
+        linux.start()
+        self.addCleanup(linux.stop)
         with mock.patch.object(cli, "set_service", return_value=["Done.", "See the setup code with: journalctl -u claritynet"]) as service:
             code, out = self.main("--service", "on", "--port", "9000")
         service.assert_called_once_with(True, 9000)
@@ -619,6 +622,34 @@ class RestoreAndService(unittest.TestCase):
         for running, exit_code in ((True, 0), (False, 1)):
             with mock.patch.object(cli, "service_status", return_value=(["ClarityNet service: x"], running)):
                 self.assertEqual(self.main("--service", "status")[0], exit_code)
+
+
+    def test_windows_and_macos_stop_the_running_copy_first_then_wait_for_the_server(self):
+        """#47: one copy at a time: the one that runs stops (and saves) before the server at boot starts; without
+        administrator rights nothing stops."""
+        steps = []
+        for name, patcher in (("ready", mock.patch.object(cli, "service_ready", side_effect=lambda: steps.append("ready"))),
+                              ("quit", mock.patch.object(cli, "quit_running", side_effect=lambda port: steps.append("quit"))),
+                              ("set", mock.patch.object(cli, "set_service", side_effect=lambda on, port: steps.append(("set", on)) or ["Done."])),
+                              ("boot", mock.patch.object(cli, "boot_server", return_value=False)),
+                              ("answers", mock.patch.object(cli, "port_answers", return_value=True))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        for system in ("Windows", "Darwin"):
+            steps.clear()
+            with mock.patch.object(cli, "SYSTEM", system):
+                self.assertEqual(self.main("--service", "on", running=8765), (0, "\n  Done.\n\n"))
+                self.assertEqual(steps, ["ready", "quit", ("set", True)])
+                steps.clear()
+                self.assertEqual(self.main("--service", "off")[0], 0)            # not set up: nothing to stop
+                self.assertEqual(steps, [("set", False)])
+                with mock.patch.object(cli, "port_answers", return_value=False), mock.patch.object(cli.time, "sleep"), \
+                        mock.patch.object(cli.time, "monotonic", side_effect=[0, 0, 30]):
+                    self.assertIn("It hasn't answered yet. Look again with: claritynet --service status", self.main("--service", "on")[1])
+        steps.clear()
+        with mock.patch.object(cli, "SYSTEM", "Windows"), mock.patch.object(cli, "service_ready", side_effect=ScanError("Run this in a terminal opened as administrator.")):
+            self.assertEqual(self.main("--service", "on"), (1, "\n  Run this in a terminal opened as administrator.\n\n"))
+        self.assertEqual(steps, [])
 
 
 class ServerOptions(unittest.TestCase):

@@ -23,7 +23,8 @@ import webbrowser
 from pathlib import Path
 
 from . import version_text
-from .actions import DEFAULT_PORT, SERVICE_CACHE, SERVICE_DATA, service_installed, service_status, set_service, set_startup
+from .actions import (ADMIN, DEFAULT_PORT, SERVICE_CACHE, SERVICE_DATA, boot_server, service_installed, service_ready, service_status,
+                      set_service, set_startup)
 from .alerts import Alerts, Invalid
 from .auth import Auth, AuthError, Refused, SecurityLog, private_write, read_auth, write_password
 from .log import log, set_mode
@@ -326,17 +327,35 @@ def set_password(reset_two_step=False):
 
 
 def service(what, port):
-    """--service on|off|status (Linux): print what was done, or why nothing was. Exit code (status: 0 while it runs)."""
+    """--service on|off|status: print what was done, or why nothing was. Exit code (status: 0 while it runs).
+    Windows and macOS: the copy that runs on this computer stops first (one copy at a time; it saves its data), and
+    after "on" this waits until the new server answers."""
     try:
         if what == "status":
             lines, running = service_status()
         else:
+            if SYSTEM in ADMIN and (what == "on" or boot_server()):
+                service_ready()                   # rights first: nothing stops when nothing may change
+                if find_running(port):
+                    quit_running(port)
             lines, running = set_service(what == "on", port), True
+            if what == "on" and SYSTEM in ADMIN and not answers_soon(port):
+                lines.append("It hasn't answered yet. Look again with: claritynet --service status")
     except (ScanError, OSError) as problem:
         print(f"\n  {problem}\n")
         return 1
     print("\n" + "".join(f"  {line}\n" for line in lines))
     return 0 if running else 1
+
+
+def answers_soon(port, wait=20):
+    """The dashboard on `port` answers within `wait` seconds (the server at boot was just started)."""
+    deadline = time.monotonic() + wait
+    while not port_answers(port):                 # another process: nothing to join
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.5)
+    return True
 
 
 def update_service(args):
@@ -529,8 +548,9 @@ def make_parser():
              "google (8.8.8.8), another public address, or off (the default); remembered")
     add("--startup", choices=("on", "off"), help="start ClarityNet quietly when you sign in (on), or stop doing that (off)")
     add("--service", choices=("on", "off", "status"),
-        help="Linux: run ClarityNet as a system service that starts at boot, in server mode (on, with sudo; --port "
-             "too), remove it (off), or show how it runs (status)")
+        help="run ClarityNet in server mode from every boot, before anyone signs in (on: sudo, or on Windows a "
+             "terminal opened as administrator; --port too), remove it (off), or show how it runs (status). Linux: a "
+             "system service; Windows: a scheduled task; macOS: a LaunchDaemon")
     add("--restore", metavar="FILE", help="load a backup file (Settings > Data > Download backup) into this copy, then "
                                           "exit: names, groups and notes fill only empty ones, history is joined")
     add("--replace", action="store_true", help="with --restore: replace every network and device with the backup's")

@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Server mode's sign-in: the owner password (hash, rules, auth.json), the family (viewer) password, two-step sign-in
 (TOTP codes from an app, recovery codes), the one-time setup code, waits after wrong tries (Throttle), sessions
-(sessions.json), access tokens for other programs (tokens.json) and the security log (security.json). The files are in
+(sessions.json), access tokens for other programs (tokens.json), one-time codes on alert buttons (ActionCodes) and the
+security log (security.json). The files are in
 the data folder and only this user may read them. No password, session ID, token or recovery code is ever stored: only
 a hash of it. The two-step secret is the one thing kept as it is (the app and the server must both know it)."""
 
@@ -60,7 +61,7 @@ SECURE_COOKIE = "__Host-" + COOKIE                # under HTTPS: the browser sen
 LOG_MOST, LOG_DAYS = 500, 90                      # the security log keeps the newest 500 entries, 90 days at most
 LOG_PAGE = 20                                     # entries Settings > Security > Activity shows at a time
 FOLD_WITHIN = HOUR                                # wrong tries from one address this close together are one line
-FOLDED = ("failed", "code", "lockout", "token_failed", "code_failed")
+FOLDED = ("failed", "code", "lockout", "token_failed", "code_failed", "action_failed")
 TOKEN_RIGHTS = ("read", "change")
 TOKEN_DAYS = (30, 90, 365, 0)                     # how long a new token works; 0: until it is removed
 MOST_TOKENS = 25
@@ -76,6 +77,9 @@ TWO_STEP_SETUP = 900                              # a secret shown in Settings m
 PENDING_LIFE, PENDING_TRIES, MOST_PENDING = 300, 5, 100   # a right password waiting for its code: 5 min, 5 codes
 RECOVERY_CODES, RECOVERY_LENGTH = 10, 10
 TOO_MANY = "Too many tries."
+ACTION_LIFE, MOST_ACTIONS = DAY, 500              # an alert button's code works for a day; this many kept, the oldest go
+ACTIONS = ("known",)                              # what an alert button may do: mark its device known ("It's mine")
+ALREADY_DONE, TOO_OLD = "Already done.", "This alert is too old."
 UNKNOWN_DEVICE = "Browser on unknown system"
 BROWSERS = (("Edge", ("Edg/", "EdgA/", "EdgiOS/", "Edge/")), ("Opera", ("OPR/", "Opera")),     # first match wins:
             ("Samsung Internet", ("SamsungBrowser/",)), ("Firefox", ("Firefox/", "FxiOS/")),  # most browsers also say
@@ -743,6 +747,68 @@ class Tokens:
         self._dirty, self._saved = False, time.monotonic()
 
 
+# ---- alert buttons ----
+
+class ActionCodes:
+    """One-time codes for the buttons on a phone alert ("It's mine" in ntfy): 32 random bytes each, made when the
+    message is sent, for one device and one action, ACTION_LIFE. Only each code's SHA-256 is kept, with its device,
+    action, when it was made and whether it was used. At most MOST_ACTIONS, the oldest dropped. alerts.Alerts keeps
+    them in alerts.json (saved()), so a button still works after a restart. Not thread-safe on its own: the caller
+    holds its lock (Alerts.calm_lock), which also covers writing the file."""
+
+    def __init__(self, saved=None):
+        self.items = {}                           # SHA-256 of a code -> {"key", "action", "made", "used"}
+        for item in saved if isinstance(saved, list) else ():
+            if (isinstance(item, dict) and isinstance(item.get("hash"), str) and isinstance(item.get("key"), str)
+                    and item.get("action") in ACTIONS and isinstance(item.get("made"), (int, float))
+                    and isinstance(item.get("used"), bool)):
+                self.items[item["hash"]] = {k: item[k] for k in ("key", "action", "made", "used")}
+
+    def make(self, key, action="known", now=None):
+        """A new code for `action` on device `key`: the code, to put in the button (never stored)."""
+        if action not in ACTIONS:
+            raise ValueError(action)
+        now = time.time() if now is None else now
+        self.prune(now)
+        while len(self.items) >= MOST_ACTIONS:
+            del self.items[min(self.items, key=lambda h: self.items[h]["made"])]
+        code = secrets.token_urlsafe(32)
+        self.items[digest(code)] = {"key": key, "action": action, "made": now, "used": False}
+        return code
+
+    def use(self, code, now=None):
+        """Use a code once: (device key, action). Refused (410): ALREADY_DONE for a used code, TOO_OLD for one older
+        than ACTION_LIFE or unknown (a wrong code too; the caller counts that as a wrong try)."""
+        now = time.time() if now is None else now
+        self.prune(now)
+        key = digest(code) if isinstance(code, str) and 0 < len(code) <= 100 else ""
+        found = None
+        for stored in self.items:                 # every one is compared, in constant time
+            if hmac.compare_digest(stored, key):
+                found = stored
+        if found is None:
+            raise Refused(410, TOO_OLD)
+        item = self.items[found]
+        if item["used"]:
+            raise Refused(410, ALREADY_DONE)
+        item["used"] = True
+        return item["key"], item["action"]
+
+    def prune(self, now):
+        """Drop the codes older than ACTION_LIFE. True when one went."""
+        old = [h for h, item in self.items.items() if not 0 <= now - item["made"] < ACTION_LIFE]
+        for stored in old:
+            del self.items[stored]
+        return bool(old)
+
+    def clear(self):
+        self.items.clear()
+
+    def saved(self):
+        """What alerts.json keeps: hashes only."""
+        return [dict(item, hash=stored) for stored, item in self.items.items()]
+
+
 # ---- the owner ----
 
 class Auth:
@@ -865,7 +931,7 @@ class Auth:
                 if self.code and self.code.expired():
                     raise Refused(400, "That setup code has expired. Restart ClarityNet for a new one.", "code")
                 if not (self.code and self.code.matches(code)):
-                    self._failed(addr, device, "code")
+                    self.failed(addr, device, "code")
                     raise Refused(400, "That setup code is not right.", "code")
                 self.throttle.passed(addr)
             self._keep(write_password(self.path, password, self.since))
@@ -874,7 +940,7 @@ class Auth:
         self.security.add("setup", "owner", addr, device)
         return self.sessions.start(True, device, addr)
 
-    def _failed(self, addr, device, event):
+    def failed(self, addr, device, event):
         """A wrong password, code or token: a wrong try for the throttle, and a line in the security log (and one
         more when it starts a wait)."""
         wait = self.throttle.failed(addr)
@@ -899,7 +965,7 @@ class Auth:
         if right:
             self.throttle.passed(addr)
         else:
-            self._failed(addr, device, "failed")
+            self.failed(addr, device, "failed")
         return role if right else None, redo, stored
 
     def login(self, password, keep, addr, device=""):
@@ -963,7 +1029,7 @@ class Auth:
                 if item["tries"] >= PENDING_TRIES:
                     del self.pending[found]
         if not right:
-            self._failed(addr, device, "code_failed")
+            self.failed(addr, device, "code_failed")
             raise Refused(401, WRONG_CODE, field)
         self.throttle.passed(addr)
         if recovery:
@@ -996,7 +1062,7 @@ class Auth:
                 self._change(two_step={"secret": secret, "last": step, "recovery": [recovery_key(c) for c in codes]})
                 self.new_two = None
         if not codes:
-            self._failed(addr, device, "code_failed")
+            self.failed(addr, device, "code_failed")
             raise Refused(400, WRONG_CODE, "code")
         self.throttle.passed(addr)
         log("INFO", "Two-step sign-in turned on.")
@@ -1061,5 +1127,5 @@ class Auth:
         self.throttle.gate(addr, "token")
         found, ended = self.tokens.check(token)
         if found is None and not ended:
-            self._failed(addr, device, "token_failed")
+            self.failed(addr, device, "token_failed")
         return found

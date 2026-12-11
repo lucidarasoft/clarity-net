@@ -23,6 +23,8 @@ It is checked again, and finished, before 1.1 is released. "Later" names the sto
 | Cookie | `HttpOnly; SameSite=Strict; Path=/`; under HTTPS `__Host-claritynet_sid` with `Secure` |
 | Requests | Data requests need the session, the header `X-ClarityNet: 1` and a matching `Origin`; changes are POST only; no CORS (`OPTIONS` is 405) |
 | Access tokens | `cn_` and 32 random bytes, shown once; only the SHA-256 is kept (`tokens.json`), compared in constant time; read only or read and change, never the owner's settings; an end date; wrong ones wait like wrong passwords |
+| Alert buttons | "It's mine" on an ntfy alert about one new device: a one-time code (32 random bytes) made when the alert is sent, only its SHA-256 kept (`alerts.json`), for that one device and one action (mark known), once, for 24 hours, at most 500 kept; needs no session; wrong codes wait like wrong passwords; logged in the security log |
+| Server at boot | Windows: a scheduled task as the owner's account with no stored password (S4U) and normal rights; macOS: a LaunchDaemon with `UserName` set to the owner (never root); Linux: a systemd service with a user of its own and only two capabilities (ping, DHCP names) |
 | HTTPS | Only with the owner's certificate (`--tls-cert`, `--tls-key`), TLS 1.2 or newer, reloaded when the files change; or a reverse proxy named with `--trusted-proxy` (only its `X-Forwarded-*` headers count); no HSTS |
 | Security log | Sign-ins, wrong tries, sign-outs, password, token and alert place changes in `security.json`, 90 days or 500 entries; nothing secret; optional alert for a sign-in from a new device |
 | Who may connect | Home network ranges and VPN ranges by default (`--allow-from` replaces them); only known host names (blocks DNS rebinding) |

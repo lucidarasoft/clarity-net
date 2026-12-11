@@ -167,6 +167,8 @@ const TIPS = {
   quietbreak: "New devices are still pushed at night, so you hear about strangers at once.",
   summary: "One message a day with devices seen, new devices, outages and internet downtime.",
   alertlimit: "At most 10 alerts an hour per place, so a busy evening doesn't flood your phone. The rest stay in Activity.",
+  alertactions: "Works when your phone can reach the dashboard (at home, or over a VPN). One new device: Open, and It's mine "
+    + "to mark it known (each button works once, within a day). Several new devices: Open shows them all.",
   alertlink: "Alerts link here. Use an address your phone can open. Leave it empty to use the first address ClarityNet shows.",
   startup: "Starts ClarityNet quietly when you sign in to this computer (Windows, macOS or Linux), without opening the page. To see the page later, start ClarityNet again: it opens the one already running.",
   quit: "Stops the ClarityNet program. Scanning, the activity log and alerts stop until you start it again.",

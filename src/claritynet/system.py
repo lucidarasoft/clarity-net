@@ -33,6 +33,18 @@ def as_root():
     return hasattr(os, "geteuid") and os.geteuid() == 0
 
 
+def as_admin():
+    """This process may change the whole computer: root (sudo) on Linux and macOS, a terminal opened as administrator
+    on Windows."""
+    if SYSTEM != "Windows":
+        return as_root()
+    import ctypes                                 # Windows only
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except (AttributeError, OSError):
+        return False
+
+
 def owned_like_folder(path):
     """Run as root (sudo) in a folder that belongs to another user, like the Linux service's data folder: give the new
     file to that user too, so the program that owns the folder can still read and replace it."""

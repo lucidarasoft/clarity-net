@@ -176,7 +176,8 @@ class Ntfy(Base):
         self.assertEqual(sent["headers"]["Authorization"], f"Bearer {TOKEN}")
         self.assertEqual(json.loads(sent["body"]), {
             "topic": "claritynet-abcdefgh12345678", "title": "New device on your network",
-            "message": f"{NAME}\n192.168.1.9 · Apple", "priority": 4, "markdown": False, "click": ALERT["link"]})
+            "message": f"{NAME}\n192.168.1.9 · Apple", "priority": 4, "markdown": False, "click": ALERT["link"],
+            "actions": [{"action": "view", "label": "Open", "url": ALERT["link"], "clear": True}]})   # desktop mode: no "It's mine"
         self.assertEqual(self.alerts.results[place["id"]]["text"], "Sent")
 
     def test_no_token_no_authorization(self):
@@ -187,6 +188,7 @@ class Ntfy(Base):
         body = json.loads(sent["body"])
         self.assertEqual((body["title"], body["message"], body["priority"]), (f"{NAME} went away", "192.168.1.9 · Apple", 3))
         self.assertNotIn("click", body)
+        self.assertNotIn("actions", body)
 
     def test_retries_5xx_with_growing_waits_then_gives_up(self):
         place = self.add()
@@ -819,6 +821,72 @@ class CalmFile(Base):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('{"held": [{"event": "offline"}, 7], "hours": {"p1": [1, "x", false]}, "more": -3}', encoding="utf-8")
         self.assertEqual(Alerts(self.store, state_path=path).calm, alerts.calm_state())
+
+
+class AlertButtons(Base):
+    """#44: ntfy buttons. One new device: "Open" and "It's mine" (server mode, a one-time code made as it is sent);
+    several new devices and summaries: "Open" only; other places get the link only."""
+
+    def setUp(self):
+        super().setUp()
+        self.path = support.SANDBOX / self.id() / "alerts.json"
+        self.alerts = Alerts(self.store, self.secrets_file, server=True, state_path=self.path)
+        self.alerts.stop = NoWait()
+
+    def actions(self, n=0):
+        return json.loads(self.fake.got[n]["body"]).get("actions")
+
+    def test_one_new_device_gets_open_and_its_mine(self):
+        place = self.add()
+        self.alerts.deliver(place["id"], ALERT)
+        open_it, mine = self.actions()
+        self.assertEqual(open_it, {"action": "view", "label": "Open", "url": ALERT["link"], "clear": True})
+        self.assertEqual({k: mine[k] for k in ("action", "label", "url", "method", "headers", "clear")}, {
+            "action": "http", "label": "It's mine", "url": "http://192.168.1.20:8765/api/alert-action", "method": "POST",
+            "headers": {"X-ClarityNet": "1", "Content-Type": "application/json"}, "clear": True})
+        code = json.loads(mine["body"])["code"]
+        saved = self.path.read_text(encoding="utf-8")                  # kept at once, as a hash only
+        self.assertNotIn(code, saved)
+        self.assertEqual([c["key"] for c in json.loads(saved)["codes"]], ["aa:bb:cc:dd:ee:ff"])
+        again = Alerts(self.store, self.secrets_file, server=True, state_path=self.path)      # after a restart
+        self.assertEqual(again.use_code(code), ("aa:bb:cc:dd:ee:ff", "known"))
+        self.assertTrue(json.loads(self.path.read_text(encoding="utf-8"))["codes"][0]["used"])
+        self.assertNotIn("code", ALERT)                                 # the shared alert is never changed
+
+    def test_one_code_for_all_tries_and_one_per_message(self):
+        place = self.add()
+        self.fake.answers = [503, 200]
+        self.alerts.deliver(place["id"], ALERT)
+        self.alerts.deliver(place["id"], ALERT)
+        codes = [json.loads(self.actions(n)[1]["body"])["code"] for n in range(3)]
+        self.assertEqual(codes[0], codes[1])
+        self.assertNotEqual(codes[1], codes[2])
+        self.assertEqual(len(self.alerts.codes.items), 2)
+
+    def test_several_new_devices_and_summaries_get_open_only(self):
+        place = self.add()
+        group = alerts.one([joined("TV"), joined("iPhone")], "http://192.168.1.20:8765")
+        self.assertEqual(group["link"], "http://192.168.1.20:8765/#filter=new")
+        self.alerts.deliver(place["id"], group)
+        self.assertEqual(self.actions(), [{"action": "view", "label": "Open", "url": "http://192.168.1.20:8765/#filter=new", "clear": True}])
+        quiet = alerts.summary(PHONE, [joined("TV")], 0, None, None, BASE, "http://192.168.1.20:8765")
+        self.alerts.deliver(place["id"], quiet)
+        self.assertEqual([a["label"] for a in self.actions(1)], ["Open"])
+        self.assertEqual(alerts.one([joined("TV"), offline("NAS")], "http://cn")["link"], "http://cn")   # a mixed group: the page
+        self.assertEqual(self.alerts.codes.items, {})
+
+    def test_other_places_get_the_link_only(self):
+        place = self.hook()
+        self.alerts.deliver(place["id"], ALERT)
+        body = json.loads(self.fake.got[0]["body"])
+        self.assertEqual(body["link"], ALERT["link"])
+        self.assertNotIn("code", json.dumps(body))
+        self.assertEqual(self.alerts.codes.items, {})
+
+    def test_reset_empties_the_codes(self):
+        self.alerts.deliver(self.add()["id"], ALERT)
+        self.alerts.forget()
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["codes"], [])
 
 
 if __name__ == "__main__":
