@@ -1,0 +1,13 @@
+# ClarityNet by LucidaraSoft (https://lucidarasoft.com)
+# Author: Oshan Pitigala
+# SPDX-License-Identifier: Apache-2.0
+configuration:
+  scan_every:
+    name: Scan every (minutes)
+    description: How often ClarityNet looks for devices on your network.
+  subnet:
+    name: Network range
+    description: Leave it empty and ClarityNet finds your network. Or type a range, like 192.168.1.0/24.
+  internet:
+    name: Internet check
+    description: With each scan, ping Cloudflare or Google to show how fast the internet answers. Off sends nothing.

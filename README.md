@@ -96,7 +96,8 @@ Docker needs a Linux host: Docker Desktop on Windows and macOS can't see your de
 On Linux without Docker, `sudo claritynet --service on` does the same as a system service (installed with
 `sudo pipx install --global claritynet`); `journalctl -u claritynet` shows the setup code. On an always-on Windows PC
 or Mac, `claritynet --service on` (as administrator, or `sudo` on a Mac) runs it from every boot; the Windows installer
-offers the same as a tick box.
+offers the same as a tick box. On Home Assistant OS, add the repository
+`https://github.com/lucidarasoft/clarity-net#home-assistant` in the add-on store and open ClarityNet from the sidebar.
 
 The **[server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md)** covers every way to run it all day: Docker, NAS (Synology, Unraid, TrueNAS),
 phone alerts, opening it from outside your home with a VPN, HTTPS, problems and fixes, and updates.
@@ -151,7 +152,10 @@ newer; a renewed certificate loads by itself). Behind Caddy, Nginx or `tailscale
 Settings > Security > **Activity** lists sign-ins, wrong passwords and security changes of the last 90 days; Settings >
 Alerts > **New sign-in** sends an alert when a new device signs in. **Access tokens** (Settings > Security) let Home
 Assistant or your scripts read devices and events without your password
-([API](https://github.com/lucidarasoft/clarity-net/blob/main/docs/api.md)). Settings > Integrations > **Prometheus
+([API](https://github.com/lucidarasoft/clarity-net/blob/main/docs/api.md)). Settings > Integrations > **Home Assistant
+(MQTT)** shows the devices you watch in Home Assistant as home or away (device trackers, no YAML), through your MQTT
+broker ([server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md#home-assistant)).
+Settings > Integrations > **Prometheus
 metrics** lets Prometheus read counts and answer times at `/metrics` with a read-only token, for Grafana graphs
 ([scrape job](https://github.com/lucidarasoft/clarity-net/blob/main/docs/api.md#prometheus-metrics)). On a phone,
 **Add to Home Screen** (iPhone) or **Install app** (Android over HTTPS) puts ClarityNet on the home screen; it opens

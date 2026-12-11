@@ -210,7 +210,7 @@ async function runRestore(button) {
 async function downloadBackup(button) {
   button.disabled = true;
   try {
-    const res = await fetch("/api/backup", {headers: {"X-ClarityNet": "1"}, cache: "no-store"});
+    const res = await fetch(BASE + "/api/backup", {headers: {"X-ClarityNet": "1"}, cache: "no-store"});
     if (res.status === 401) return signedOut();
     if (!res.ok) throw new Error("backup failed");
     saveFile(new Blob([await res.text()], {type: "application/json"}), "backup", "json", true);
@@ -231,6 +231,8 @@ function goneNote(c) {
   return c.every * 2 > goneMin() * 60 ? `Waits ${c.every / 30} min: two scans` : "";
 }
 
+/* Home Assistant's panel signs the owner in by itself: the password, for ClarityNet's own address, may not be set yet. */
+const noPassword = () => !!S.ingress && S.password === false;
 /* Security: the password (Change opens a form in place), every signed-in device (this one first), access tokens and
    the activity log. While a form is open (or a new token shows) the section is not redrawn, so what is typed, shown and
    said in it stays. */
@@ -238,8 +240,10 @@ const securityBusy = () => pwOpen || tokenForm || !!tokenMade || !!famForm || !!
 function securityBody() {
   if (securityBusy() && securityFrozen) return securityFrozen;
   const rows = sessionRows || [], shown = sessionsAll ? rows : rows.slice(0, SESSIONS_SHOWN), more = rows.length - shown.length;
-  const html = setRow("Password", "security", pwOpen ? "" : '<button class="btn sm" type="button" data-sec="change">Change</button>',
-                      pwOpen ? "Type your current password, then the new one" : "Changing it signs out other devices")
+  const unset = noPassword();
+  const html = setRow("Password", unset ? "hapassword" : "security", pwOpen ? "" : `<button class="btn sm" type="button" data-sec="change">${unset ? "Set" : "Change"}</button>`,
+                      unset ? (pwOpen ? "For ClarityNet's own address" : "Not set. Needed only outside Home Assistant")
+                      : pwOpen ? "Type your current password, then the new one" : "Changing it signs out other devices")
     + (pwOpen ? passwordForm() : "")
     + twoStepBlock() + familyBlock()
     + setRow("Signed in", "sessions", "", sessionRows ? `${rows.length} ${plural(rows.length, "device", "devices")}` : "Looking…", "ss-head")
@@ -348,13 +352,19 @@ function tokenAction(button) {
 }
 
 /* ---------- integrations (server mode): Prometheus reads /metrics with a read-only access token ---------- */
-/* Where Prometheus finds it: this page's address, or the server's own on the network when this page runs on it. */
+/* Where Prometheus finds it: this page's address, or the server's own on the network when this page runs on it (or
+   inside Home Assistant's panel, whose address is Home Assistant's). */
+const pageElsewhere = () => !!S.ingress || /^(localhost|127\.|\[::1\])/.test(location.host);
 function metricsAddress() {
-  const local = /^(localhost|127\.|\[::1\])/.test(location.host), there = (S.addresses || [])[0];
-  return (local && there ? there.replace(/\/+$/, "") : location.origin) + "/metrics";
+  const there = (S.addresses || [])[0];
+  return (pageElsewhere() && there ? there.replace(/\/+$/, "") : location.origin) + "/metrics";
 }
 
 function integrationsBody() {
+  return mqttRows() + metricsRows();
+}
+
+function metricsRows() {
   const on = !!cfg().metrics, url = metricsAddress(), made = (tokenRows || []).filter(t => t.name.startsWith("Prometheus"));
   const last = made[0], note = !made.length ? "Read only, for Prometheus"
     : `${last.name} · ${last.used ? "Used " + ago(last.used) : "Not used yet"}`;
@@ -392,6 +402,133 @@ async function metricsAction(button) {
   loadActivity();
 }
 
+/* ---------- Home Assistant (MQTT): watched devices as home or away, by MQTT discovery ----------
+   Not set up or off: "Set up" opens the form (filled with what is saved). Save turns it on. On: the row says how the
+   connection is, and Change opens the form, which also holds Turn off (it asks twice: Home Assistant then removes the
+   entities). While the form is open the rows are not redrawn, so what is typed stays. */
+const MQTT_PORT = {plain: 1883, tls: 8883};
+let mqForm = false, mqFrozen = "";
+const mqttIcon = () => `<span class="pl-ico">${glyph(`<path d="M4 11.5L12 4.5l8 7M6.5 9.5v10h11v-10"/><circle cx="12" cy="14.5" r="1.6" fill="currentColor" stroke="none"/>`, 18, 1.7)}</span>`;
+
+function mqttNote(m) {
+  const watched = (S.devices || []).filter(d => d.watch && d.mac).length, st = m.status || {};
+  if (!m.on) return m.host ? "Off" : "Watched devices as home or away";
+  if (st.state === "error") return `<span class="mq-bad">${esc(st.text)}</span>`;
+  if (st.state !== "connected") return "Connecting…";
+  return `Connected · ${watched ? `${watched} watched ${plural(watched, "device", "devices")}` : "Watch a device to add it"}`;
+}
+
+function mqttRows() {
+  const m = S.mqtt;
+  if (!m) return "";
+  if (mqForm && mqFrozen) return mqFrozen;
+  const html = setRow("Home Assistant (MQTT)", "mqtt", mqForm ? "" : `<button class="btn sm" type="button" data-mq="open">${m.on ? "Change" : "Set up"}</button>`, mqttNote(m), "mq-head")
+    + (mqForm ? mqttFormHTML(m) : "");
+  return mqForm ? (mqFrozen = html) : html;
+}
+
+function mqttFormHTML(m) {
+  const tls = m.tls ? "tls" : "plain";
+  return `<form class="pl-form mq-form" id="mq-form" novalidate aria-label="Home Assistant (MQTT)">
+    <div class="pl-head">${mqttIcon()}<b>MQTT broker</b><span class="pl-howto">How to set it up${info("mqtthow")}</span></div>
+    ${placeField("mq-host", "Broker", m.host, {placeholder: "192.168.1.10", max: 253})}
+    ${placeSeg("tls", "Connection", "mqtttls", [["plain", "Plain"], ["tls", "TLS"]], tls)}
+    ${placeField("mq-port", "Port", m.port, {type: "number", max: 5})}
+    ${placeField("mq-user", "User", m.user, {placeholder: "A Home Assistant user", max: 100})}
+    ${placeField("mq-password", "Password", "", {secret: true, max: 200, placeholder: m.password ? "Saved. Leave empty to keep it" : ""})}
+    ${placeField("mq-prefix", "Discovery prefix", m.prefix, {placeholder: "homeassistant", max: 64, tip: "mqttprefix"})}
+    <div class="pl-test"><button class="btn sm" type="button" data-mq="test">Test connection</button><p class="pl-said" id="mq-said" aria-live="polite"></p></div>
+    <div class="pw-acts">${m.on ? '<button class="btn sm warn" type="button" data-mq="off">Turn off</button>' : ""}
+      <button class="btn sm" type="button" data-mq="cancel">Cancel</button><button class="btn sm solid mq-go" type="submit">${m.on ? "Save" : "Save and turn on"}</button></div>
+  </form>`;
+}
+
+function mqttOpen(open) {
+  mqForm = open;
+  mqFrozen = "";
+  renderSettings();
+  const to = open ? $("mq-host") : $("set-body").querySelector('[data-mq="open"]');
+  if (!to) return;
+  to.closest(".pl-form, .set-row").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"});
+  if (!open || finePointer) to.focus({preventScroll: true});
+}
+
+/* What the form holds, as /api/integrations takes it: the password only when typed (the page never has the saved one). */
+function mqttData(form) {
+  const data = {host: $("mq-host").value.trim(), port: Number($("mq-port").value.trim() || 0), user: $("mq-user").value.trim(),
+                tls: form.querySelector('[data-field="tls"] [aria-pressed="true"]').dataset.pick === "tls", prefix: $("mq-prefix").value.trim()};
+  if ($("mq-password").value) data.password = $("mq-password").value;
+  if (!data.user) data.password = "";
+  return data;
+}
+
+/* A problem the page can see at once (the server checks again): [box, message], or null. */
+function mqttProblem() {
+  if (!$("mq-host").value.trim()) return [$("mq-host"), "Type the broker's name or address, like 192.168.1.10."];
+  const port = Number($("mq-port").value.trim());
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return [$("mq-port"), "Pick a port from 1 to 65535. Brokers use 1883, or 8883 with TLS."];
+  if ($("mq-password").value && !$("mq-user").value.trim()) return [$("mq-user"), "Type the user that goes with this password."];
+  return null;
+}
+
+/* A new connection choice brings its usual port, unless another port was typed. */
+function mqttTls(before, after) {
+  const port = $("mq-port");
+  if (port && (!port.value.trim() || +port.value === MQTT_PORT[before])) port.value = MQTT_PORT[after];
+}
+
+async function mqttPost(data, button) {
+  button.disabled = true;
+  try {
+    const answer = await authPost("/api/integrations", data);
+    if (answer.status === 401) { signedOut(); return null; }
+    if (answer.ok) return answer.body;
+    const box = answer.field && $("mq-" + answer.field);
+    if (box) { authSay(box, answer.error); box.focus(); } else toast(answer.error || "That could not be saved");
+  } finally { if (button.isConnected) button.disabled = false; }
+  return null;
+}
+
+async function testMqtt(button) {
+  const said = $("mq-said"), problem = mqttProblem();
+  if (problem) { authSay(...problem); return problem[0].focus(); }
+  said.className = "pl-said busy";
+  said.innerHTML = `<span class="u-spin" aria-hidden="true"></span>Connecting…`;
+  const answer = await mqttPost({action: "test", mqtt: mqttData($("mq-form"))}, button);
+  if (!said.isConnected) return;
+  if (!answer) { said.className = "pl-said"; said.textContent = ""; return; }
+  said.className = "pl-said " + (answer.ok ? "ok" : "bad");
+  said.innerHTML = (answer.ok ? I.check : I.alert) + `<span>${esc(answer.ok ? "Connected. Save to send your watched devices." : answer.text)}</span>`;
+}
+
+async function saveMqtt(form) {
+  const go = form.querySelector(".mq-go"), problem = mqttProblem();
+  if (go.disabled) return;
+  if (problem) { authSay(...problem); return problem[0].focus(); }
+  const was = !!S.mqtt.on, answer = await mqttPost({action: "save", mqtt: Object.assign(mqttData(form), {on: true})}, go);
+  if (!answer) return;
+  S = answer;
+  mqttOpen(false);
+  render(true);
+  toast(was ? "Saved" : "Home Assistant (MQTT) on. Watched devices show up there", I.check);
+  loadActivity();
+}
+
+async function mqttAction(button) {
+  const what = button.dataset.mq;
+  if (what === "open" || what === "cancel") return mqttOpen(what === "open");
+  if (what === "test") return testMqtt(button);
+  if (what !== "off") return;
+  if (!button.dataset.sure) return sure(button, "Click again to turn off");
+  const answer = await mqttPost({action: "save", mqtt: {on: false}}, button);
+  if (!answer) return;
+  S = answer;
+  mqttOpen(false);
+  render(true);
+  toast("Home Assistant (MQTT) off. Its entities are removed", I.check);
+  loadActivity();
+}
+
 /* ---------- activity: sign-ins and security changes, 20 at a time ---------- */
 const WHO_DID = e => e.who && e.who.startsWith("token ") ? "Token " + e.who.slice(6) : e.who === "command line" ? "On the server" : e.who === "family" ? "Family" : "";
 const SEC_SAY = {
@@ -421,6 +558,7 @@ const SEC_SAY = {
   backup: () => "Downloaded a backup",
   restore: e => e.what === "replace" ? "Restored a backup in place of everything" : "Restored a backup, added to what was here",
   alert_known: e => `Marked ${e.what || "a device"} known from an alert`,
+  mqtt: e => e.what === "off" ? "Turned off Home Assistant (MQTT)" : "Changed Home Assistant (MQTT)",
   action_failed: () => "Old or wrong alert button",
 };
 const BAD_EVENTS = ["failed", "code", "lockout", "token_failed", "code_failed", "action_failed"];
@@ -429,6 +567,7 @@ function secIcon(e) {
   if (e.event.startsWith("token")) return I.code;
   if (e.event.startsWith("viewer")) return I.eye;
   if (e.event.startsWith("place") || e.event === "alert_known") return I.bellSm;
+  if (e.event === "mqtt") return I.code;
   if (e.event === "backup" || e.event === "restore") return I.download;
   if (["signin", "signout", "setup"].includes(e.event) && e.device) return sessionIcon(e.device);
   return I.shield;
@@ -472,7 +611,7 @@ function sessionRow(r) {
 function passwordForm() {
   return `<form class="pw-form" id="pw-form" novalidate aria-label="Change password">
     <input class="sr" type="text" name="username" value="owner" autocomplete="username" tabindex="-1" aria-hidden="true">
-    ${authPassword("pw-cur", `Current password${info("forgot")}`, "current-password")}
+    ${noPassword() ? "" : authPassword("pw-cur", `Current password${info("forgot")}`, "current-password")}
     ${authPassword("pw-new", "New password", "new-password", true)}
     ${authPassword("pw-again", "New password again", "new-password")}
     <div class="a-suggest"><button class="a-link" type="button" data-sec="suggest">Suggest a passphrase</button>${info("passphrase")}</div>
@@ -599,10 +738,10 @@ async function turnOffTwoStep(form) {
 
 /* ---------- family view: a second password that can look, not change ---------- */
 /* Where family members open the dashboard: this page's address, or the server's own on the network when this page
-   runs on the server itself. */
+   runs on the server itself (or in Home Assistant's panel). */
 function homeAddress() {
-  const local = /^(localhost|127\.|\[::1\])/.test(location.host), there = (S.addresses || [])[0];
-  return (local && there ? there : location.origin).replace(/\/+$/, "");
+  const there = (S.addresses || [])[0];
+  return (pageElsewhere() && there ? there : location.origin).replace(/\/+$/, "");
 }
 
 function familyBlock() {
@@ -706,7 +845,7 @@ async function securityAction(button) {
     securityFrozen = "";
     renderSettings();
     if (pwOpen) authLength($("pw-new"));
-    const to = pwOpen ? $("pw-cur") : $("set-body").querySelector('[data-sec="change"]');
+    const to = pwOpen ? $("pw-cur") || $("pw-new") : $("set-body").querySelector('[data-sec="change"]');
     if (to) to.focus();
   } else if (what === "more") {
     sessionsAll = true;
@@ -726,8 +865,8 @@ async function securityAction(button) {
 function endSession(button) {
   if (button.dataset.me) {
     button.disabled = true;
-    return fetch("/api/logout", {method: "POST", headers: {"X-ClarityNet": "1"}, cache: "no-store"})
-      .catch(() => {}).finally(() => location.replace("/"));
+    return fetch(BASE + "/api/logout", {method: "POST", headers: {"X-ClarityNet": "1"}, cache: "no-store"})
+      .catch(() => {}).finally(() => location.replace(BASE + "/"));
   }
   const row = (sessionRows || []).find(r => r.id === button.dataset.end);
   endSessions({id: button.dataset.end}, row ? `Signed out ${row.device}` : "Signed out");
@@ -747,22 +886,23 @@ async function endSessions(body, done) {
 async function savePassword(form) {
   const cur = $("pw-cur"), pass = $("pw-new"), again = $("pw-again"), go = form.querySelector(".pw-go");
   if (go.disabled) return;
-  const problem = !cur.value ? [cur, "Type your current password."] : authNewProblem(pass, again);
+  const problem = cur && !cur.value ? [cur, "Type your current password."] : authNewProblem(pass, again);
   if (problem) { authSay(...problem); return problem[0].focus(); }
   authBusy(go, "Saving…");
-  const answer = await authPost("/api/password", {current: cur.value, new: pass.value});
+  const answer = await authPost("/api/password", cur ? {current: cur.value, new: pass.value} : {new: pass.value});
   authBusy(go);
   if (answer.status === 401) return signedOut();
   if (answer.ok) {
     pwOpen = false;
     securityFrozen = "";
+    if (!cur) S.password = true;
     renderSettings();
-    toast("Password changed. Other devices are signed out", I.check, 3600);
+    toast(cur ? "Password changed. Other devices are signed out" : "Password set. ClarityNet's own address asks for it", I.check, 3600);
     loadSecurity();
     const change = $("set-body").querySelector('[data-sec="change"]');
     return change && change.focus();
   }
-  const field = answer.field === "new" ? pass : cur;
+  const field = answer.field === "new" || !cur ? pass : cur;
   if (answer.wait) return authWait(field, go, answer.wait, "throttle");
   authSay(field, answer.error);
   field.focus();
@@ -770,7 +910,7 @@ async function savePassword(form) {
 
 $("settings").addEventListener("submit", event => {
   const id = event.target.id;
-  const send = {"pw-form": savePassword, "pl-form": savePlace, "tk-form": makeToken, "fv-form": saveFamily, "ts-form": confirmTwoStep, "ts-off": turnOffTwoStep}[id];
+  const send = {"pw-form": savePassword, "pl-form": savePlace, "mq-form": saveMqtt, "tk-form": makeToken, "fv-form": saveFamily, "ts-form": confirmTwoStep, "ts-off": turnOffTwoStep}[id];
   if (!send) return;
   event.preventDefault();
   send(event.target);
@@ -781,6 +921,11 @@ $("settings").addEventListener("input", event => {
     authSay(event.target, "");
     if (id === "pl-server" || id === "pl-topic") placeSubscribe();
     if ($("pl-said")) { $("pl-said").className = "pl-said"; $("pl-said").textContent = ""; }   // a result says nothing about the new values
+    return;
+  }
+  if (id.startsWith("mq-")) {
+    authSay(event.target, "");
+    if ($("mq-said")) { $("mq-said").className = "pl-said"; $("mq-said").textContent = ""; }
     return;
   }
   if (id === "tk-name" || id === "fv-again" || id === "ts-code" || id === "ts-pass") return authSay(event.target, "");
@@ -802,7 +947,7 @@ const PHONE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(
   : /Android/.test(navigator.userAgent) ? "android" : "";
 let installPrompt = null;
 const fromHomeScreen = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
-const homeTipWanted = () => !SNAPSHOT && !!PHONE && !fromHomeScreen() && keep.get("homescreen", "") !== "done";
+const homeTipWanted = () => !SNAPSHOT && !!PHONE && !fromHomeScreen() && !(S && S.ingress) && keep.get("homescreen", "") !== "done";   // not in Home Assistant's app
 function homeTip() {
   if (!homeTipWanted()) return null;
   const how = installPrompt ? "One tap, then it opens like an app"
@@ -911,6 +1056,7 @@ $("settings").addEventListener("click", event => {
     const seg = prio.parentElement, before = (seg.querySelector('[aria-pressed="true"]') || {dataset: {}}).dataset.pick;
     seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b === prio)));
     if (seg.dataset.field === "security" && before !== prio.dataset.pick) placeSecurity(before, prio.dataset.pick);
+    if (seg.dataset.field === "tls" && before !== prio.dataset.pick) mqttTls(before, prio.dataset.pick);
     if (seg.dataset.field === "restore") $("bk-hint").textContent = RESTORE_HINT[prio.dataset.pick];
     return;
   }
@@ -922,6 +1068,8 @@ $("settings").addEventListener("click", event => {
   if (fam) return familyAction(fam);
   const mx = event.target.closest("[data-mx]");
   if (mx) return metricsAction(mx);
+  const mq = event.target.closest("[data-mq]");
+  if (mq) return mqttAction(mq);
   const bk = event.target.closest("[data-bk]");
   if (bk) return backupAction(bk);
   const pl = event.target.closest("[data-pl]");
@@ -1193,7 +1341,7 @@ function closePlaceForm(focusId) {
 async function placePost(data, button) {
   button.disabled = true;
   try {
-    const res = await fetch("/api/places", {method: "POST", cache: "no-store", body: JSON.stringify(data),
+    const res = await fetch(BASE + "/api/places", {method: "POST", cache: "no-store", body: JSON.stringify(data),
                                              headers: {"X-ClarityNet": "1", "Content-Type": "application/json"}});
     if (res.status === 401) { signedOut(); return null; }
     const body = await res.json();

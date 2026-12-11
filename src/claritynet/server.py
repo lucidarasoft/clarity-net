@@ -12,6 +12,7 @@ import ipaddress
 import json
 import os
 import random
+import re
 import secrets
 import socket
 import socketserver
@@ -43,7 +44,7 @@ OPEN = ("/api/setup", "/api/login", "/api/login/code", "/api/logout",  # server 
 SESSION_ONLY = ("/api/password", "/api/passphrase", "/api/sessions", "/api/sessions/end",    # the owner's own, never a token
                 "/api/security-log", "/api/tokens", "/api/tokens/new", "/api/tokens/remove", "/api/viewer", "/api/two-step")
 VIEWER_OK = ("/api/ping",)                        # all a family (viewer) session may change: every other route is 403
-VIEWER_HIDDEN = ("alerts", "update", "env", "data", "startup")   # state a family session never gets (alert places, files)
+VIEWER_HIDDEN = ("alerts", "update", "env", "data", "startup", "mqtt")   # state a family session never gets (alert places, files)
 VIEWING_ONLY = "Viewing only."
 OWNER = OPEN + SESSION_ONLY                       # server mode only
 NO_TOKEN = SESSION_ONLY + ("/api/restore", "/api/update")   # never with an access token, whatever it may do (desktop mode too)
@@ -52,11 +53,14 @@ FORWARDED = ("X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "Forwar
 TLS_LOOK_EVERY = 300                              # replaced certificate files are noticed within this (seconds)
 MAX_BODY = 16 * 1024                              # the biggest request the dashboard sends is far smaller (a backup: BACKUP_MOST)
 MAX_READ = 1024 * 1024                            # bigger bodies are still read (and refused with 413), up to this
-LIVE_ONLY = ("update", "server", "listen", "addresses", "env", "alerts")   # state a saved report leaves out
+LIVE_ONLY = ("update", "server", "listen", "addresses", "env", "alerts", "mqtt")   # state a saved report leaves out
+PRESENCE = ("/api/device", "/api/forget", "/api/known", "/api/clear", "/api/restore", "/api/settings", "/api/integrations")
+                                                  # changes Home Assistant may need to hear about (Scanner.share)
 HOME = tuple(ipaddress.ip_network(net) for net in (          # server mode answers these sources (--allow-from replaces it)
     "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10",
     "::1/128", "fc00::/7", "fe80::/10"))
 LOCAL_NAMES = frozenset(("localhost", "127.0.0.1", "::1"))
+INGRESS_PATH = re.compile(r"(?:/[A-Za-z0-9._~-]+)+")     # Home Assistant's panel path, like /api/hassio_ingress/<token>
 UNKNOWN_HOST = "Unknown address. Start ClarityNet with --host-name <name> to allow it."
 NOT_ALLOWED = "Not allowed. ClarityNet answers only devices on your home network."
 REFUSED_LOG_EVERY, MOST_REFUSED = 3600, 1000      # a refused address is logged once an hour; this many are remembered
@@ -78,20 +82,21 @@ HOME_TAGS = ('<link rel="manifest" href="/manifest.webmanifest">\n<link rel="app
              '<meta name="apple-mobile-web-app-title" content="ClarityNet">\n<meta name="apple-mobile-web-app-status-bar-style" content="default">')
 
 
-def security_headers(nonce=None, trusted=True):
+def security_headers(nonce=None, trusted=True, framed=False):
     """Headers on every answer. The CSP lets only scripts with this page's nonce run (none on other answers), so a
     device name that holds code can never run it; styles may be inline (the page sets some in style attributes).
     `trusted`: the page is opened as localhost or over HTTPS. Elsewhere browsers ignore the opener policy and print
     an error about it, so it is left out there. No HSTS: the owner's certificate may go away, and the dashboard must
-    then still open over HTTP."""
-    script = f"'nonce-{nonce}'" if nonce else "'none'"
+    then still open over HTTP. `framed`: Home Assistant's panel, which shows the page in a frame of its own page (the
+    same site); no other site may frame it."""
+    script, frames = f"'nonce-{nonce}'" if nonce else "'none'", "'self'" if framed else "'none'"
     return (
         ("Content-Security-Policy", f"default-src 'none'; script-src {script}; style-src 'self' 'unsafe-inline'; "
          "img-src 'self' data:; font-src data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; "
-         "form-action 'self'; frame-ancestors 'none'"),
+         f"form-action 'self'; frame-ancestors {frames}"),
         ("X-Content-Type-Options", "nosniff"),
         ("Referrer-Policy", "no-referrer"),
-        ("X-Frame-Options", "DENY"),
+        ("X-Frame-Options", "SAMEORIGIN" if framed else "DENY"),
         *((("Cross-Origin-Opener-Policy", "same-origin"),) if trusted else ()),
         ("Cross-Origin-Resource-Policy", "same-origin"),
         ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
@@ -160,15 +165,17 @@ def font_face():
             "U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}")
 
 
-def page_for(snapshot=None, nonce=None):
+def page_for(snapshot=None, nonce=None, base=""):
     """The dashboard as one self-contained page: web/index.html with the styles and scripts put inside.
     With a snapshot baked in it works as a standalone file, no server needed. Read fresh each time,
     so page edits show on reload. A saved report leaves out the update offers and how the program runs (LIVE_ONLY).
-    `nonce`: the live page's script nonce (see security_headers). Only the live page links the home screen manifest."""
+    `nonce`: the live page's script nonce (see security_headers). `base`: the path before every address the page asks
+    for (Home Assistant's panel, Handler.ingress_path; BASE in signin.js). Only the live page opened straight links the
+    home screen manifest."""
     page = (with_nonce(read_web("index.html"), nonce)
-            .replace("<!--HOME-->", HOME_TAGS if snapshot is None else "", 1)
+            .replace("<!--HOME-->", HOME_TAGS if snapshot is None and not base else "", 1)
             .replace("/*APP_CSS*/", "\n".join([font_face(), *map(read_web, CSS_FILES)]), 1)
-            .replace("/*APP_JS*/", "\n".join(map(read_web, JS_FILES)), 1))
+            .replace("/*APP_JS*/", "\n".join(map(read_web, JS_FILES)).replace('/*BASE*/""', json.dumps(base), 1), 1))
     report = None if snapshot is None else {k: v for k, v in snapshot.items() if k not in LIVE_ONLY}
     baked = "null" if report is None else json.dumps(report).replace("<", "\\u003c")
     return page.replace("/*SNAPSHOT*/null", baked, 1)
@@ -231,6 +238,7 @@ class Handler(BaseHTTPRequestHandler):
     who, rights = "owner", "owner"                # who made this request (security log) and what it may do: "owner",
                                                   # "viewer" (family view) or a token's "read" or "change"
     refusal = None                                # a token check that must wait (signed_in): answered 429
+    base = ""                                     # Home Assistant's panel path (ingress_path), '' for every other request
 
     def log_message(self, *args):                 # keep the terminal for the device list
         pass
@@ -285,6 +293,8 @@ class Handler(BaseHTTPRequestHandler):
             shot["role"] = "viewer"
         elif auth and self.rights == "owner":
             shot.update(role="owner", **auth.status())
+            if self.base:                         # Home Assistant's panel: no sign-in here, maybe no password yet
+                shot.update(ingress=True, password=not auth.needed())
         return shot
 
     def shown(self):
@@ -299,6 +309,9 @@ class Handler(BaseHTTPRequestHandler):
             return False
         self.cookies, self.nonce, self.seen, self.refusal = [], None, None, None   # this request's own (a connection can carry several)
         self.who, self.rights = "owner", "owner"
+        self.base = self.ingress_path()
+        if self.base:                             # Home Assistant checked who it is: from any name and address
+            return True
         self.server.proxy_hint(self)
         allowed = self.server.allowed(self.client_ip())
         if allowed and self.host_ok():
@@ -311,6 +324,15 @@ class Handler(BaseHTTPRequestHandler):
             self.server.refused(self.client_ip())
             self.reply(403, NOT_ALLOWED + "\n", "text/plain")
         return False
+
+    def ingress_path(self):
+        """Home Assistant's panel (the add-on's ingress): the path before every address of the page (X-Ingress-Path),
+        only on a request from the Supervisor's own address (DashboardServer.ingress); else ''. Home Assistant signed
+        the person in (an administrator: the panel shows only to them), so such a request counts as the owner's."""
+        path = self.headers.get("X-Ingress-Path") or ""
+        if not path or self.server.ingress is None or plain_ip(self.client_address[0]) != self.server.ingress:
+            return ""
+        return path if INGRESS_PATH.fullmatch(path) else ""
 
     def host_ok(self):
         """The page was opened by a name this server knows (an exact list, so another website's name that points
@@ -327,7 +349,8 @@ class Handler(BaseHTTPRequestHandler):
     def same_origin(self):
         """The page that sent this request, when the browser names it (Origin, else Referer), is this server, by the
         same name and port as the Host header. "null" (a sandboxed frame) is refused. With neither header (curl, the
-        command line) the header and the session or key decide."""
+        command line) the header and the session or key decide. In Home Assistant's panel the browser's name may come as
+        Host or as X-Forwarded-Host (Home Assistant's own proxy)."""
         origin = self.headers.get("Origin")
         if origin is None:
             origin = self.headers.get("Referer")
@@ -337,7 +360,8 @@ class Handler(BaseHTTPRequestHandler):
             parts = urlsplit(origin)
         except ValueError:
             return False
-        return parts.scheme in ("http", "https") and parts.netloc.lower() == self.client()[2].lower()
+        names = {self.client()[2], *((self.headers.get("Host") or "", self.last_value("X-Forwarded-Host")) if self.base else ())}
+        return parts.scheme in ("http", "https") and parts.netloc.lower() in {name.lower() for name in names if name}
 
     def read_body(self):
         """Read the whole request body before any reply. Closing a connection that still holds unread
@@ -440,6 +464,9 @@ class Handler(BaseHTTPRequestHandler):
         auth = self.server.auth
         if not auth:
             return True
+        if self.base:
+            self.who = "Home Assistant"
+            return True
         if self.from_command_line():
             self.who = "command line"
             return True
@@ -466,11 +493,12 @@ class Handler(BaseHTTPRequestHandler):
         return signin.cookie_value(self.headers.get("Cookie"), self.client()[1])
 
     def send_cookie(self, token, max_age=None):
-        self.cookies.append(signin.cookie(token, max_age, self.client()[1]))
+        if not self.base:                         # never a cookie for Home Assistant's own site
+            self.cookies.append(signin.cookie(token, max_age, self.client()[1]))
 
     def end_headers(self):
         trusted = not hasattr(self, "headers") or self.client()[1] or host_name(self.client()[2]) in LOCAL_NAMES
-        for name, value in security_headers(self.nonce, trusted):
+        for name, value in security_headers(self.nonce, trusted, bool(self.base)):
             self.send_header(name, value)
         for value in self.cookies:
             self.send_header("Set-Cookie", value)
@@ -562,7 +590,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as problem:
                 self.send_json(400, {"error": str(problem)})
         elif self.path in PAGES:
-            self.send_page(page_for)
+            self.send_page(functools.partial(page_for, base=self.base))
         elif self.path == "/api/state":
             self.send_state()
         elif self.path == "/api/backup":         # Settings > Data > Download backup (the owner only: tokens stop above)
@@ -627,6 +655,8 @@ class Handler(BaseHTTPRequestHandler):
         except (ScanError, OSError) as problem:
             self.send_json(500, {"error": str(problem)})
         else:
+            if self.path in PRESENCE:
+                self.scanner.share()
             if answer is None:
                 self.send_state()
             else:
@@ -828,12 +858,22 @@ class Handler(BaseHTTPRequestHandler):
         return {"ok": True}
 
     def change_password(self):
-        """Settings > Security: {"current", "new"}. Every other device is signed out; this one gets a new session."""
-        data = self.body()
+        """Settings > Security: {"current", "new"}. Every other device is signed out; this one gets a new session. In
+        Home Assistant's panel (no session there) with no password yet: {"new"} sets the one the port asks for."""
+        data, auth = self.body(), self.server.auth
         current, new = data.get("current"), data.get("new")
-        if not (isinstance(current, str) and current and isinstance(new, str) and new):
+        if not (isinstance(new, str) and new):
             raise ValueError
-        token, keep = self.server.auth.change(current, new, self.token(), str(self.client_ip()), self.device())
+        if self.base and auth.needed():
+            auth.set(new)
+            self.note("setup")
+            log("INFO", "Owner password set in Home Assistant.")
+            return {"ok": True}
+        if not (isinstance(current, str) and current):
+            raise ValueError
+        token, keep = auth.change(current, new, self.token(), str(self.client_ip()), self.device())
+        if self.base:                             # no cookie for Home Assistant's site: that new session is not needed
+            auth.sessions.end(token)
         self.send_cookie(token, signin.KEEP_IDLE if keep else None)
         return {"ok": True}
 
@@ -872,6 +912,17 @@ class Handler(BaseHTTPRequestHandler):
     def place_told(self, what, config):
         """An alert place was added, changed or removed: a line in the security log, named as the page shows it."""
         self.note(f"place_{what}", config.get("name") or label(config))
+
+    def integrations(self):
+        """Settings > Integrations > Home Assistant (MQTT): {"action": "save" | "test", "mqtt": {...}} (mqtt.Mqtt.act).
+        A save is a line in the security log."""
+        mqtt, data = self.scanner.mqtt, self.body()
+        if not mqtt:
+            raise ValueError
+        answer = mqtt.act(data)
+        if data.get("action") == "save":
+            self.note("mqtt", "on" if mqtt.config()["on"] else "off")
+        return answer
 
     def alert_action(self):
         """An "It's mine" button on a phone alert (ntfy): {"code"}, with no session: the one-time code is the right to
@@ -989,6 +1040,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/services": (services, "That device is not here right now."),
         "/api/update": (update, UNREADABLE),
         "/api/places": (places, "That alert place could not be read."),
+        "/api/integrations": (integrations, "That could not be read."),
         "/api/setup": (owner_setup, UNREADABLE),
         "/api/login": (sign_in, "Type your password."),
         "/api/login/code": (sign_in_code, "Type the code from your app."),
@@ -1024,7 +1076,8 @@ class DashboardServer(ThreadingHTTPServer):
     without sign-in). `allow`: the networks it answers (None: home networks in server mode, else this computer
     only; this computer always); `names`: more names it may be opened by (--host-name). `tls`: (certificate, key)
     files for HTTPS (--tls-cert, --tls-key; TlsError when they can't be used); `proxies`: networks of reverse proxies
-    whose X-Forwarded-* headers count (--trusted-proxy).
+    whose X-Forwarded-* headers count (--trusted-proxy). `ingress`: the Home Assistant Supervisor's address (the add-on),
+    whose panel requests count as the owner's (Handler.ingress_path), or None.
     Raises OSError when another program has the port. Binding alone can't tell: Windows (and macOS
     with SO_REUSEADDR) let 127.0.0.1:port bind next to a program listening on 0.0.0.0:port, and
     would then take its traffic. So first knock on the port; on Windows also hold it exclusively,
@@ -1033,11 +1086,13 @@ class DashboardServer(ThreadingHTTPServer):
     MOST_OPEN, SLOT_WAIT = 64, 5                  # connections at once (a thread each); one more waits this long
     request_queue_size = 16                       # connections the system holds while all slots are taken
 
-    def __init__(self, port, scanner, asked_port=None, key="", auth=None, listen="127.0.0.1", allow=None, names=(), tls=None, proxies=()):
+    def __init__(self, port, scanner, asked_port=None, key="", auth=None, listen="127.0.0.1", allow=None, names=(), tls=None, proxies=(),
+                 ingress=None):
         where = ipaddress.ip_address(listen)
         if not (where.is_loopback or auth):
             raise ValueError("ClarityNet never listens on the network without sign-in.")
         self.tls, self.proxies, self.hinted = tls, tuple(proxies), False
+        self.ingress = plain_ip(ingress) if ingress and auth else None      # never without sign-in on the port
         self.context = tls_context(*tls) if tls else None
         self.tls_lock, self.tls_seen, self.tls_looked = threading.Lock(), tls_stamp(*tls) if tls else None, time.monotonic()
         self.scanner, self.asked_port, self.key, self.auth = scanner, asked_port or port, key, auth

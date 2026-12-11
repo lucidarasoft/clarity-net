@@ -35,6 +35,8 @@ It is checked again, and finished, before 1.1 is released. "Later" names the sto
 | Alerts out | HTTPS with the certificate checked and no redirects followed; tokens in headers or (Telegram) the address, never in messages or logs; email with STARTTLS or SSL and the certificate checked ("None" only when chosen, with a warning); device names sent as plain text (no Markdown or HTML, Discord mentions off) |
 | Updates | Signed with Ed25519 by the release job; checked (signature, size, SHA-256) before anything installs. Only the owner starts one (no token). The Linux service asks a root helper that checks and downloads by itself; from the service it reads only the request time and the automatic update choices, never a path, version or file |
 | Docker | Two capabilities (`NET_RAW`, `NET_BIND_SERVICE`), `no-new-privileges`, read-only files, image signed with cosign, SBOM and provenance |
+| Home Assistant panel | The add-on's panel (ingress) counts as the owner only on a request from the Supervisor's address (looked up by its name `supervisor`, never fixed) with a valid `X-Ingress-Path`; the same header from anyone else changes nothing; no cookie there; framing allowed only by the same site (`frame-ancestors 'self'`) and only in the panel; ClarityNet's own port still asks for the password |
+| Home Assistant (MQTT) | Only to the broker the owner sets; TLS checks the broker's certificate and name; the password in `secrets.json` (shown as `••••`), never in backups, saved reports or logs; never subscribes, so nothing can be sent to ClarityNet that way |
 
 ## ASVS 5.0 Level 2 check
 

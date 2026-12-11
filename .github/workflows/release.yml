@@ -16,6 +16,8 @@
 # After that, the "docker" job builds the image ghcr.io/lucidarasoft/claritynet from the published wheel (tags X.Y.Z,
 # X.Y, X and latest; amd64, arm64, arm/v7), tests it, pushes it with SBOM and provenance, and signs it with cosign
 # (keyless, GitHub OIDC). It runs last, so a failed image never holds up the release; "Re-run failed jobs" retries it.
+# Then it publishes the Home Assistant add-on (ha-addon/) to the branch home-assistant with this version, so Home
+# Assistant offers the update only once its image exists. To hold a bad version back there, push the one before.
 name: release
 
 on:
@@ -174,7 +176,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60                         # arm builds run in QEMU
     permissions:
-      contents: read
+      contents: write                           # to publish the Home Assistant add-on (branch home-assistant)
       packages: write                           # to push to ghcr.io
       id-token: write                           # keyless cosign signature (GitHub OIDC)
     env:
@@ -263,3 +265,17 @@ jobs:
           cosign verify "$IMAGE:$VERSION" \
             --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
+      - name: Publish the Home Assistant add-on (branch home-assistant) with this version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          addon=$(mktemp -d)
+          cp -r ha-addon/. "$addon"
+          sed -i "s/^version: .*/version: \"$VERSION\"/" "$addon/claritynet/config.yaml"
+          grep -qx "version: \"$VERSION\"" "$addon/claritynet/config.yaml"
+          cd "$addon"
+          git init -q -b home-assistant
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "ClarityNet $VERSION for Home Assistant"
+          git push -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" HEAD:home-assistant

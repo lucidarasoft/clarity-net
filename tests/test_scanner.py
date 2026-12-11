@@ -272,6 +272,20 @@ class Runs(unittest.TestCase):
             sweep.run()
         self.assertIn("Something unexpected stopped the scan (RuntimeError: boom)", sweep.error)
 
+    def test_home_assistant_hears_only_after_a_scan_that_worked(self):
+        """#56: presence goes to Home Assistant after each good scan (a failed one would make every device look away)."""
+        shared = mock.Mock()
+        sweep = Scanner(store=Store(None), mqtt=shared)
+        sweep.share()                                                    # no scan yet
+        with mock.patch.object(Scanner, "_scan", side_effect=ScanError("No network.")):
+            sweep.run()
+        shared.sync.assert_not_called()
+        with mock.patch.object(Scanner, "_scan", return_value=[]):
+            sweep.run()
+        shared.sync.assert_called_once()
+        self.assertEqual(shared.sync.call_args[0][0]["devices"], [])
+        self.assertEqual(sweep.snapshot()["mqtt"], shared.state.return_value)
+
     def test_start_runs_once_at_a_time(self):
         sweep = Scanner(store=Store(None))
         with mock.patch.object(Scanner, "run") as run:

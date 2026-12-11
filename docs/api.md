@@ -121,6 +121,9 @@ series under the new name; `key` stays the same.
 
 ## Home Assistant example
 
+For home or away of each phone, the easier way is **Settings > Integrations > Home Assistant (MQTT)**: watched devices
+show up as device trackers by themselves ([server guide](server.md#home-assistant)). The API suits your own sensors.
+
 A sensor with the number of devices online, in `configuration.yaml`:
 
 ```yaml

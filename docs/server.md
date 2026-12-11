@@ -5,7 +5,7 @@ This guide sets up ClarityNet on a computer that stays on, so you can open the d
 laptop at home and get alerts on your phone. It takes about 10 minutes.
 
 Contents: [Pick a way](#pick-a-way) | [Docker in 3 steps](#docker-in-3-steps) |
-[Linux service](#linux-service) | [Windows or Mac at boot](#windows-or-mac-at-boot) | [First sign-in](#first-sign-in) | [Move your data](#move-your-data) | [Phone alerts](#phone-alerts) | [Away from home](#away-from-home) |
+[Linux service](#linux-service) | [Windows or Mac at boot](#windows-or-mac-at-boot) | [Home Assistant](#home-assistant) | [First sign-in](#first-sign-in) | [Move your data](#move-your-data) | [Phone alerts](#phone-alerts) | [Away from home](#away-from-home) |
 [HTTPS](#https) | [NAS notes](#nas-notes) | [Problems and fixes](#problems-and-fixes) | [Updates](#updates) |
 [Security in short](#security-in-short)
 
@@ -16,6 +16,7 @@ Contents: [Pick a way](#pick-a-way) | [Docker in 3 steps](#docker-in-3-steps) |
 | A Raspberry Pi, NAS or Linux server with Docker | [Docker](#docker-in-3-steps) (easiest) |
 | A Linux computer without Docker (Raspberry Pi OS, Debian, Ubuntu) | The [Linux service](#linux-service): one command |
 | A Windows PC or Mac that stays on | Install ClarityNet as usual, then [run it at boot](#windows-or-mac-at-boot): one command, or a tick in the Windows installer |
+| Home Assistant OS | The [Home Assistant add-on](#home-assistant): open it from Home Assistant's sidebar |
 
 Docker works on **Linux hosts only**. Docker Desktop on Windows and macOS runs containers inside a small virtual
 machine, so ClarityNet can't see your devices there. Use the normal install on those systems.
@@ -204,6 +205,31 @@ About shows it too.
   Mac, the `.pyz` or `pip` copy updates itself at night.
 - The Windows task runs without your password, so it can't open shared folders on other computers. ClarityNet
   doesn't need them.
+
+## Home Assistant
+
+**The add-on** (Home Assistant OS, on amd64, arm64 and 32-bit ARM):
+
+1. In Home Assistant, open **Settings > Add-ons > Add-on store**, then the menu (three dots) > **Repositories**.
+2. Add `https://github.com/lucidarasoft/clarity-net#home-assistant`.
+3. Install **ClarityNet**, choose **Start**, and turn on **Show in sidebar**.
+
+The sidebar panel opens the dashboard with no extra password: Home Assistant has signed you in, and ClarityNet trusts
+the panel only from Home Assistant's own Supervisor. ClarityNet's own address (port 8765, for phones and other
+computers) still asks for a password: set it in **Settings > Security**, or with the setup code from the add-on's
+**Log** tab. The add-on's **Configuration** tab sets the scan interval, the network range and the internet check.
+
+**Home or away in Home Assistant** (MQTT, with the add-on or any other way of running ClarityNet):
+
+1. Install an MQTT broker (the **Mosquitto broker** add-on) and add the **MQTT** integration in Home Assistant.
+2. In ClarityNet: **Settings > Integrations > Home Assistant (MQTT) > Set up**. Type the broker's address (in the
+   add-on: `localhost`), a Home Assistant user and its password, then **Test connection** and **Save and turn on**.
+3. Turn on **Alert on come and go** for the phones you care about.
+
+Each watched device appears as a device tracker (`home` or `not_home`), with sensors for devices online, new devices
+and, with the internet check on, the internet. A phone turns away after it is missing for **Gone after**. When
+ClarityNet stops, the entities show as unavailable; turning the integration off removes them. No YAML is needed.
+TLS (port 8883) checks the broker's certificate. The broker password is kept in `secrets.json`, never in a backup.
 
 ## First sign-in
 
@@ -468,7 +494,8 @@ for everyone shows a download link (an update needs an administrator's approval)
 
 **pipx in your home folder.** Settings shows the command: `pipx upgrade claritynet`, then start ClarityNet again.
 
-**Home Assistant add-on.** Home Assistant keeps it up to date.
+**Home Assistant add-on.** Home Assistant keeps it up to date: each release reaches the add-on store once its image
+is out.
 
 To stop the daily check: `CLARITYNET_UPDATE_CHECK=off` (or `--no-update-check`). `CLARITYNET_UPDATES=off` keeps the
 check but never installs by itself.

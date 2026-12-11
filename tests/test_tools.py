@@ -10,6 +10,7 @@ import http.server
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -330,6 +331,35 @@ class DockerImage(unittest.TestCase):
                      '[ "$size" -lt 80000000 ]', "cosign sign --yes", "cosign verify",
                      "--certificate-oidc-issuer https://token.actions.githubusercontent.com"):
             self.assertIn(part, job)
+
+
+class HomeAssistantAddon(unittest.TestCase):
+    """#49: the add-on (ha-addon/), read as text: Home Assistant itself is not in CI. The release job publishes it with
+    the release's version, after the image."""
+    ADDON = ROOT / "ha-addon"
+    CONFIG = (ADDON / "claritynet" / "config.yaml").read_text(encoding="utf-8")
+
+    def test_config_uses_the_image_the_host_network_and_the_panel(self):
+        from claritynet import cli
+        from claritynet.actions import DEFAULT_PORT
+        for line in ("slug: claritynet", "image: ghcr.io/lucidarasoft/claritynet", "host_network: true", "ingress: true",
+                     f"ingress_port: {DEFAULT_PORT}", "panel_icon: mdi:radar", "panel_title: ClarityNet",
+                     "  CLARITYNET_INSTALL: home-assistant", "init: false", "  - NET_RAW", "  - aarch64", "  - amd64"):
+            self.assertIn(line + "\n", self.CONFIG)
+        schema = self.CONFIG[self.CONFIG.index("schema:"):]
+        self.assertEqual(re.findall(r"^  (\w+):", schema, re.M), list(cli.ADDON_OPTIONS))       # every option is read
+        translated = (self.ADDON / "claritynet" / "translations" / "en.yaml").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"^  (\w+):", translated, re.M), list(cli.ADDON_OPTIONS))
+        self.assertIn("name: ", (self.ADDON / "repository.yaml").read_text(encoding="utf-8"))
+        self.assertEqual((self.ADDON / "claritynet" / "icon.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+
+    def test_release_job_publishes_it_after_the_image(self):
+        text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        job = text[text.index("\n  docker:"):]
+        self.assertIn("contents: write", job)
+        self.assertLess(job.index("cosign verify"), job.index("HEAD:home-assistant"))
+        self.assertIn('sed -i "s/^version: .*/version: \\"$VERSION\\"/"', job)
+        self.assertIn('version: "0.0.0"', self.CONFIG)                               # the job's sed finds this line
 
 
 class Docs(unittest.TestCase):

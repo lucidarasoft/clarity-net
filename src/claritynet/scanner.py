@@ -17,7 +17,7 @@ from .alerts import device_link
 from .devices import away_device, describe
 from .names import DhcpListener, NameLookups
 from .log import say
-from .store import ALERT_FIELDS, KIND_NAMES, SAVE_EVERY, Store
+from .store import KIND_NAMES, OWN_STATE, SAVE_EVERY, Store
 from .system import (MAX_ADDRESSES, PORT_GAP, QUICK_PORTS, SERVICES, SYSTEM, ScanError, default_gateways, in_docker_bridge,
                      interface_details, knock, link_type, local_ip, neighbours, nudge, online, ping, worker_count)
 from .vendors import VENDORS
@@ -86,9 +86,10 @@ def find_network(chosen=None):
 class Scanner:
     """Runs scans in the background and keeps the latest result for the dashboard."""
 
-    def __init__(self, subnet=None, demo=False, on_done=None, store=None, updater=None, server=False, env=(), alerts=None):
+    def __init__(self, subnet=None, demo=False, on_done=None, store=None, updater=None, server=False, env=(), alerts=None, mqtt=None):
         self.subnet, self.demo, self.on_done, self.updater = subnet, demo, on_done, updater
         self.alerts = alerts                                      # the alert places (alerts.Alerts), or None (--save, tests)
+        self.mqtt = mqtt                                          # Home Assistant presence (mqtt.Mqtt, server mode), or None
         self.server, self.address = server, ""                    # server mode (--server), and its address on this computer
         self.addresses = []                                       # server mode: where other devices open it (DashboardServer.urls)
         self.env = list(env)                                      # options set by CLARITYNET_ variables: names only, never values
@@ -208,6 +209,7 @@ class Scanner:
             self.alerts.send(alerts, self.link_base())
         if found is not None:
             self.plan_checks()
+        self.share()
         if self.on_done:
             self.on_done(self)
 
@@ -349,6 +351,12 @@ class Scanner:
         shown = describe(raw, rec)
         return {"key": key, "name": shown["name"], "ip": shown["ip"], "mac": shown["mac"], "maker": shown["vendor"], "kind": shown["kind"]}
 
+    def share(self):
+        """Home Assistant presence (mqtt.Mqtt): the new facts after a scan or a change on the page; only once a scan
+        worked (before it every watched device would look away)."""
+        if self.mqtt and self.finished and not self.error:
+            self.mqtt.sync(self.snapshot(), self.link_base())
+
     def link_base(self):
         """The dashboard address alerts link to: the owner's choice, else the first address this copy prints."""
         chosen = self.store.settings.get("alert_link")
@@ -423,13 +431,14 @@ class Scanner:
                 "find": None if self.finding is None else {k: list(v) if isinstance(v, list) else v for k, v in self.finding.items()},
                 "kinds": list(KIND_NAMES), "devices": devices, "events": store.recent() if viewing == here else [],
                 "networks": store.networks_list(), "viewing": viewing, "watched": store.watched(viewing),
-                "settings": {k: v for k, v in store.settings.items() if k not in ALERT_FIELDS}, "platform": SYSTEM,
+                "settings": {k: v for k, v in store.settings.items() if k not in OWN_STATE}, "platform": SYSTEM,
                 "alerts": {"places": self.alerts.state() if self.alerts else [], "link": store.settings["alert_link"],
                            "auto": "" if store.settings["alert_link"] else self.link_base(), "rules": store.rules(self.server)},
                 "startup": None if self.demo or self.server else startup_enabled(), "data": store.facts(),
                 "version": self.updater.shown_version if self.updater else __version__,
                 "build": __build__,                                   # saved reports record which build made them
                 **({"update": self.updater.state()} if self.updater else {}),
+                **({"mqtt": self.mqtt.state()} if self.mqtt else {}),
             }
 
     def _step(self, progress, phase=None):
