@@ -173,7 +173,6 @@ const TIPS = {
     + "to mark it known (each button works once, within a day). Several new devices: Open shows them all.",
   alertlink: "Alerts link here. Use an address your phone can open. Leave it empty to use the first address ClarityNet shows.",
   startup: "Starts ClarityNet quietly when you sign in to this computer (Windows, macOS or Linux), without opening the page. To see the page later, start ClarityNet again: it opens the one already running.",
-  quit: "To stop the program, use Quit ClarityNet at the bottom of Settings. Scanning, the activity log and alerts then stop until you start it again.",
   envvars: "Some settings were given when ClarityNet started (environment variables). Change them where ClarityNet is started, for example in your Docker compose file or the Home Assistant add-on's Configuration tab.",
   server: "ClarityNet runs on this computer all day and you open it from other devices. Programs that act on this computer's own screen are hidden.",
   addresses: "Open one of these on any phone or computer at home. They work only on your home network.",

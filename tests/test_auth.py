@@ -12,6 +12,7 @@ import os
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import support
@@ -68,6 +69,18 @@ class Rules(unittest.TestCase):
                 self.assertIsNone(reason, password)
             else:
                 self.assertIn(refused, reason or "", password)
+
+    def test_common_list_from_seclists(self):
+        for password in ("mailcreated5240", "PasswordStandard", "QWERTY123456789", "ｍａｉｌｃｒｅａｔｅｄ５２４０"):
+            self.assertIn("too common", auth.check_rules(password) or "", password)
+        self.assertIsNone(auth.check_rules("mailcreated5241"))
+        text = (Path(auth.__file__).parent / "web" / "common-passwords.txt").read_text("utf-8")
+        self.assertIn("SPDX-License-Identifier: MIT", text)                      # credited in NOTICE
+        entries = [line for line in text.splitlines() if not line.startswith("#")]
+        self.assertGreater(len(entries), 50)
+        for entry in entries:
+            self.assertGreaterEqual(len(entry), auth.SHORTEST, entry)            # shorter ones are refused by length
+            self.assertEqual(entry, auth.normal(entry).casefold(), entry)
 
     def test_each_code_point_counts_once_after_nfkc(self):
         self.assertIsNone(auth.check_rules("ｆｕｌｌｗｉｄｔｈ ｗｏｒｄｓ"))          # 15 characters, wide letters become plain

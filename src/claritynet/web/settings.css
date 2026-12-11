@@ -5,7 +5,7 @@
 .brand .star{width:15px;height:15px}
 .scrim{position:fixed;inset:0;z-index:60;background:rgba(9,13,22,.42);opacity:0;visibility:hidden;transition:opacity .35s,visibility 0s .35s}
 .scrim.open{opacity:1;visibility:visible;transition:opacity .35s}
-.drawer{position:fixed;top:0;right:0;bottom:0;z-index:61;display:flex;flex-direction:column;width:min(440px,100vw);border-left:1px solid var(--line);background:var(--panel);
+.drawer{position:fixed;top:0;right:0;bottom:0;z-index:61;display:flex;flex-direction:column;width:min(440px,100%);border-left:1px solid var(--line);background:var(--panel);
   box-shadow:-30px 0 70px -35px rgba(0,0,0,.55);transform:translateX(104%);visibility:hidden;transition:transform .5s var(--ease),visibility 0s .5s,width .3s var(--ease)}
 .drawer.open{transform:none;visibility:visible;transition:transform .5s var(--ease),width .3s var(--ease)}
 .dr-head{display:flex;align-items:center;gap:6px;min-height:62px;padding:12px 20px;border-bottom:1px solid var(--line)}
@@ -42,9 +42,15 @@
 .sr-chip.warn{background:color-mix(in srgb,var(--accent) 15%,transparent);color:var(--accent)}
 .sr-chip.gold{background:color-mix(in srgb,var(--star-a) 18%,transparent);color:color-mix(in srgb,var(--star-a) 70%,var(--ink))}
 .sr-chip.gold.crit{background:color-mix(in srgb,var(--bad) 13%,transparent);color:var(--bad)}
-.sr-quit{margin-top:6px;border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent);border-radius:0 0 12px 12px}
-.sr-quit .sr-ico{color:var(--bad)}
-.sr-quit b{color:var(--bad)}
+/* Quit: last, apart from the categories (at the foot of the panel when there is room), quiet until pointed at */
+.set-root{display:flex;flex-direction:column}
+.sr-list{display:flex;flex:1 0 auto;flex-direction:column}
+.sr-end{margin-top:auto;padding-top:28px}
+.sr-end::before{content:"";display:block;height:1px;margin:0 10px 8px;background:color-mix(in srgb,var(--line) 70%,transparent)}
+.sr-quit{min-height:48px}
+.sr-quit .sr-ico{background:none;color:color-mix(in srgb,var(--bad) 80%,var(--muted))}
+.sr-quit b{color:color-mix(in srgb,var(--bad) 85%,var(--ink))}
+.sr-quit:hover{background:color-mix(in srgb,var(--bad) 7%,transparent)}
 /* a page: groups, each a small heading over a rounded card of rows */
 .sg{margin-top:18px}
 .sg:first-child{margin-top:12px}
@@ -97,7 +103,6 @@
   .drawer.wide .sr-row[aria-current=page]{background:var(--bg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--line) 80%,transparent)}
   .drawer.wide .sr-row[aria-current=page] b{font-weight:600}
   .drawer.wide .sr-row[aria-current=page] .sr-ico{background:var(--navy);color:var(--on)}
-  .drawer.wide .sr-quit{border-radius:12px}
   .drawer.wide .pg.dr-body{padding-left:24px;padding-right:24px}
   .drawer.wide .nets-top{margin:0 -24px;padding-left:24px;padding-right:24px}
 }

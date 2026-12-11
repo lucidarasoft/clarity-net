@@ -8,7 +8,7 @@ Level 2 for authentication, sessions and the web front end. The desktop version 
 
 To report a problem privately, see [SECURITY.md](../SECURITY.md).
 
-**Status:** checked for the 1.1 release against the code on `release/1.1` (see the end).
+**Status:** each row below is the current state of the code. To check it yourself, see the end.
 
 ## In short
 
@@ -40,7 +40,7 @@ To report a problem privately, see [SECURITY.md](../SECURITY.md).
 
 ## ASVS 5.0 Level 2 check
 
-Result: **Pass**, **Fixed** (a gap the first pass found, closed for 1.1) or **N/A** (does not apply, with the reason).
+Result: **Pass** or **N/A** (does not apply, with the reason).
 
 ### V6 Authentication
 
@@ -50,7 +50,7 @@ Result: **Pass**, **Fixed** (a gap the first pass found, closed for 1.1) or **N/
 | No composition rules, no forced changes | Pass | |
 | Any printable character, Unicode, no cutting, no changes except NFKC | Pass | |
 | Paste and password managers work; a way to show the password | Pass | `autocomplete` set; **Show** button |
-| Refuse common and context-specific passwords | Fixed, in part | Runs, repeated parts, a short list of long common ones and "claritynet" are refused. Not a full top-3,000 list of breached 15+ character passwords: that list is a download, left for the owner to decide |
+| Refuse common and context-specific passwords | Pass | Every 15+ character password among the 100,000 most used (SecLists, `web/common-passwords.txt`), a short list of other long common ones, runs, repeated parts and "claritynet" are refused |
 | Check against breached passwords | N/A | It would need an outside service or a large list; ClarityNet sends nothing to other sites. The 15-character minimum and the rules above stand in |
 | Changing the password needs the current one | Pass | Settings > Security |
 | No default password; first set-up protected | Pass | Setup code from the log, 60 minutes |
@@ -60,7 +60,7 @@ Result: **Pass**, **Fixed** (a gap the first pass found, closed for 1.1) or **N/
 | Passwords stored with a slow, salted hash | Pass | scrypt, see above |
 | Tell the owner about changes to sign-in details | Pass | Settings > Security > Activity; an optional alert for a sign-in from a new device |
 | Multi-factor authentication | Pass | Two-step verification: TOTP (RFC 6238, SHA-1, 6 digits, 30 s, one step either side), each code works once; owner only |
-| Recovery codes stored with a salted slow hash (they have under 112 bits) | Fixed | 10 codes of 50 bits, each kept as scrypt with one 16-byte salt per set (was SHA-256) |
+| Recovery codes stored with a salted slow hash (they have under 112 bits) | Pass | 10 codes of 50 bits, each kept as scrypt with one 16-byte salt per set |
 | Least privilege for other users | Pass | Family view: a read-only role; every change route answers 403 except Ping now (an allow-list), and its state holds no alert places or file paths |
 | Federated sign-in (OAuth, OIDC, SAML) | N/A | Not offered |
 
@@ -75,7 +75,7 @@ Result: **Pass**, **Fixed** (a gap the first pass found, closed for 1.1) or **N/
 | Sign-out ends the session on the server, and is easy to find | Pass | Settings > Security (and Settings > Sign out for a family session) |
 | Other sessions end after a password change; the option after other sign-in changes | Pass | Password: every other device is signed out (also after `--set-password`). Two-step on or off: **Sign out everywhere else** |
 | See and end active sessions | Pass | Settings > Security |
-| Ask for the password again before changes to how anyone signs in | Fixed | Now also for a new access token, a family password and turning two-step on (before: only a password change and two-step off). Ending sessions and turning family view off only take access away, so they don't ask. In Home Assistant's panel with no password set yet there is none to ask |
+| Ask for the password again before changes to how anyone signs in | Pass | For a new password, a new access token, a family password and turning two-step on or off. Ending sessions and turning family view off only take access away, so they don't ask. In Home Assistant's panel with no password set yet there is none to ask |
 
 ### V3 Web front end
 
@@ -105,9 +105,8 @@ Result: **Pass**, **Fixed** (a gap the first pass found, closed for 1.1) or **N/
 | V4 API | Pass | Body and connection limits, time-outs, POST for changes; tokens with limited rights for other programs |
 | V13 Configuration | Pass | `Server: claritynet` only; standard library only, no outside packages |
 
-## How this was checked
+## How to check
 
-By reading the code and its tests (`tests/test_auth.py`, `tests/test_server.py`, `tests/test_cli.py`) on `release/1.1`,
-2026-12-11, after every story of epic #25 was in. Fixed in the same check: the password asked again for a new
-access token, a family password and two-step on; recovery codes kept as a salted scrypt hash; runs and repeated
-parts refused as passwords. Each fix has a test.
+Read the code and its tests: `src/claritynet/auth.py` and `src/claritynet/server.py`, with `tests/test_auth.py`,
+`tests/test_server.py` and `tests/test_cli.py`. Run the tests with
+`python -m unittest discover -s tests`.

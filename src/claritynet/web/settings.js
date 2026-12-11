@@ -371,7 +371,7 @@ function renderSettings() {
 function renderRoot() {
   const path = wideOn() ? catOf(curPath()) : "";
   const rows = catsShown().map(([key], i) => ({key, html: rootRow(key, i, key === path)}));
-  if (!S.server) rows.push({key: "quit", html: `<li data-key="quit" style="--i:${rows.length}"><button class="sr-row sr-quit" type="button" data-set="quit">`
+  if (!S.server) rows.push({key: "quit", html: `<li class="sr-end" data-key="quit" style="--i:${rows.length}"><button class="sr-row sr-quit" type="button" data-set="quit">`
     + `<span class="sr-ico">${glyph(CAT_ICONS.quit, 18, 1.7)}</span><span class="sr-txt"><b>Quit ClarityNet</b><small>Stops scans and alerts</small></span></button></li>`});
   patchList($("sr-list"), rows, true);
 }
@@ -442,10 +442,9 @@ const PAGES = {
     const urls = S.addresses || [];
     return [
       group("look", "", themeRow() + (S.startup == null ? "" : setRow("Start at sign-in", "startup", setSwitch("startup", S.startup, "Start at sign-in")))),
-      group("program", "", setRow("ClarityNet program", S.server ? "serverstop" : "quit", "", `Running since ${day(S.started)}, ${clock(S.started)}`)),
       S.server && group("server", "Running as a server", `<p class="sg-note">Open it on other devices at home${info("addresses")}</p><ul class="ab-addrs">`
         + urls.map(url => `<li><span title="${esc(url)}">${esc(url)}</span><button class="copy" type="button" data-copy="${esc(url)}" aria-label="Copy ${esc(url)}" title="Copy address">${I.copy}</button></li>`).join("")
-        + "</ul>", "server"),
+        + "</ul>" + setRow("Stop the server", "serverstop", "", "From where it runs"), "server"),
     ];
   },
   scanning() {
@@ -509,7 +508,8 @@ function aboutCard() {
   const u = readOnly() ? null : upd(), rows = u ? updateBlock(u) : "";
   const built = S.build ? "Build " + esc(S.build) : u && u.how === "home-assistant" ? "Updated by Home Assistant"
     : "Built from source" + (u && u.how === "source" ? " · update with git pull" : "");
-  return `<div class="set-about"><div class="ab-top"><div class="ab-ver"><b>ClarityNet ${esc(version)}</b><small>${built}</small></div>`
+  const since = !readOnly() && S.started ? `<small>Running since ${when(S.started).replace("Today", "today")}</small>` : "";
+  return `<div class="set-about"><div class="ab-top"><div class="ab-ver"><b>ClarityNet ${esc(version)}</b><small>${built}</small>${since}</div>`
     + `<button class="copy" type="button" data-copy="${esc(full)}" aria-label="Copy version" title="Copy version">${I.copy}</button></div>${rows}</div>`
     + `<p class="ab-by">by <a class="brandlink" href="https://lucidarasoft.com" target="_blank" rel="noopener">${I.star}LucidaraSoft</a> · `
     + `<a class="lic" href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache 2.0</a></p>`;
