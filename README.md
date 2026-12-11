@@ -58,7 +58,7 @@ The dashboard opens in your browser and the program keeps scanning while it runs
 | `claritynet --internet cloudflare` | Also ping the internet with each scan (`google`, an IP address, or `off`, the default) |
 | `claritynet --startup on` | Start quietly when you sign in (`off` to stop) |
 | `sudo claritynet --service on` | Run in server mode from every boot, before anyone signs in (`off` to remove, `status` to check). Linux: a system service; Windows (a terminal opened as administrator, no `sudo`): a scheduled task; macOS: a LaunchDaemon |
-| `claritynet --restore backup.json` | Load a backup from Settings > Data > Download backup (`--replace` to replace everything) |
+| `claritynet --restore backup.json` | Load a backup from Settings > Data and backup > Download backup (`--replace` to replace everything) |
 | `claritynet --save report.html` | Scan once and save a report file |
 | `claritynet --port 9000` | Use another port for the dashboard (the default is 8765) |
 | `claritynet --data /srv/claritynet` | Keep the data in this folder instead of the usual one |
@@ -110,7 +110,7 @@ log line per scan, for example `2026-12-02 14:05:11  INFO  Scan done: 23 devices
 act on the server's own screen (Remote desktop, Files, Start at sign-in, Quit) are hidden.
 
 **Open it from your phone or laptop.** At start the log lists the addresses to use, for example
-`Dashboard: http://192.168.1.20:8765` and `Dashboard: http://raspberrypi.local:8765`; Settings > About lists them
+`Dashboard: http://192.168.1.20:8765` and `Dashboard: http://raspberrypi.local:8765`; Settings > General lists them
 too, each with a Copy button. Only devices on your home network get an answer (private ranges, link-local and the
 100.64/10 range of VPNs like Tailscale); others get "Not allowed" and one log line an hour. `--allow-from
 192.168.1.0/24` answers only that range (a comma between several; the server itself always works). The page opens
@@ -138,9 +138,9 @@ without a password. The desktop version never asks for one. After 5 wrong passwo
 a device waits 30 seconds before the next try, then longer each time (up to 15 minutes); `--set-password` ends
 every wait.
 
-**Family view and two-step sign-in.** Settings > Security > Family view gives your family a password of their own:
+**Family view and two-step verification (2FA).** Settings > Family view gives your family a password of their own:
 they see every device, its history and Insights, and can use "Ping now", with "Viewing only" in the bar, but can't
-rename, forget, scan or change settings. A new family password, or turning it off, signs them out. Two-step sign-in
+rename, forget, scan or change settings. A new family password, or turning it off, signs them out. Two-step verification
 adds a code from an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Bitwarden, Aegis)
 after your password: scan the QR code (drawn in the page), type one code, and save the 10 recovery codes. Lost your
 phone and the codes? `claritynet --set-password --reset-two-step` on the server turns it off. A new access token, a
@@ -151,12 +151,12 @@ and a device that names itself with code shows as plain text.
 newer; a renewed certificate loads by itself). Behind Caddy, Nginx or `tailscale serve`, use `--listen 127.0.0.1
 --trusted-proxy 127.0.0.1` ([server guide, HTTPS](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md#https)).
 Settings > Security > **Activity** lists sign-ins, wrong passwords and security changes of the last 90 days; Settings >
-Alerts > **New sign-in** sends an alert when a new device signs in. **Access tokens** (Settings > Security) let Home
+Alerts > **Tell me when** > **Someone signs in from a new device** sends an alert when a new device signs in. **Access tokens** (Settings > Connected apps) let Home
 Assistant or your scripts read devices and events without your password
-([API](https://github.com/lucidarasoft/clarity-net/blob/main/docs/api.md)). Settings > Integrations > **Home Assistant
+([API](https://github.com/lucidarasoft/clarity-net/blob/main/docs/api.md)). Settings > Connected apps > **Home Assistant
 (MQTT)** shows the devices you watch in Home Assistant as home or away (device trackers, no YAML), through your MQTT
 broker ([server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md#home-assistant)).
-Settings > Integrations > **Prometheus
+Settings > Connected apps > **Prometheus
 metrics** lets Prometheus read counts and answer times at `/metrics` with a read-only token, for Grafana graphs
 ([scrape job](https://github.com/lucidarasoft/clarity-net/blob/main/docs/api.md#prometheus-metrics)). On a phone,
 **Add to Home Screen** (iPhone) or **Install app** (Android over HTTPS) puts ClarityNet on the home screen; it opens
@@ -169,7 +169,7 @@ Home Assistant add-on and `--service on`), `CLARITYNET_QUIET=1`, `CLARITYNET_PAS
 `CLARITYNET_LISTEN`, `CLARITYNET_ALLOW_FROM`, `CLARITYNET_HOST_NAME`, `CLARITYNET_TLS_CERT`, `CLARITYNET_TLS_KEY` and
 `CLARITYNET_TRUSTED_PROXY`
 (`claritynet --help` names the variable next to each option). An option on the command line wins over its
-variable, and a wrong value stops ClarityNet at once with the reason. Settings > Data shows the data folder and which
+variable, and a wrong value stops ClarityNet at once with the reason. Settings > Data and backup shows the data folder and which
 settings came from variables (names only, never values). `--data DIR` (or `CLARITYNET_DATA`) keeps every
 ClarityNet file in that folder; two copies with their own folders and ports can run side by side.
 
@@ -303,7 +303,7 @@ Every release is on the [Releases page](https://github.com/lucidarasoft/clarity-
 | `claritynet-<version>.tar.gz` | The source code |
 | `claritynet-update.json` and `.sig` | What ClarityNet reads to update itself: the files, their checksums, and LucidaraSoft's signature |
 
-Each release shows its build ID too. ClarityNet shows the same ID in Settings > About.
+Each release shows its build ID too. ClarityNet shows the same ID in Settings > About and updates.
 
 The Docker image `ghcr.io/lucidarasoft/claritynet` comes with every release, tagged with its version (`1.1.3`),
 `1.1`, `1` and `latest`, for `linux/amd64`, `linux/arm64` and `linux/arm/v7`. It holds the same wheel and is

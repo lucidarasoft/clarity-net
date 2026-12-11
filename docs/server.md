@@ -184,7 +184,7 @@ It adds a LaunchDaemon that starts ClarityNet at every boot, as you (never as ro
 
 Then, on that computer, open `http://127.0.0.1:8765` and choose the owner password (no setup code is needed on the
 computer itself). On your phone, open the address it printed (for example `http://192.168.1.20:8765`); Settings >
-About shows it too.
+General shows it too.
 
 | Command | What it does |
 |---|---|
@@ -222,7 +222,7 @@ computers) still asks for a password: set it in **Settings > Security**, or with
 **Home or away in Home Assistant** (MQTT, with the add-on or any other way of running ClarityNet):
 
 1. Install an MQTT broker (the **Mosquitto broker** add-on) and add the **MQTT** integration in Home Assistant.
-2. In ClarityNet: **Settings > Integrations > Home Assistant (MQTT) > Set up**. Type the broker's address (in the
+2. In ClarityNet: **Settings > Connected apps > Home Assistant (MQTT) > Set up**. Type the broker's address (in the
    add-on: `localhost`), a Home Assistant user and its password, then **Test connection** and **Save and turn on**.
 3. Turn on **Alert on come and go** for the phones you care about.
 
@@ -257,7 +257,7 @@ Settings > Security lists every signed-in device. Sign out any you don't know.
 Started on a laptop? Take your device names, groups, notes and history to the server:
 
 1. On the old copy: Settings (the gear) > Data > **Download backup**. It saves `claritynet-backup-<date>.json`.
-2. On the server: Settings > Data > **Restore from backup** > **Choose file**.
+2. On the server: Settings > Data and backup > **Restore from backup** > **Choose file**.
 3. Check what is in it, then pick **Add to what's here** (names, groups and notes fill only empty ones; history is
    joined) or **Replace everything**. Tick **Also restore settings** to take the scan times, alert rules and quiet
    hours too.
@@ -423,7 +423,7 @@ docker exec -it claritynet claritynet --set-password
 Without Docker: `claritynet --set-password` (a Linux service: `sudo claritynet --set-password`).
 
 **Lost the phone with the authenticator app.** Sign in with one of your recovery codes ("Use a recovery code"), then
-turn two-step sign-in off and on again in Settings > Security with the new phone. No recovery codes either? On the
+turn two-step verification (2FA) off and on again in Settings > Security with the new phone. No recovery codes either? On the
 server: `claritynet --set-password --reset-two-step` (Docker: `docker exec -it claritynet claritynet --set-password
 --reset-two-step`). It sets a new password, turns two-step off and signs every device out.
 

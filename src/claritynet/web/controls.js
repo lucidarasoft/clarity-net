@@ -140,7 +140,7 @@ $("net-menu").addEventListener("click", event => {
   else if (t.closest("[data-notify]")) alertsOn();
   else if (rename) renameInPlace(rename.dataset.rename, $("net-menu").querySelector(".nm-list"), networkMenu);
   else if (forget) forgetNetwork(forget);
-  else if (t.closest("[data-manage]")) { const q = $("nm-q") ? $("nm-q").value : ""; closeMenu(); openSettings(true, q); }
+  else if (t.closest("[data-manage]")) { const q = $("nm-q") ? $("nm-q").value : ""; closeMenu(); openSettings("networks", {query: q}); }
   else if (pick) { closeMenu(); if (pick.dataset.net !== S.viewing) showNetwork(pick.dataset.net); }
 });
 $("net-menu").addEventListener("input", event => { if (event.target.id === "nm-q") networkMenu(); });
@@ -191,12 +191,13 @@ document.addEventListener("keydown", event => {
   if (locked) return;                                           // the sign-in card: keys are for its form
   const typing = event.target.matches("input, textarea, select");
   if (event.key === "Escape") {
+    const tipShown = pop.classList.contains("show");
     hideTip();
     if (document.querySelector("dialog[open]")) return;          // the dialog closes itself; what is under it stays
-    if (settingsOpen && netPage && !event.target.closest(".menu")) {     // Settings > Networks: clear the search, then go back
-      if (event.target.id === "nets-q" && event.target.value) { event.target.value = netQuery = ""; renderNets(); }
-      else showNetsPage(false);
-      return;
+    if (settingsOpen) {                                          // a tip, then a menu, then Settings' own steps (settings.js)
+      if (tipShown) return;
+      if (document.querySelector(".drop > .menu:not([hidden])")) return closeMenu();
+      return settingsEscape(event);
     }
     closeMenu();
     closeSettings();
@@ -206,9 +207,10 @@ document.addEventListener("keydown", event => {
     return;
   }
   if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (settingsOpen && event.key !== ",") return;                // Settings is a dialog: the page's keys wait
   if (event.key === "/") { event.preventDefault(); $("q").focus(); }
   else if (event.key === "r" || event.key === "R") scan();
-  else if (event.key === "," && !SNAPSHOT) settingsOpen ? closeSettings() : openSettings();
+  else if (event.key === "," && !SNAPSHOT) settingsOpen ? closeAsked() : openSettings();
   else if ((event.key === "n" || event.key === "N") && !whoOpen) openWho("review");
   else if ((event.key === "f" || event.key === "F") && !whoOpen) openWho("find");
   else if (event.key >= "1" && event.key <= "3") showView(VIEWS[+event.key - 1]);
@@ -267,7 +269,6 @@ $("gear").innerHTML = I.gear;
 const THEMES = ["auto", "light", "dark"];
 $("theme").hidden = !SNAPSHOT;
 $("theme").addEventListener("click", event => setTheme(THEMES[(THEMES.indexOf(theme) + 1) % 3], event.currentTarget));
-$("set-close").innerHTML = I.close;
 $("settings").inert = true;
 if (!calm) startRadar();
 if (SNAPSHOT) { S = SNAPSHOT; draw(SNAPSHOT); } else { bar(); poll(); }

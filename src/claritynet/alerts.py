@@ -1082,7 +1082,7 @@ class Alerts:
         self.send((), link)
 
     def forget(self):
-        """Reset (Settings > Data > Everything, a restore that replaces everything): held alerts and alert buttons
+        """Reset (Settings > Data and backup > Everything, a restore that replaces everything): held alerts and alert buttons
         name devices too. The hourly counts and the date of the last daily summary stay, so nothing is sent twice."""
         with self.calm_lock:
             self.calm.update(held=[], more=0, sent={})

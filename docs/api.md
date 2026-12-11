@@ -83,7 +83,7 @@ Wrong tokens count like wrong passwords, from that address only. Only devices on
 
 `GET /metrics` gives counts and answer times in the Prometheus text format. It is off until you turn it on:
 
-1. Settings > **Integrations** > turn on **Prometheus metrics**. The scrape address shows under it, with Copy.
+1. Settings > **Connected apps** > turn on **Prometheus metrics**. The scrape address shows under it, with Copy.
 2. Press **Make a token**, type your password, and copy it (a read-only token named `Prometheus`, valid for 1 year; any token works).
 3. Add a scrape job to `prometheus.yml`:
 
@@ -105,7 +105,7 @@ With metrics off, `/metrics` answers 404; without a token (or with a wrong one) 
 | `claritynet_devices` | gauge | `state`: `online`, `quiet`, `away`, `new` | Devices in the list by state, as the dashboard's filters count them (new devices also count in their state) |
 | `claritynet_device_up` | gauge | `key`, `name`, `kind` | 1 when the device was in the last scan, else 0 |
 | `claritynet_device_answer_ms` | gauge | `key`, `name`, `kind` | How fast the device answered in the last scan (missing when it did not answer) |
-| `claritynet_internet_answer_ms` | gauge | | How fast the internet check answered (Settings > Internet check on) |
+| `claritynet_internet_answer_ms` | gauge | | How fast the internet check answered (Settings > Scanning > Internet check on) |
 | `claritynet_scan_seconds` | gauge | | How long the last scan took |
 | `claritynet_last_scan_timestamp_seconds` | gauge | | When the last scan ended (seconds since 1970) |
 | `claritynet_scans_failed_total` | counter | | Scans that failed since ClarityNet started |
@@ -122,7 +122,7 @@ series under the new name; `key` stays the same.
 
 ## Home Assistant example
 
-For home or away of each phone, the easier way is **Settings > Integrations > Home Assistant (MQTT)**: watched devices
+For home or away of each phone, the easier way is **Settings > Connected apps > Home Assistant (MQTT)**: watched devices
 show up as device trackers by themselves ([server guide](server.md#home-assistant)). The API suits your own sensors.
 
 A sensor with the number of devices online, in `configuration.yaml`:

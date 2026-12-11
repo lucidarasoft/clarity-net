@@ -1347,7 +1347,7 @@ class FamilyView(Signed):
 
 
 class TwoStepSignIn(Signed):
-    """#39: with two-step sign-in on, the password alone gives no session."""
+    """#39: with two-step verification on, the password alone gives no session."""
 
     def call_json(self, path, body, headers=None):
         status, answer_headers, raw = self.client.call("POST", path, body, headers=headers)

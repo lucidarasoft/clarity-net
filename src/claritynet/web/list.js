@@ -7,6 +7,7 @@ function draw(state) {
   S = state;
   if (stopped) { stopped = false; scope.classList.remove("off"); if (!updating) toast("Scanner is running again"); }
   watchUpdate();
+  if (linkedSettings !== null && !locked) { const page = linkedSettings; linkedSettings = null; openSettings(page); }   // a #settings/ link (views.js)
   const net = S.network || {};
   setHTML($("brand"), S.demo ? 'ClarityNet<span class="brand-demo"> demo</span>' : "ClarityNet");
   if ($("net-info").dataset.cidr !== (net.cidr || "")) {      // only when it changes, so an open "i" stays put

@@ -478,7 +478,7 @@ class Store:
             except ScanError as problem:
                 say(str(problem), "ERROR")
 
-    # ---- backup and restore (Settings > Data, --restore) ----
+    # ---- backup and restore (Settings > Data and backup, --restore) ----
 
     def export(self):
         """A backup, as JSON text: every network with its devices and activity, and the normal settings

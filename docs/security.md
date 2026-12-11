@@ -17,7 +17,7 @@ To report a problem privately, see [SECURITY.md](../SECURITY.md).
 | Password | 15 to 128 characters (each character counts once, NFKC), no rules about kinds of characters; refuses common ones, runs (`abcdef...`, `12345...`, keyboard rows), one part repeated, and "claritynet" |
 | Hash | scrypt (N=2^17, r=8, p=1, 16-byte salt); PBKDF2-SHA256 with 600,000 rounds where scrypt is missing; old values are redone at the next sign-in |
 | First start | A one-time setup code (8 letters, 60 minutes) in the server's log; a browser on the server itself doesn't need it |
-| Asked again | The owner password again before a change that lets someone in: a new password, a new access token, a family password, two-step on or off |
+| Asked again | The owner password again before a change that lets someone in: a new password, a new access token, a family password, two-step verification (2FA) on or off |
 | Wrong tries | 5 free in 15 minutes per address, then 30 seconds doubling up to 15 minutes; 100 failures in an hour from all addresses slow everyone |
 | Sessions | 256-bit random ID; the server keeps only its SHA-256; a new one at every sign-in; 30 days from last use (90 at most) when kept, else 12 hours (24 at most) |
 | Cookie | `HttpOnly; SameSite=Strict; Path=/`; under HTTPS `__Host-claritynet_sid` with `Secure` |
@@ -59,7 +59,7 @@ Result: **Pass**, **Fixed** (a gap the first pass found, closed for 1.1) or **N/
 | Safe recovery of a forgotten password | Pass | Only on the server: `claritynet --set-password`; no e-mail or questions |
 | Passwords stored with a slow, salted hash | Pass | scrypt, see above |
 | Tell the owner about changes to sign-in details | Pass | Settings > Security > Activity; an optional alert for a sign-in from a new device |
-| Multi-factor authentication | Pass | Two-step sign-in: TOTP (RFC 6238, SHA-1, 6 digits, 30 s, one step either side), each code works once; owner only |
+| Multi-factor authentication | Pass | Two-step verification: TOTP (RFC 6238, SHA-1, 6 digits, 30 s, one step either side), each code works once; owner only |
 | Recovery codes stored with a salted slow hash (they have under 112 bits) | Fixed | 10 codes of 50 bits, each kept as scrypt with one 16-byte salt per set (was SHA-256) |
 | Least privilege for other users | Pass | Family view: a read-only role; every change route answers 403 except Ping now (an allow-list), and its state holds no alert places or file paths |
 | Federated sign-in (OAuth, OIDC, SAML) | N/A | Not offered |
@@ -72,7 +72,7 @@ Result: **Pass**, **Fixed** (a gap the first pass found, closed for 1.1) or **N/
 | Checked on the server; only a hash stored | Pass | SHA-256 in `sessions.json` |
 | A new session ID at sign-in | Pass | |
 | Idle and absolute time-outs, on the server | Pass | See above |
-| Sign-out ends the session on the server, and is easy to find | Pass | Settings > Security (and Settings > Family view for a family session) |
+| Sign-out ends the session on the server, and is easy to find | Pass | Settings > Security (and Settings > Sign out for a family session) |
 | Other sessions end after a password change; the option after other sign-in changes | Pass | Password: every other device is signed out (also after `--set-password`). Two-step on or off: **Sign out everywhere else** |
 | See and end active sessions | Pass | Settings > Security |
 | Ask for the password again before changes to how anyone signs in | Fixed | Now also for a new access token, a family password and turning two-step on (before: only a password change and two-step off). Ending sessions and turning family view off only take access away, so they don't ask. In Home Assistant's panel with no password set yet there is none to ask |

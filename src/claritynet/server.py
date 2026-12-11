@@ -36,7 +36,7 @@ from .vendors import download_vendors
 
 WEB = Path(__file__).with_name("web")
 CSS_FILES = ("base.css", "hero.css", "list.css", "views.css", "settings.css", "updates.css", "who.css", "auth.css", "extras.css", "mobile.css")
-JS_FILES = ("signin.js", "core.js", "bar.js", "list.js", "views.js", "detail.js", "radar.js", "qr.js", "settings.js", "updates.js", "who.js", "controls.js")    # one scope, in this order
+JS_FILES = ("signin.js", "core.js", "bar.js", "list.js", "views.js", "detail.js", "radar.js", "qr.js", "settings.js", "alerts.js", "security.js", "updates.js", "who.js", "controls.js")    # one scope, in this order
 AUTH_CSS, AUTH_JS = ("base.css", "auth.css"), ("signin.js", "auth.js")         # the setup and sign-in page (server mode)
 PAGES = ("/", "/index.html")
 OPEN = ("/api/setup", "/api/login", "/api/login/code", "/api/logout",  # server mode: the only routes that need no session
@@ -538,7 +538,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200 if ok else 503, {"ok": True, **update} if ok else {"ok": False, "why": why, **update})
 
     def metrics(self):
-        """/metrics for Prometheus (metrics.render): server mode with Settings > Integrations > Prometheus metrics on
+        """/metrics for Prometheus (metrics.render): server mode with Settings > Connected apps > Prometheus metrics on
         (else 404), and an access token (read only is enough); never a session cookie."""
         if not self.server.auth or not self.scanner.store.settings["metrics"]:
             self.send_json(404, {"error": "Not found"})
@@ -593,7 +593,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_page(functools.partial(page_for, base=self.base))
         elif self.path == "/api/state":
             self.send_state()
-        elif self.path == "/api/backup":         # Settings > Data > Download backup (the owner only: tokens stop above)
+        elif self.path == "/api/backup":         # Settings > Data and backup > Download backup (the owner only: tokens stop above)
             self.note("backup")
             self.reply(200, self.scanner.store.export(), headers=[
                 ("Content-Disposition", f'attachment; filename="claritynet-backup-{time.strftime("%Y-%m-%d")}.json"')])
@@ -695,7 +695,7 @@ class Handler(BaseHTTPRequestHandler):
             self.scanner.alerts.forget()          # held alerts (alerts.json) are device data too
 
     def restore(self):
-        """Settings > Data > Restore from backup: {"file": {...}, "mode": "preview" | "add" | "replace", "settings": bool}.
+        """Settings > Data and backup > Restore from backup: {"file": {...}, "mode": "preview" | "add" | "replace", "settings": bool}.
         A preview answers {"preview": counts} and changes nothing; a refused file says why (alerts.Invalid). The owner
         only (NO_TOKEN)."""
         data, store = self.body(), self.scanner.store
@@ -826,7 +826,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.signed_in_now(value, keep, known)
 
     def sign_in_code(self):
-        """{"pending", "code"} or {"pending", "recovery"}: the second step of signing in (two-step sign-in)."""
+        """{"pending", "code"} or {"pending", "recovery"}: the second step of signing in (two-step verification)."""
         data, auth = self.body(), self.server.auth
         pending, code, recovery = data.get("pending"), data.get("code", ""), data.get("recovery", "")
         if not (isinstance(pending, str) and isinstance(code, str) and isinstance(recovery, str) and (code or recovery)):
@@ -915,7 +915,7 @@ class Handler(BaseHTTPRequestHandler):
         self.note(f"place_{what}", config.get("name") or label(config))
 
     def integrations(self):
-        """Settings > Integrations > Home Assistant (MQTT): {"action": "save" | "test", "mqtt": {...}} (mqtt.Mqtt.act).
+        """Settings > Connected apps > Home Assistant (MQTT): {"action": "save" | "test", "mqtt": {...}} (mqtt.Mqtt.act).
         A save is a line in the security log."""
         mqtt, data = self.scanner.mqtt, self.body()
         if not mqtt:
@@ -969,7 +969,7 @@ class Handler(BaseHTTPRequestHandler):
         auth.confirm(current, str(self.client_ip()), self.device())
 
     def family_view(self):
-        """Settings > Security > Family view: {"password", "current"} turns it on (or sets a new family password),
+        """Settings > Family view: {"password", "current"} turns it on (or sets a new family password),
         {"off": true} turns it off. Either way every family device is signed out."""
         data = self.body()
         password = None if data.get("off") is True else self.password_in(data)
@@ -978,7 +978,7 @@ class Handler(BaseHTTPRequestHandler):
         self.server.auth.set_viewer(password, str(self.client_ip()), self.device())
 
     def two_step(self):
-        """Settings > Security > Two-step sign-in: {"action": "begin", "current"} -> the secret and its otpauth://
+        """Settings > Security > Two-step verification: {"action": "begin", "current"} -> the secret and its otpauth://
         address (the page draws the QR code); {"action": "confirm", "code"} -> the recovery codes, shown once;
         {"action": "off", "password"}."""
         data, auth = self.body(), self.server.auth
@@ -994,7 +994,7 @@ class Handler(BaseHTTPRequestHandler):
         auth.two_step_off(self.password_in(data), address, device)
 
     def tokens(self):
-        """Settings > Security > Access tokens: the list (never a token or its hash)."""
+        """Settings > Connected apps > Access tokens: the list (never a token or its hash)."""
         return {"tokens": self.server.auth.tokens.public()}
 
     def new_token(self):

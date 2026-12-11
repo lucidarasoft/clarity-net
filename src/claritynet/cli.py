@@ -294,7 +294,7 @@ def remember_port(port, key, tls=False):
 
 def set_password(reset_two_step=False):
     """--set-password: ask twice (hidden) and save, whether a server runs or not; a running one uses it at the next
-    sign-in. With --reset-two-step two-step sign-in goes off too (a lost phone and no recovery codes). Exit code."""
+    sign-in. With --reset-two-step two-step verification goes off too (a lost phone and no recovery codes). Exit code."""
     if not sys.stdin.isatty():
         print("\n  This needs a terminal to type in. Docker: docker exec -it claritynet claritynet --set-password\n")
         return 1
@@ -324,7 +324,7 @@ def set_password(reset_two_step=False):
     security.add("password_reset", "command line")
     if reset_two_step:
         security.add("two_step_off", "command line")
-    print("\n  Password saved." + (" Two-step sign-in is off." if reset_two_step else "")
+    print("\n  Password saved." + (" Two-step verification is off." if reset_two_step else "")
           + " Every device is signed out: sign in again with the new password.\n")
     return 0
 
@@ -568,7 +568,7 @@ def make_parser():
         help="run ClarityNet in server mode from every boot, before anyone signs in (on: sudo, or on Windows a "
              "terminal opened as administrator; --port too), remove it (off), or show how it runs (status). Linux: a "
              "system service; Windows: a scheduled task; macOS: a LaunchDaemon")
-    add("--restore", metavar="FILE", help="load a backup file (Settings > Data > Download backup) into this copy, then "
+    add("--restore", metavar="FILE", help="load a backup file (Settings > Data and backup > Download backup) into this copy, then "
                                           "exit: names, groups and notes fill only empty ones, history is joined")
     add("--replace", action="store_true", help="with --restore: replace every network and device with the backup's")
     add("--updates", type=on_off, choices=("on", "off"), env="UPDATES",
@@ -580,7 +580,7 @@ def make_parser():
     add("--service-update", action="store_true", help=argparse.SUPPRESS)   # the Linux service's update helper (root)
     add("--quit", action="store_true", help="stop the ClarityNet that runs, after it saves its data")
     add("--set-password", action="store_true", help="server mode: set the owner password (asks twice), then exit")
-    add("--reset-two-step", action="store_true", help="with --set-password: also turn two-step sign-in off (a lost phone)")
+    add("--reset-two-step", action="store_true", help="with --set-password: also turn two-step verification off (a lost phone)")
     add("--password-file", metavar="FILE", env="PASSWORD_FILE",
         help="server mode: set the owner password from this file when none is set yet (for Docker secrets)")
     add("--self-test", action="store_true", help=argparse.SUPPRESS)   # the start-up test before an update
@@ -748,7 +748,7 @@ def main():
                                                  server=args.server)
     alerts = None if args.save else Alerts(store, None if args.demo else cache_dir() / "secrets.json", server=args.server,   # a report sends none
                                            state_path=None if args.demo else cache_dir() / "alerts.json")
-    mqtt = Mqtt(store, alerts.secrets) if args.server else None     # Home Assistant presence (Settings > Integrations)
+    mqtt = Mqtt(store, alerts.secrets) if args.server else None     # Home Assistant presence (Settings > Connected apps)
     scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store, updater=updater, server=args.server, env=used,
                       alerts=alerts, mqtt=mqtt)
 
