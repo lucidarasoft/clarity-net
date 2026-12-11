@@ -18,3 +18,7 @@ IETF Trust's Legal Provisions Relating to IETF Documents (https://trustee.ietf.o
 src/claritynet/web/words.txt is the EFF short word list 1 (https://www.eff.org/dice), by the Electronic
 Frontier Foundation, licensed under the Creative Commons Attribution 3.0 License
 (https://creativecommons.org/licenses/by/3.0/). Changed: the word "yo-yo" is left out.
+
+src/claritynet/web/common-passwords.txt is taken from xato-net-10-million-passwords-100000.txt in SecLists
+(https://github.com/danielmiessler/SecLists), Copyright (c) 2018 Daniel Miessler, licensed under the MIT License
+(https://opensource.org/license/mit). Changed: only the entries of 15 or more characters are kept, in lower case.

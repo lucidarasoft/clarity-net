@@ -122,6 +122,14 @@ def normal(password):
     return unicodedata.normalize("NFKC", password)
 
 
+@functools.lru_cache(maxsize=1)
+def common():
+    """COMMON and web/common-passwords.txt (the 15+ character ones among the 100,000 most used, from SecLists, MIT;
+    credited in NOTICE). `__loader__` also reads it inside claritynet.pyz."""
+    data = __loader__.get_data(os.path.join(os.path.dirname(__file__), "web", "common-passwords.txt")).decode("utf-8")
+    return COMMON | {line for line in data.splitlines() if line and not line.startswith("#")}
+
+
 def check_rules(password):
     """Why this password can't be used, or None. Length counts each character (code point) once; no rules about
     kinds of characters (NIST SP 800-63B), only refusals of what is easy to guess."""
@@ -138,7 +146,7 @@ def check_rules(password):
     bare = low.replace(" ", "")
     if REPEATED.fullmatch(bare):
         return "Don't repeat the same part. Try four random words."
-    if low in COMMON or bare in COMMON or any(bare in run for run in RUNS):
+    if low in common() or bare in common() or any(bare in run for run in RUNS):
         return "That password is too common. Try four random words."
     return None
 

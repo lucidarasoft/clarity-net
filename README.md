@@ -117,7 +117,7 @@ Try it first with made-up devices: `claritynet --demo`. Only scan networks you o
 | Plugins | No | Yes | ? | ? |
 | API and Prometheus metrics | Yes | Yes | Yes | ? |
 
-Checked in December 2026 against each project's own README or website. "?" means we could not confirm it, not that
+From each project's own README or website. "?" means we could not confirm it, not that
 it is missing. Fing is known for its device recognition, and NetAlertX for its many plugins and support for several
 sites. ClarityNet aims to be the easiest to start on any computer, and calm to live with.
 
