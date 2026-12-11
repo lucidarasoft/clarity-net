@@ -463,7 +463,10 @@ class RealScannerRoutes(unittest.TestCase):
     def test_services_checks_one_present_device(self):
         with mock.patch.object(self.scanner, "check_services") as check:
             self.assertEqual(self.client.post("/api/services", {"key": NAS})[0], 200)
-        check.assert_called_once_with([NAS])
+            self.assertEqual(self.client.post("/api/services", {"key": NAS, "deep": True})[0], 200)
+            for bad in ("yes", 1, None):
+                self.assertEqual(self.client.post("/api/services", {"key": NAS, "deep": bad})[0], 400)
+        self.assertEqual([c.args for c in check.call_args_list], [([NAS], False), ([NAS], True)])
         self.assertEqual(self.client.post("/api/services", {"key": 5})[0], 400)
         self.assertEqual(self.client.post("/api/services", {"key": "nowhere"})[0], 400)   # not here: a ValueError
 

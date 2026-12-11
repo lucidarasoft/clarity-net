@@ -7,7 +7,7 @@ import re
 
 from .names import short_name
 from .store import KIND_NAMES
-from .system import SERVICES, WEB_PAGES, is_private_mac
+from .system import MORE_SERVICES, WEB_PAGES, is_private_mac
 from .vendors import vendor_of
 
 KIND_HINTS = tuple((kind, re.compile(hint)) for kind, hint in (   # first match wins; checked against "name maker"
@@ -67,9 +67,9 @@ def describe(device, rec=None):
         link_auto = "wifi" if private or (chosen or guess) in ("phone", "speaker", "plug") else ""
     name = label or host or ("Router" if router else f"{maker} device" if maker else "Unnamed device")
     known = bool(rec.get("known")) or device["self"] or router
-    services = {}
+    services, pages = {}, {port: url.format(device["ip"]) for port, url in WEB_PAGES if port in ports}
     for port in ports:
-        services.setdefault(SERVICES[port], port)
+        services.setdefault(MORE_SERVICES.get(port, f"Port {port}"), port)     # a backup may hold any port
     return dict(device, vendor=maker, private=private, key=key, label=label,
                 kind=chosen or guess, kind_auto=guess, kind_user=chosen,
                 link=link_user or link_auto, link_auto=link_auto, link_user=link_user,
@@ -79,8 +79,8 @@ def describe(device, rec=None):
                 sessions=rec.get("sessions", []),
                 first_seen=rec.get("first_seen"), last_seen=rec.get("last_seen"), history=rec.get("history", []),
                 system=rec.get("os") or system_guess(device.get("ttl", 0)), system_said=bool(rec.get("os")),
-                services=[{"label": label, "port": port} for label, port in services.items()], checked=rec.get("ports_at"),
-                web=next((url.format(device["ip"]) for port, url in WEB_PAGES if port in ports), ""))
+                services=[dict(label=label, port=port, **({"url": pages[port]} if port in pages else {})) for label, port in services.items()],
+                checked=rec.get("ports_at"), web=next(iter(pages.values()), ""))
 
 
 def away_device(rec, missing=False):

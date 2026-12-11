@@ -27,7 +27,11 @@ rows.addEventListener("click", event => {
     else if (what === "known") change("/api/device", {key, known: !d.known}, d.known ? "Marked as unknown" : "Marked as known");
     else if (what === "wake") change("/api/wake", {key}, "Wake signal sent");
     else if (what === "ping") pingNow(key);
-    else if (what === "services") change("/api/services", {key}, `Checking ${d.name}, slowly`);
+    else if (what === "services") {
+      if (d.checking) return;                   // one check at a time; the line shows its progress
+      const deep = !!act.dataset.deep;
+      change("/api/services", deep ? {key, deep} : {key}, deep ? `Checking about 100 ports on ${d.name}, slowly` : `Checking ${d.name}, slowly`);
+    }
     else if (what === "clear-device") {
       if (act.dataset.sure) change("/api/clear", {what: "device", key}, "History cleared for " + d.name);
       else sure(act, "Click again to clear its history");

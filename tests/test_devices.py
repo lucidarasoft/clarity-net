@@ -73,8 +73,13 @@ class Links(unittest.TestCase):
 class Details(unittest.TestCase):
     def test_services_and_web_page(self):
         device = shown(ports=[443, 631, 9100])
-        self.assertEqual(device["services"], [{"label": "Secure web page", "port": 443}, {"label": "Printing", "port": 631}])
+        self.assertEqual(device["services"], [{"label": "Secure web page", "port": 443, "url": "https://192.168.1.50/"},
+                                              {"label": "Printing", "port": 631}])
         self.assertEqual(device["web"], "https://192.168.1.50/")
+        more = shown(ports=[8123, 9100, 40000])                         # found by "Check more ports"; a backup may hold any port
+        self.assertEqual(more["services"], [{"label": "Home Assistant", "port": 8123, "url": "http://192.168.1.50:8123/"},
+                                            {"label": "Printing", "port": 9100}, {"label": "Port 40000", "port": 40000}])
+        self.assertEqual(more["web"], "http://192.168.1.50:8123/")
         self.assertEqual(shown(ports=[80, 443])["web"], "http://192.168.1.50/")
         self.assertEqual(shown()["web"], "")
 

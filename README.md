@@ -197,7 +197,9 @@ only) and the places you add. **Tell me when** chooses the events, each with a s
 
 **Important** devices are the ones that should always be on, like a NAS, camera or printer: open the device, turn on
 **Important** and pick 5, 15 or 60 minutes. You get "NAS is offline" once it has been gone that long ("Not seen since
-02:10"), and "NAS is back online" with how long it was gone. A network whose bell is off sends no device alerts.
+02:10"), and "NAS is back online" with how long it was gone. Each important device also shows its **Uptime**: how
+much of the last 24 hours and 7 days it was online while ClarityNet was watching, and its last outages; Insights
+shows them all in one card. A network whose bell is off sends no device alerts.
 Each place can take **All alerts** or **Only important** (important devices, the internet and scan problems).
 
 Places, each with **Send a test** and a "How to get this" tip in its form:
@@ -280,6 +282,8 @@ all, start ClarityNet with `--no-update-check`.
 - **Port checks.** To show what a device offers, ClarityNet knocks on a few well-known ports, one at a time.
   Security software on other devices may still see this as a scan and warn its owner, so port checks are off on
   new networks (your first network is usually home, so it starts on). Choose per network in Settings > Networks.
+  **Check more ports** (in a device's Services) looks at about 100 ports, only when you press it, in about 2
+  minutes. Only check devices you own.
 - **Windows SmartScreen** may say it doesn't know the installer yet. Choose **More info**, then **Run anyway**.
   This goes away once the installer is signed.
 - **Your data** stays in `%LOCALAPPDATA%\claritynet` (Windows), `~/Library/Caches/claritynet` (macOS)

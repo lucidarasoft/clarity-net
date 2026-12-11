@@ -47,7 +47,9 @@ function detailHTML(d) {
   const pts = hist.filter(x => x[1] != null).map(x => x[1]);
   const rate = hist.length ? Math.round(100 * pts.length / hist.length) + "%" : "None";
   const listed = d.self || d.away ? [] : d.services || [], plain = listed.filter(svc => svc.port !== 22);   // SSH has its own line
-  const services = (plain.length ? plain : listed).map(svc => `<span class="tag" title="Port ${esc(svc.port)}">${esc(svc.label)}</span>`);
+  const services = (plain.length ? plain : listed).map(svc => svc.url
+    ? `<a class="tag web" href="${esc(svc.url)}" target="_blank" rel="noopener noreferrer" title="Open port ${esc(svc.port)}">${esc(svc.label)}</a>`
+    : `<span class="tag" title="Port ${esc(svc.port)}">${esc(svc.label)}</span>`);
   const identity = kv([
     ["IP address", `<span>${esc(d.ip || "Unknown")}</span>${copyBtn(d.ip, "IP address")}`],
     ["Hardware", `<span>${esc(d.mac || "Unknown")}</span>${copyBtn(d.mac, "hardware address")}`],
@@ -94,13 +96,14 @@ function detailHTML(d) {
   const side = !!settings;
   const pair = side ? "c4" : "c6";
   const presence = d.self ? "" : presenceHTML(d, side ? "c8" : "c12", at);
+  const up = d.self || !d.important ? "" : uptimeHTML(d, at);
   const trend = d.self ? "" : `<section class="card c12" ${at()}><h4>Answer time${info("trend")}</h4>${spark(hist, true)}
     <div class="tiles">${[["Average", pts.length ? took(pts.reduce((a, b) => a + b, 0) / pts.length) : "None"], ["Fastest", pts.length ? took(Math.min(...pts)) : "None"],
       ["Slowest", pts.length ? took(Math.max(...pts)) : "None"], ["Answered", rate]].map(([k, v]) => `<div class="tile"><small>${k}</small><b>${v}</b></div>`).join("")}</div></section>`;
   return `<div class="detail"><div class="dhead c12" ${at()}><div class="pills">${pills}</div>${acts ? `<div class="acts">${acts}</div>` : ""}</div>${live}
     <section class="card ${pair}" ${at()}><h4>Identity</h4>${identity}</section>
     <section class="card ${pair}" ${at()}><h4>Activity</h4>${activity}</section>
-    ${settings}${presence}${trend}</div>`;
+    ${settings}${presence}${up}${trend}</div>`;
 }
 
 /* An important device: how long it may be offline before an alert (5, 15 or 60 minutes). */
@@ -121,6 +124,40 @@ function presenceHTML(d, cls, at) {
   return `<section class="card ${cls}" ${at()}><h4>Online history${info("presence")}<span class="h4note">${dur(covered(d.sessions, from, now))} in the last 24 h</span></h4>
     <div class="strip"><div class="strip-bars">${bars}</div><div class="strip-ticks">${ticks}</div></div>
     <div class="week">${week}</div></section>`;
+}
+
+/* An important device: how much of the watched time it answered (24 hours, 7 days), the week as a bar, and the
+   last 5 outages. Time ClarityNet was not watching is "No data" (grey), not an outage. */
+function uptimeHTML(d, at) {
+  const u = d.uptime;
+  if (!u || u.week == null) return `<section class="card c12 uptime" ${at()}><h4>Uptime${info("uptime")}</h4><p class="muted up-none">No data yet. It fills in as scans run.</p></section>`;
+  const tile = (label, v) => `<div class="tile"><small>${label}</small><b>${v == null ? "No data" : upPct(v)}</b></div>`;
+  const outs = u.outages.slice(0, 5).map(([a, b]) => `<li><span>${esc(weekday(a))} ${esc(clock(a))}</span><em>${esc(dur(b - a))}${b >= u.at ? " so far" : ""}</em></li>`).join("");
+  const key = [["on", "Online"], ["out", "Offline"], ["nodata", "No data"]].map(([cls, label]) => `<span><i class="${cls}"></i>${label}</span>`).join("");
+  return `<section class="card c12 uptime" ${at()}><h4>Uptime${info("uptime")}</h4>
+    <div class="up-grid"><div class="up-main"><div class="tiles up-tiles">${tile("Last 24 hours", u.day)}${tile("Last 7 days", u.week)}</div>${uptimeBar(d)}
+      <div class="ukey">${key}</div></div>
+    <div class="up-outs"><small>Last outages</small>${outs ? `<ol>${outs}</ol>` : '<p class="muted">None in the last 7 days.</p>'}</div></div></section>`;
+}
+const upPct = v => `${+v.toFixed(1)}%`;
+
+/* The last 7 days of an important device as one bar: online (green), outages (red), no data (grey: ClarityNet was
+   not watching, or the device was not known yet). Built from the state alone, so saved reports have it too. */
+function uptimeBar(d) {
+  const u = d.uptime, to = u.at, from = to - 7 * DAY, span = 7 * DAY;
+  const left = a => ((a - from) / span * 100).toFixed(2), width = (a, b) => ((b - a) / span * 100).toFixed(2);
+  const gaps = [];
+  let at = from;
+  for (const [a, b] of S.watched || []) {
+    if (b <= from) continue;
+    if (a > at) gaps.push([at, Math.min(a, to)]);
+    at = Math.max(at, b);
+  }
+  if (at < to) gaps.push([at, to]);
+  if (d.first_seen > from) gaps.push([from, Math.min(d.first_seen, to)]);
+  const seg = (cls, [a, b], title) => `<i class="${cls}" style="left:${left(a)}%;width:${width(a, b)}%" title="${esc(title)}"></i>`;
+  return `<div class="ubar" role="img" aria-label="Online ${u.week == null ? "no data" : upPct(u.week)} in the last 7 days">${gaps.filter(([a, b]) => b > a).map(g => seg("nodata", g, "No data")).join("")}${
+    u.outages.map(o => seg("out", o, `Offline ${weekday(o[0])} ${clock(o[0])}, ${dur(o[1] - o[0])}`)).join("")}</div>`;
 }
 
 /* "Ping now": check one device a few times, right now. */
@@ -169,15 +206,17 @@ function announce() {
 }
 
 /* Services: what a port check found, and when; the check running (with its progress); or not checked yet,
-   with a button to check this one device now (slowly, in the background). */
+   with a button to check this one device now (slowly, in the background), and a quieter "Check more ports"
+   (about 100 ports, about 2 minutes). */
 function servicesLine(d, tags, ro) {
   if (d.checking) {
     const [done, of] = d.checking;
     return `<div class="svc"><span class="svc-busy"><i class="spin"></i>Checking · ${done} of ${of}</span>
       <i class="svc-bar"><b style="transform:scaleX(${(done / of).toFixed(3)})"></b></i></div>`;
   }
+  const more = `<small class="svc-more"><button class="link" type="button" data-act="services" data-deep="1">Check more ports</button>${info("moreports")}</small>`;
   if (!d.checked) return ro ? "<span>Not checked</span>"
-    : '<div class="svc svc-ask"><span class="svc-none">Not checked</span><button class="btn sm" type="button" data-act="services">Check services</button></div>';
+    : `<div class="svc"><div class="svc-ask"><span class="svc-none">Not checked</span><button class="btn sm" type="button" data-act="services">Check services</button></div>${more}</div>`;
   return `<div class="svc">${tags.length ? `<span class="tags">${tags.join("")}</span>` : "<span>None found</span>"}
-    <small class="svc-meta">Checked ${esc(ago(d.checked))}${ro ? "" : ' · <button class="link" type="button" data-act="services">Check again</button>'}</small></div>`;
+    <small class="svc-meta">Checked ${esc(ago(d.checked))}${ro ? "" : ' · <button class="link" type="button" data-act="services">Check again</button>'}</small>${ro ? "" : more}</div>`;
 }

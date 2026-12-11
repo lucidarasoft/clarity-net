@@ -17,8 +17,8 @@ from .alerts import device_link
 from .devices import away_device, describe
 from .names import DhcpListener, NameLookups
 from .log import say
-from .store import KIND_NAMES, OWN_STATE, SAVE_EVERY, Store
-from .system import (MAX_ADDRESSES, PORT_GAP, QUICK_PORTS, SERVICES, SYSTEM, ScanError, default_gateways, in_docker_bridge,
+from .store import KIND_NAMES, OWN_STATE, SAVE_EVERY, Store, uptime
+from .system import (MAX_ADDRESSES, MORE_SERVICES, PORT_GAP, QUICK_PORTS, SERVICES, SYSTEM, ScanError, default_gateways, in_docker_bridge,
                      interface_details, knock, link_type, local_ip, neighbours, nudge, online, ping, worker_count)
 from .vendors import VENDORS
 
@@ -229,10 +229,11 @@ class Scanner:
         if self.store.port_checks(net):
             self.check_services(self.store.due(keys, time.time()))
 
-    def check_services(self, keys):
+    def check_services(self, keys, deep=False):
         """Check what these present devices offer, in the background: each one gets one knock per well-known
-        port, PORT_GAP apart. A device being checked already is skipped. A key that is not a present device
-        (or this computer) raises ValueError."""
+        port (SERVICES; `deep`: MORE_SERVICES, only when a person asks), PORT_GAP apart. A device being checked
+        already is skipped. A key that is not a present device (or this computer) raises ValueError."""
+        ports = tuple(MORE_SERVICES if deep else SERVICES)
         with self.lock:
             here = {device["mac"] or device["ip"]: device["ip"] for device in self.devices
                     if not device["self"] and not device.get("away") and device["ip"]}
@@ -240,32 +241,42 @@ class Scanner:
                 raise ValueError(keys)
             jobs = [key for key in dict.fromkeys(keys) if key not in self.checking]
             for key in jobs:
-                self.checking[key] = [0, len(SERVICES)]
+                self.checking[key] = [0, len(ports)]
             net = self.network.get("id", "")
         if jobs:
-            threading.Thread(target=self._check_all, args=(net, {key: here[key] for key in jobs}), daemon=True).start()
+            threading.Thread(target=self._check_all, args=(net, {key: here[key] for key in jobs}, ports), daemon=True).start()
 
-    def _check_all(self, net, jobs):
+    def _check_all(self, net, jobs, ports):
         with ThreadPoolExecutor(max_workers=min(CHECK_WORKERS, len(jobs))) as pool:
-            list(pool.map(self._check_one, [net] * len(jobs), list(jobs), list(jobs.values())))
+            list(pool.map(partial(self._check_one, net, ports=ports), list(jobs), list(jobs.values())))
 
-    def _check_one(self, net, key, ip):
+    def _here(self, key):
+        """The device is still on the network (the last scan found it)."""
+        with self.lock:
+            return any((device["mac"] or device["ip"]) == key for device in self.devices)
+
+    def _check_one(self, net, key, ip, ports):
+        """Knock `ports` on one device, one at a time. A device that leaves meanwhile ends its check early;
+        what was found so far is kept, and the ports not knocked keep what an earlier check found."""
         knocking = self._demo_knock if self.demo else partial(knock, timeout=1.5)      # unhurried: one port at a time
-        gap, found = DEMO_GAP if self.demo else PORT_GAP, []
+        gap, found, knocked = DEMO_GAP if self.demo else PORT_GAP, [], []
         try:
-            for count, port in enumerate(SERVICES, 1):
+            for count, port in enumerate(ports, 1):
                 if count > 1:
                     time.sleep(gap)
+                    if not self._here(key):
+                        break
                 state, _ = knocking(ip, port)
+                knocked.append(port)
                 if state == "open":
                     found.append(port)
                 with self.lock:
                     self.checking[key][0] = count
-            self.store.checked(net, key, found, time.time())
+            ports_now = self.store.checked(net, key, found, knocked, time.time())
             with self.lock:
                 for device in self.devices:
                     if (device["mac"] or device["ip"]) == key:
-                        device["ports"] = sorted(found)
+                        device["ports"] = ports_now
         finally:
             with self.lock:
                 self.checking.pop(key, None)
@@ -420,6 +431,11 @@ class Scanner:
                 if self.finished:
                     present = {device["key"] for device in devices}
                     devices += [describe(away_device(rec, bool(rec.get("missed"))), rec) for _, rec in store.away(present, time.time())]
+            watched = store.watched(viewing)
+            if watched:                           # important devices: their uptime up to the last scan (the same until the next)
+                for device in devices:
+                    if device["important"] and not device["self"]:
+                        device["uptime"] = uptime(device["sessions"], watched, device["first_seen"], watched[-1][1], store.grace())
             internet, target = dict(self.internet), store.settings["internet"]
             if internet["target"] != target:      # the check was turned off or changed since the last scan
                 internet.update(target=target, ms=None)
@@ -430,7 +446,7 @@ class Scanner:
                 "server": self.server, **({"listen": self.address, "addresses": list(self.addresses)} if self.server else {}), "env": list(self.env),
                 "find": None if self.finding is None else {k: list(v) if isinstance(v, list) else v for k, v in self.finding.items()},
                 "kinds": list(KIND_NAMES), "devices": devices, "events": store.recent() if viewing == here else [],
-                "networks": store.networks_list(), "viewing": viewing, "watched": store.watched(viewing),
+                "networks": store.networks_list(), "viewing": viewing, "watched": watched,
                 "settings": {k: v for k, v in store.settings.items() if k not in OWN_STATE}, "platform": SYSTEM,
                 "alerts": {"places": self.alerts.state() if self.alerts else [], "link": store.settings["alert_link"],
                            "auto": "" if store.settings["alert_link"] else self.link_base(), "rules": store.rules(self.server)},
@@ -614,8 +630,15 @@ class Scanner:
                               [round(midnight - 20 * 3600 + 1500), "00:11:32:d4:90:6a", "online"],     # for an update,
                               [round(midnight - 3 * 3600), "", "internet_down"],               # and the internet dropped
                               [round(midnight - 3 * 3600 + 420), "", "internet_back"]]
+        # Important devices and their uptime: the NAS rebooted yesterday and once before; the Pi lost power twice.
+        reboot, pi_out = round(midnight - 20 * 3600), [(round(now - 4.6 * 86400), 2400), (round(now - 1.3 * 86400), 1080)]
+        self.store.devices["00:11:32:d4:90:6a"].update(important=15, first_seen=round(now - 40 * 86400), sessions=[
+            [round(now - 7 * 86400), reboot - 3 * 86400], [reboot - 3 * 86400 + 720, reboot], [reboot + 1500, round(now)]])
+        self.store.devices["d8:3a:dd:05:e7:41"].update(important=5, first_seen=round(now - 40 * 86400), sessions=[
+            [round(now - 7 * 86400), pi_out[0][0]], [sum(pi_out[0]), pi_out[1][0]], [sum(pi_out[1]), round(now)]])
+        self.store.events += [[at, "d8:3a:dd:05:e7:41", "offline"] for at, _ in pi_out] + \
+                             [[at + took, "d8:3a:dd:05:e7:41", "online"] for at, took in pi_out]
         self.store.events.sort()
-        self.store.devices["00:11:32:d4:90:6a"]["important"] = 15
 
     def _demo_cafe(self, now, rng):
         """From 20 to 14 hours ago this computer was at a cafe: home has a gap, the cafe has its own devices.
@@ -679,7 +702,7 @@ class Scanner:
     def _demo_knock(ip, port):
         """The demo's port check: the made-up devices answer from DEMO_PORTS (nothing is sent)."""
         mac = next((mac for last, mac, *_ in DEMO + DEMO_VISITOR if ip == f"192.168.1.{last}"), "")
-        return ("open" if port in DEMO_PORTS.get(mac, []) else "closed"), 1.0
+        return ("open" if port in DEMO_PORTS.get(mac, []) + DEMO_MORE.get(mac, []) else "closed"), 1.0
 
     def _demo_scan(self):
         """Made-up devices, for trying out the dashboard without touching the network."""
@@ -722,6 +745,7 @@ DEMO_UNCHECKED = "3c:2a:f4:1a:2b:3c"   # the printer: not checked yet when the d
 DEMO_MODELS = {1: "AVM FRITZ!Box 7590", 24: "Sonos One", 27: "Roku Ultra", 50: "Synology DS220+"}   # what UPnP told
 DEMO_VISITOR = [(96, "ea:52:7b:08:d1:36", "Guest-iPad.local", "", 8.0, 0, [62078])]
 DEMO_PORTS = {mac: ports for _, mac, _, _, _, _, ports in DEMO + DEMO_VISITOR}   # what a port check finds
+DEMO_MORE = {"00:11:32:d4:90:6a": [5000, 5001], "d8:3a:dd:05:e7:41": [1883, 8123]}   # and what only "Check more ports" finds
 DEMO_CAFE = [    # the cafe: hardware address, name, maker, (arrived, left) as hours on a 15:30 to 21:20 clock, more fields
     ("b4:0f:3b:03:a5:a0", "HG7.bbrouter", "Huawei Technologies", (15.5, 21.33), {"router": True, "known": True}),
     ("a4:83:e7:3b:77:10", "studio-macbook.local", "Apple", (15.5, 21.33), {"self": True}),

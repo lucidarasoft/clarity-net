@@ -130,6 +130,16 @@ function renderInsights() {
       <span class="ti">${kindIcon(x.d.kind)}</span><span class="tn"><span>${esc(x.d.name)}</span><i style="--w:${(x.t / ranked[0].t).toFixed(3)}"></i></span><em>${dur(x.t)}</em></li>`})));
   } else setHTML($("top"), `<li class="muted">${always.length ? "Everything here stayed connected all the time." : "Fills in as scans run."}</li>`);
 
+  /* Important devices: each one's last 7 days as a bar, lowest uptime first (no data last). */
+  const imp = devs.filter(d => d.important).sort((a, b) => upOf(a) - upOf(b) || a.name.localeCompare(b.name));
+  $("ins-up").hidden = !imp.length && (readOnly() || past);
+  setText($("up-note"), imp.length ? "Last 7 days" : "");
+  if (imp.length) {
+    patchList($("up-list"), imp.map((d, i) => ({key: d.key, html: `<li data-key="${esc(d.key)}" style="--i:${i}" title="Open ${esc(d.name)}">
+      <span class="ti">${kindIcon(d.kind)}</span><span class="tn"><span>${esc(d.name)}</span>${d.uptime && d.uptime.week != null ? uptimeBar(d)
+        : '<div class="ubar"><i class="nodata" style="left:0;width:100%"></i></div>'}</span><em>${d.uptime && d.uptime.week != null ? upPct(d.uptime.week) : "No data"}</em></li>`})));
+  } else setHTML($("up-list"), '<li class="muted">Turn on Important for a device to see its uptime here.</li>');
+
   /* What is connected right now, by type. */
   const here = devs.filter(d => !d.away);
   const mix = KIND_ORDER.map(kind => [kind, here.filter(d => d.kind === kind).length]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]);
@@ -139,6 +149,8 @@ function renderInsights() {
       <span class="ti">${kindIcon(kind)}</span><span class="tn"><span>${esc(kindName(kind))}</span><i style="--w:${(n / here.length).toFixed(3)}"></i></span><em>${n}</em></li>`).join("")}</ol>`
     : `<p class="muted">${past ? "This computer is not on this network now." : "Nothing connected right now."}</p>`);
 }
+
+const upOf = d => d.uptime && d.uptime.week != null ? d.uptime.week : 101;   // for sorting: no data after 100%
 
 /* ---------- activity ---------- */
 /* Built from what the state already holds: each device's stays (sessions) and when this computer was on
@@ -407,6 +419,7 @@ $("act-view-btn").addEventListener("click", () => toggleMenu($("act-view-btn")))
 $("act-export").addEventListener("click", exportActivity);
 $("act-q").insertAdjacentHTML("afterend", I.search);
 $("top").addEventListener("click", event => { const item = event.target.closest("[data-key]"); if (item) openDevice(item.dataset.key); });
+$("up-list").addEventListener("click", event => { const item = event.target.closest("[data-key]"); if (item) openDevice(item.dataset.key); });
 addEventListener("resize", moveInk);
 if (document.fonts) document.fonts.ready.then(moveInk);
 if ("IntersectionObserver" in window) {
