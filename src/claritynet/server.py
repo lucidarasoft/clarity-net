@@ -826,7 +826,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.signed_in_now(value, keep, known)
 
     def sign_in_code(self):
-        """{"pending", "code"} or {"pending", "recovery"}: the second step of signing in (two-step sign-in)."""
+        """{"pending", "code"} or {"pending", "recovery"}: the second step of signing in (two-step verification)."""
         data, auth = self.body(), self.server.auth
         pending, code, recovery = data.get("pending"), data.get("code", ""), data.get("recovery", "")
         if not (isinstance(pending, str) and isinstance(code, str) and isinstance(recovery, str) and (code or recovery)):
@@ -978,7 +978,7 @@ class Handler(BaseHTTPRequestHandler):
         self.server.auth.set_viewer(password, str(self.client_ip()), self.device())
 
     def two_step(self):
-        """Settings > Security > Two-step sign-in: {"action": "begin", "current"} -> the secret and its otpauth://
+        """Settings > Security > Two-step verification: {"action": "begin", "current"} -> the secret and its otpauth://
         address (the page draws the QR code); {"action": "confirm", "code"} -> the recovery codes, shown once;
         {"action": "off", "password"}."""
         data, auth = self.body(), self.server.auth

@@ -420,7 +420,7 @@ class Passwords(unittest.TestCase):
         return stop.exception.code, out.getvalue()
 
     def two_step_on(self):
-        """The owner with two-step sign-in on and a family password; returns a session that is signed in."""
+        """The owner with two-step verification on and a family password; returns a session that is signed in."""
         owner = auth.Auth(self.data)
         owner.set("plum-vivid-otter-canal")
         with mock.patch.object(auth, "log"):
@@ -436,7 +436,7 @@ class Passwords(unittest.TestCase):
         self.assertEqual(auth.Auth(self.data).status(), {"family": True, "two_step": {"on": True, "left": 10}})
         code, out = self.set_password("another new pass phrase", "another new pass phrase", flags=("--reset-two-step",))
         self.assertEqual(code, 0)
-        self.assertIn("Two-step sign-in is off. Every device is signed out", out)
+        self.assertIn("Two-step verification is off. Every device is signed out", out)
         owner = auth.Auth(self.data)
         self.assertEqual(owner.status(), {"family": True, "two_step": {"on": False, "left": 0}})
         self.assertIsNone(owner.check(token))

@@ -8,7 +8,7 @@ const SIGN_TIPS = {
   throttlecode: "ClarityNet waits a little after many wrong codes, so nobody can guess the code. The code is in the server's log.",
   throttletwo: "ClarityNet waits a little after many wrong codes, so nobody can guess them.",
   otp: "The 6-digit code your authenticator app shows for ClarityNet. It changes every 30 seconds. Always wrong? Check the time on the server and on your phone.",
-  recoverycode: "One of the 10 codes you saved when you turned on two-step sign-in. Each works once. Lost them too? Run claritynet --set-password --reset-two-step on the server.",
+  recoverycode: "One of the 10 codes you saved when you turned on two-step verification. Each works once. Lost them too? Run claritynet --set-password --reset-two-step on the server.",
   passphrase: "Four random words are easy to remember and hard to guess. Write them down or keep them in a password manager.",
   unencrypted: "Fine on your home Wi-Fi. For more safety, use HTTPS or Tailscale. See the server guide.",
 };
@@ -54,14 +54,14 @@ function signinInner(note, plain) {
     ${authPlainLine(plain)}`;
 }
 
-/* Two-step sign-in, after a right password: a code from the app, or (`recovery`) one of the recovery codes. */
+/* Two-step verification, after a right password: a code from the app, or (`recovery`) one of the recovery codes. */
 function codeInner(recovery, plain) {
   const field = recovery
     ? `<label class="a-label" for="a-code">Recovery code${authInfo("recoverycode")}</label>
       <div class="a-field"><input id="a-code" class="a-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="13" placeholder="XXXXX-XXXXX" aria-describedby="a-code-err"></div>`
     : `<label class="a-label" for="a-code">Code from your app${authInfo("otp")}</label>
       <div class="a-field"><input id="a-code" class="a-code" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="7" placeholder="123456" aria-describedby="a-code-err"></div>`;
-  return `${authHead("Two-step sign-in", recovery ? "Type one of your recovery codes." : "Open your authenticator app and type the code for ClarityNet.")}
+  return `${authHead("Two-step verification", recovery ? "Type one of your recovery codes." : "Type the 6-digit code from your authenticator app.")}
     ${field}<p class="a-err" id="a-code-err" aria-live="polite"></p>
     <button class="btn solid a-go" type="submit">Sign in</button>
     <div class="a-foot a-foot-two"><button class="a-link" type="button" data-recovery>${recovery ? "Use a code from your app" : "Use a recovery code"}</button>
@@ -170,7 +170,7 @@ function authClicks(root) {
   });
 }
 
-/* Make the sign-in form work; `done` runs once signed in (the cookie is set by then). With two-step sign-in on, a
+/* Make the sign-in form work; `done` runs once signed in (the cookie is set by then). With two-step verification on, a
    right password turns the card into the code step (the server keeps "keep me signed in" with the pending sign-in). */
 function wireSignin(form, done) {
   authClicks(form);

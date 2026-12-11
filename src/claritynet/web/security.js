@@ -4,7 +4,7 @@
    log (all fetched when Settings opens). tokenForm: the "New token" form is open; tokenMade: {name, token} just made. */
 let sessionRows = null, sessionsAll = false, pwOpen = false, securityFrozen = "";
 let tokenRows = null, tokenForm = false, tokenMade = null, activity = null, activityMore = false;
-/* Family view and two-step sign-in (security.js part below): famForm: the family password form is open ("on" or "change");
+/* Family view and two-step verification (security.js part below): famForm: the family password form is open ("on" or "change");
    famMade: the password just set, shown once to share; twoSetup: {secret, uri} while the QR code shows; twoCodes: the
    recovery codes, shown once; twoOff: the "Turn off" form (it asks for the password); twoAsk: the password before the QR code. */
 let famForm = "", famMade = "", twoSetup = null, twoCodes = null, twoOff = false, twoAsk = false;
@@ -368,8 +368,8 @@ const SEC_SAY = {
   token_failed: () => "Wrong access token",
   code_failed: () => "Wrong two-step code",
   recovery_used: () => "Used a recovery code",
-  two_step_on: () => "Turned on two-step sign-in",
-  two_step_off: e => e.who === "command line" ? "Two-step sign-in turned off on the server" : "Turned off two-step sign-in",
+  two_step_on: () => "Turned on two-step verification",
+  two_step_off: e => e.who === "command line" ? "Two-step verification turned off on the server" : "Turned off two-step verification",
   viewer_on: () => "Turned on family view",
   viewer_changed: () => "Changed the family password",
   viewer_off: () => "Turned off family view",
@@ -448,19 +448,19 @@ function passwordForm() {
   </form>`;
 }
 
-/* ---------- two-step sign-in: a code from an authenticator app after the password ---------- */
+/* ---------- two-step verification: a code from an authenticator app after the password ---------- */
 const groupKey = key => key.replace(/(.{4})/g, "$1 ").trim();     // JBSW Y3DP ...: easier to type by hand
 function twoStepBlock() {
   const t = S.two_step || {on: false, left: 0}, busy = twoSetup || twoCodes || twoOff || twoAsk;
   const left = t.left <= 2 ? `<b class="ts-low">${t.left} recovery ${plural(t.left, "code", "codes")} left</b>` : `${t.left} recovery codes left`;
   const note = twoCodes ? "On" : t.on ? `On · ${left}${info("recovery")}` : twoSetup ? "Scan the code, then type what your app shows" : twoAsk ? "Type your password to go on" : "A code from an app after your password";
   const button = busy ? "" : t.on ? '<button class="btn sm" type="button" data-two="off">Turn off</button>' : '<button class="btn sm" type="button" data-two="begin">Turn on</button>';
-  return setRow("Two-step sign-in", "twostep", button, note, "ts-head")
+  return setRow("Two-step verification", "twostep", button, note, "ts-head")
     + (twoCodes ? recoveryHTML() : twoSetup ? twoSetupHTML() : twoOff ? twoOffHTML() : twoAsk ? twoAskHTML() : "");
 }
 
 function twoSetupHTML() {
-  return `<form class="pl-form ts-form" id="ts-form" novalidate aria-label="Turn on two-step sign-in">
+  return `<form class="pl-form ts-form" id="ts-form" novalidate aria-label="Turn on two-step verification">
     <div class="ts-scan"><div class="pl-qr">${qrSVG(twoSetup.uri, "QR code for your authenticator app")}</div>
       <div class="pl-how"><b>1. Scan it with your app</b><small>Google Authenticator, Microsoft Authenticator, 1Password, Bitwarden or Aegis.</small></div></div>
     <p class="a-label ts-or">Or type this key${info("twokey")}</p>
@@ -476,7 +476,7 @@ function twoSetupHTML() {
 /* The recovery codes, this one time: Copy, Download as text, then Done. */
 function recoveryHTML() {
   return `<div class="pl-form tk-made rc-made" role="group" aria-label="Recovery codes">
-    <div class="pl-head"><span class="pl-ico">${I.check}</span><b>Two-step sign-in is on</b></div>
+    <div class="pl-head"><span class="pl-ico">${I.check}</span><b>Two-step verification is on</b></div>
     <p class="tk-warn">${I.alert}<span>Save these recovery codes now. You won't see them again.</span>${info("recovery")}</p>
     <ol class="rc-list">${twoCodes.map(code => `<li><code>${esc(code)}</code></li>`).join("")}</ol>
     <div class="pw-acts rc-acts"><button class="btn sm" type="button" data-copy="${esc(twoCodes.join("\n"))}" data-said="the recovery codes">${I.copy}Copy</button>
@@ -486,7 +486,7 @@ function recoveryHTML() {
 }
 
 function twoOffHTML() {
-  return `<form class="pw-form ts-off" id="ts-off" novalidate aria-label="Turn off two-step sign-in">
+  return `<form class="pw-form ts-off" id="ts-off" novalidate aria-label="Turn off two-step verification">
     <input class="sr" type="text" name="username" value="owner" autocomplete="username" tabindex="-1" aria-hidden="true">
     ${authPassword("ts-pass", "Your password", "current-password")}
     <div class="pw-acts"><button class="btn sm" type="button" data-two="cancel">Cancel</button><button class="btn sm warn ts-go" type="submit">Turn off</button></div>
@@ -494,7 +494,7 @@ function twoOffHTML() {
 }
 
 function twoAskHTML() {
-  return `<form class="pw-form ts-ask" id="ts-ask" novalidate aria-label="Turn on two-step sign-in">
+  return `<form class="pw-form ts-ask" id="ts-ask" novalidate aria-label="Turn on two-step verification">
     ${againHTML("ts-cur")}
     <div class="pw-acts"><button class="btn sm" type="button" data-two="cancel">Cancel</button><button class="btn sm solid ts-go" type="submit">Next</button></div>
   </form>`;
@@ -552,7 +552,7 @@ async function confirmTwoStep(form) {
   }
   S.two_step = {on: true, left: answer.body.recovery.length};      // the next state says the same
   twoShow({setup: null, codes: answer.body.recovery}, '.rc-made [data-copy]');
-  toast("Two-step sign-in is on", I.check);
+  toast("Two-step verification is on", I.check);
   loadActivity();
 }
 
@@ -571,7 +571,7 @@ async function turnOffTwoStep(form) {
   }
   S.two_step = {on: false, left: 0};
   twoShow({off: false}, '[data-two="begin"]');
-  toast("Two-step sign-in is off", I.check);
+  toast("Two-step verification is off", I.check);
   loadActivity();
 }
 

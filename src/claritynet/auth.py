@@ -1,7 +1,7 @@
 # ClarityNet by LucidaraSoft (https://lucidarasoft.com)
 # Author: Oshan Pitigala
 # SPDX-License-Identifier: Apache-2.0
-"""Server mode's sign-in: the owner password (hash, rules, auth.json), the family (viewer) password, two-step sign-in
+"""Server mode's sign-in: the owner password (hash, rules, auth.json), the family (viewer) password, two-step verification
 (TOTP codes from an app, recovery codes), the one-time setup code, waits after wrong tries (Throttle), sessions
 (sessions.json), access tokens for other programs (tokens.json), one-time codes on alert buttons (ActionCodes) and the
 security log (security.json). The files are in
@@ -228,7 +228,7 @@ def write_auth(path, **fields):
     private_write(path, json.dumps({key: value for key, value in data.items() if value is not None}))
 
 
-# ---- two-step sign-in: codes from an authenticator app (TOTP, RFC 6238) and recovery codes ----
+# ---- two-step verification: codes from an authenticator app (TOTP, RFC 6238) and recovery codes ----
 
 def totp(secret, step):
     """The 6-digit code for one 30-second step: HMAC-SHA-1 of the step number, cut as RFC 4226 says."""
@@ -837,7 +837,7 @@ class ActionCodes:
 # ---- the owner ----
 
 class Auth:
-    """The owner password, the family password, two-step sign-in, sessions, access tokens and security log for one
+    """The owner password, the family password, two-step verification, sessions, access tokens and security log for one
     data folder (`folder` None: in memory, for the demo). Raises AuthError when auth.json exists but can't be used."""
 
     def __init__(self, folder):
@@ -907,7 +907,7 @@ class Auth:
             return not self.stored
 
     def status(self):
-        """What Settings > Security shows about family view and two-step sign-in (never a hash or the secret)."""
+        """What Settings > Security shows about family view and two-step verification (never a hash or the secret)."""
         with self.lock:
             self._read()
             return {"family": bool(self.viewer), "two_step": {"on": bool(self.two), "left": len(self.two["recovery"]) if self.two else 0}}
@@ -995,7 +995,7 @@ class Auth:
 
     def login(self, password, keep, addr, device=""):
         """The sign-in page: ("owner" or "viewer", a new session's ID) for the right password; ("code", a pending
-        token) when the owner has two-step sign-in on (login_code then takes the code); else Refused (401), or (429)
+        token) when the owner has two-step verification on (login_code then takes the code); else Refused (401), or (429)
         while `addr` must wait. A hash made with old values is made again now."""
         role, redo, stored = self._verify(password, addr, "password", device, family=True)
         if not role:
@@ -1068,12 +1068,12 @@ class Auth:
         return self.sessions.start(item["keep"], device, addr), item["keep"]
 
     def two_step_begin(self):
-        """Settings > Security > Two-step sign-in > Turn on: a new secret for the app (in memory until a code
+        """Settings > Security > Two-step verification > Turn on: a new secret for the app (in memory until a code
         confirms it). Refused (409) when it is on already."""
         with self.lock:
             self._read()
             if self.two:
-                raise Refused(409, "Two-step sign-in is on already.")
+                raise Refused(409, "Two-step verification is on already.")
             self.new_two = (new_secret(), time.monotonic())
             return self.new_two[0]
 
@@ -1099,7 +1099,7 @@ class Auth:
             self._change(two_step={"secret": secret, "last": step, "recovery": keys})
             self.new_two = None
         self.throttle.passed(addr)
-        log("INFO", "Two-step sign-in turned on.")
+        log("INFO", "Two-step verification turned on.")
         self.security.add("two_step_on", "owner", addr, device)
         return codes
 
@@ -1116,7 +1116,7 @@ class Auth:
             self._change(two_step=None)
             self.new_two = None
             self.pending.clear()
-        log("INFO", "Two-step sign-in turned off.")
+        log("INFO", "Two-step verification turned off.")
         self.security.add("two_step_off", "owner", addr, device)
 
     def set_viewer(self, password, addr, device=""):

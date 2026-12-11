@@ -184,17 +184,17 @@ const TIPS = {
   family: "A second password for your family. With it they see every device, its history and Insights, and can use Ping now. "
     + "They can't rename, forget, scan or change settings. Your own password still gives full access.",
   familyshare: "Family members open this address on their phone or computer at home and sign in with the family password. A new family password signs them out.",
-  twostep: "After your password, type a code from an app like Google Authenticator or Bitwarden. A leaked password alone is then not enough. "
-    + "Keep the time on the server and on your phone correct, or the codes won't match. Family view stays password only.",
+  twostep: "Two-step verification (2FA): after your password, ClarityNet asks for a 6-digit code from an app on your phone, like Google Authenticator or Microsoft Authenticator. "
+    + "A leaked password alone is then not enough. Keep the time on the server and on your phone correct, or the codes won't match. Family view stays password only.",
   twokey: "Can't scan the code? In your app choose to enter a key, type this one and pick Time based. Spaces don't matter.",
   recovery: "Each recovery code signs you in once, in place of a code from your app. Keep them safe, like in a password manager. "
-    + "Running out? Turn two-step sign-in off and on again for 10 new ones.",
+    + "Running out? Turn two-step verification off and on again for 10 new ones.",
   sessions: "Each phone or browser that is signed in. Sign out any you don't know.",
   securitylog: "Sign-ins and security changes from the last 90 days. If you see one you don't know, change your password.",
   tokens: "Let other programs like Home Assistant read ClarityNet without your password. Remove a token to stop that program.",
   tokenrights: "Read only: the program reads devices and events. Read and change: it can also scan, rename devices and change settings. A token can never change the password, see sign-ins or make tokens.",
   tokenhow: "For example: curl -H \"Authorization: Bearer cn_...\" http://<server>:8765/api/v1/devices. The server guide (docs/api.md) has more.",
-  again: "A new token, a family password and two-step sign-in let someone in, so ClarityNet asks for your password first. Then nobody can do it on a device you left signed in.",
+  again: "A new token, a family password and two-step verification let someone in, so ClarityNet asks for your password first. Then nobody can do it on a device you left signed in.",
   forgot: "Run this on the server: claritynet --set-password. Docker: docker exec -it claritynet claritynet --set-password. Linux service: sudo claritynet --set-password. Every device is then signed out.",
   serverstop: "To stop it, use the server itself: press Ctrl+C where it runs, run claritynet --quit, or stop its Docker container or service. It saves your data first.",
   reset: "Deletes every remembered device, name, group, note and all history. Settings stay.",

@@ -138,9 +138,9 @@ without a password. The desktop version never asks for one. After 5 wrong passwo
 a device waits 30 seconds before the next try, then longer each time (up to 15 minutes); `--set-password` ends
 every wait.
 
-**Family view and two-step sign-in.** Settings > Security > Family view gives your family a password of their own:
+**Family view and two-step verification (2FA).** Settings > Security > Family view gives your family a password of their own:
 they see every device, its history and Insights, and can use "Ping now", with "Viewing only" in the bar, but can't
-rename, forget, scan or change settings. A new family password, or turning it off, signs them out. Two-step sign-in
+rename, forget, scan or change settings. A new family password, or turning it off, signs them out. Two-step verification
 adds a code from an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Bitwarden, Aegis)
 after your password: scan the QR code (drawn in the page), type one code, and save the 10 recovery codes. Lost your
 phone and the codes? `claritynet --set-password --reset-two-step` on the server turns it off. A new access token, a

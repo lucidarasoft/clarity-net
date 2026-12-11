@@ -423,7 +423,7 @@ docker exec -it claritynet claritynet --set-password
 Without Docker: `claritynet --set-password` (a Linux service: `sudo claritynet --set-password`).
 
 **Lost the phone with the authenticator app.** Sign in with one of your recovery codes ("Use a recovery code"), then
-turn two-step sign-in off and on again in Settings > Security with the new phone. No recovery codes either? On the
+turn two-step verification (2FA) off and on again in Settings > Security with the new phone. No recovery codes either? On the
 server: `claritynet --set-password --reset-two-step` (Docker: `docker exec -it claritynet claritynet --set-password
 --reset-two-step`). It sets a new password, turns two-step off and signs every device out.
 

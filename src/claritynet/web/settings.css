@@ -218,7 +218,7 @@
 .bk-hint{min-height:2.8em;margin:8px 0 0;color:var(--muted);font-size:12.5px;line-height:1.4}
 .bk-card .a-check{margin-top:8px}
 .bk-card .a-err{overflow-wrap:anywhere}
-/* Settings > Security: two-step sign-in (QR code, key, first code; recovery codes shown once) and family view */
+/* Settings > Security: two-step verification (QR code, key, first code; recovery codes shown once) and family view */
 .ts-scan{display:flex;align-items:center;gap:14px;margin-top:2px}
 .ts-scan .pl-how{flex:1}
 .ts-form .a-label{margin-top:14px}

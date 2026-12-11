@@ -294,7 +294,7 @@ def remember_port(port, key, tls=False):
 
 def set_password(reset_two_step=False):
     """--set-password: ask twice (hidden) and save, whether a server runs or not; a running one uses it at the next
-    sign-in. With --reset-two-step two-step sign-in goes off too (a lost phone and no recovery codes). Exit code."""
+    sign-in. With --reset-two-step two-step verification goes off too (a lost phone and no recovery codes). Exit code."""
     if not sys.stdin.isatty():
         print("\n  This needs a terminal to type in. Docker: docker exec -it claritynet claritynet --set-password\n")
         return 1
@@ -324,7 +324,7 @@ def set_password(reset_two_step=False):
     security.add("password_reset", "command line")
     if reset_two_step:
         security.add("two_step_off", "command line")
-    print("\n  Password saved." + (" Two-step sign-in is off." if reset_two_step else "")
+    print("\n  Password saved." + (" Two-step verification is off." if reset_two_step else "")
           + " Every device is signed out: sign in again with the new password.\n")
     return 0
 
@@ -580,7 +580,7 @@ def make_parser():
     add("--service-update", action="store_true", help=argparse.SUPPRESS)   # the Linux service's update helper (root)
     add("--quit", action="store_true", help="stop the ClarityNet that runs, after it saves its data")
     add("--set-password", action="store_true", help="server mode: set the owner password (asks twice), then exit")
-    add("--reset-two-step", action="store_true", help="with --set-password: also turn two-step sign-in off (a lost phone)")
+    add("--reset-two-step", action="store_true", help="with --set-password: also turn two-step verification off (a lost phone)")
     add("--password-file", metavar="FILE", env="PASSWORD_FILE",
         help="server mode: set the owner password from this file when none is set yet (for Docker secrets)")
     add("--self-test", action="store_true", help=argparse.SUPPRESS)   # the start-up test before an update
