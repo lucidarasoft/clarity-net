@@ -1076,6 +1076,97 @@ class AccessTokens(Signed):
         self.assertNotIn("Garage script", page)
 
 
+class Metrics(Signed):
+    """#55: /metrics, off by default, then only with an access token."""
+    make, bearer = AccessTokens.make, AccessTokens.bearer
+
+    def test_off_404_then_a_token_reads_it(self):
+        quiet = mock.patch.object(server, "log")                                      # "Settings changed" lines
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        cookie = self.signed_in()
+        read = self.make(cookie)["token"]
+        self.assertEqual(self.bearer(read, path="/metrics")[0], 404)                   # off by default
+        self.assertEqual(self.client.call("POST", "/api/settings", {"metrics": True}, headers=cookie)[0], 200)
+        self.assertIs(self.scanner.store.settings["metrics"], True)
+        status, headers, raw = self.client.call("GET", "/metrics", api=False)
+        self.assertEqual((status, headers.get("WWW-Authenticate")), (401, "Bearer"))   # no token
+        self.assertEqual(self.client.call("GET", "/metrics", headers=cookie)[0], 401)  # a session is not enough
+        self.assertEqual(self.bearer(read + "x", path="/metrics")[0], 401)
+        status, headers, raw = self.bearer(read, path="/metrics")
+        self.assertEqual((status, headers["Content-Type"]), (200, "text/plain; version=0.0.4; charset=utf-8"))
+        text = raw.decode()
+        self.assertIn('claritynet_devices{state="online"} 1\n', text)
+        self.assertIn("claritynet_build_info{", text)
+        self.assertNotIn("Living-Room-TV", text)                                      # a visitor: counted, no series
+        change = self.make(cookie, "change", "Script")["token"]
+        self.assertEqual(self.bearer(change, path="/metrics")[0], 200)
+        self.assertEqual(self.client.call("POST", "/api/settings", {"metrics": False}, headers=cookie)[0], 200)
+        self.assertEqual(self.bearer(read, path="/metrics")[0], 404)
+
+    def test_desktop_mode_has_no_metrics(self):
+        scanner = Scanner(demo=True, store=Store(None))
+        scanner.store.settings["metrics"] = True
+        dashboard, port, _ = serve(scanner)
+        self.addCleanup(dashboard.server_close)
+        self.addCleanup(dashboard.shutdown)
+        self.assertEqual(Client(port).call("GET", "/metrics", headers={"Authorization": "Bearer cn_x"})[0], 404)
+
+    def test_setting_is_kept_and_read_back_safely(self):
+        store = Store(support.SANDBOX / f"{self.id()}.json")
+        store.configure({"metrics": True})
+        self.assertIs(Store(store.path).load().settings["metrics"], True)
+        store.configure({"metrics": "yes"})                                            # not a bool: no change
+        self.assertIs(store.settings["metrics"], True)
+        store.path.write_text(json.dumps({"settings": {"metrics": "on"}}), encoding="utf-8")
+        self.assertIs(Store(store.path).load().settings["metrics"], False)
+
+
+class HomeScreen(Signed):
+    """#52: the manifest and icons open without sign-in and say nothing about the network; only live pages link them."""
+
+    def test_manifest_and_icons_without_sign_in(self):
+        self.remote()                                                                  # another device, not set up yet
+        status, headers, raw = self.client.call("GET", "/manifest.webmanifest", api=False)
+        self.assertEqual((status, headers["Content-Type"]), (200, "application/manifest+json; charset=utf-8"))
+        self.assertIn("manifest-src 'self'", headers["Content-Security-Policy"])
+        manifest = json.loads(raw)
+        self.assertEqual({k: manifest[k] for k in ("name", "short_name", "display", "start_url", "scope")},
+                         {"name": "ClarityNet", "short_name": "ClarityNet", "display": "standalone", "start_url": "/", "scope": "/"})
+        self.assertEqual((manifest["theme_color"], manifest["background_color"]), ("#F2F3F6", "#F2F3F6"))
+        self.assertEqual(manifest["user_preferences"]["color_scheme_dark"], {"background_color": "#11141A", "theme_color": "#11141A"})
+        self.assertEqual([(i["src"], i["sizes"], i["purpose"]) for i in manifest["icons"]],
+                         [("/icon-192.png", "192x192", "any"), ("/icon-512.png", "512x512", "any"), ("/icon-maskable.png", "512x512", "maskable")])
+        self.assertNotIn(b"Living-Room-TV", raw)
+        self.assertNotIn(b"192.168", raw)
+        for path, size in (("/icon-192.png", 192), ("/icon-512.png", 512), ("/icon-maskable.png", 512), ("/apple-touch-icon.png", 180)):
+            status, headers, png = self.client.call("GET", path, api=False)
+            self.assertEqual((status, headers["Content-Type"]), (200, "image/png"), path)
+            self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n", path)
+            self.assertEqual(int.from_bytes(png[16:20], "big"), size, path)
+            self.assertEqual(int.from_bytes(png[20:24], "big"), size, path)
+        self.assertEqual(self.client.call("GET", "/icon-1024.png", api=False)[0], 404)
+        self.assertEqual(self.client.call("GET", "/manifest.webmanifest", api=False, headers={"Host": "evil.example"})[0], 400)
+
+    def test_live_and_sign_in_pages_link_them_saved_reports_do_not(self):
+        live = server.page_for(nonce="abc")
+        for tag in ('<link rel="manifest" href="/manifest.webmanifest">', '<link rel="apple-touch-icon" href="/apple-touch-icon.png">',
+                    '<meta name="theme-color" content="#F2F3F6" media="(prefers-color-scheme: light)"',
+                    '<meta name="theme-color" content="#11141A" media="(prefers-color-scheme: dark)"',
+                    '<meta name="apple-mobile-web-app-capable" content="yes">', '<meta name="apple-mobile-web-app-title" content="ClarityNet">'):
+            self.assertIn(tag, live)
+        self.assertNotIn("<!--HOME-->", live)
+        report = server.page_for({"devices": []})
+        self.assertNotIn("manifest", report)
+        self.assertNotIn("apple-touch-icon", report)
+        self.assertNotIn("<!--HOME-->", report)
+        self.assertIn('rel="manifest"', server.page_for_auth("signin", nonce="abc"))
+        status, _, page = self.client.call("GET", "/", api=False)                     # the sign-in page, before setup
+        self.assertEqual(status, 200)
+        self.assertIn(b'rel="manifest"', page)
+        self.assertNotIn(b"serviceWorker", page)                                      # no service worker
+
+
 TLS_FILES = Path(__file__).with_name("tls")
 
 

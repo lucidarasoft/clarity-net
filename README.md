@@ -142,7 +142,11 @@ newer; a renewed certificate loads by itself). Behind Caddy, Nginx or `tailscale
 Settings > Security > **Activity** lists sign-ins, wrong passwords and security changes of the last 90 days; Settings >
 Alerts > **New sign-in** sends an alert when a new device signs in. **Access tokens** (Settings > Security) let Home
 Assistant or your scripts read devices and events without your password
-([API](https://github.com/lucidarasoft/clarity-net/blob/main/docs/api.md)).
+([API](https://github.com/lucidarasoft/clarity-net/blob/main/docs/api.md)). Settings > Integrations > **Prometheus
+metrics** lets Prometheus read counts and answer times at `/metrics` with a read-only token, for Grafana graphs
+([scrape job](https://github.com/lucidarasoft/clarity-net/blob/main/docs/api.md#prometheus-metrics)). On a phone,
+**Add to Home Screen** (iPhone) or **Install app** (Android over HTTPS) puts ClarityNet on the home screen; it opens
+full screen with its own icon.
 
 **Settings without editing files.** Every option can also be set with a variable, handy in Docker or a service:
 `CLARITYNET_SERVER=1`, `CLARITYNET_PORT`, `CLARITYNET_EVERY`, `CLARITYNET_SUBNET`, `CLARITYNET_INTERNET`,

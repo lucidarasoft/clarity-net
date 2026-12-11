@@ -178,8 +178,11 @@ async function showNetwork(id) {
   try { const next = await api("/api/state"); if (next) { draw(next); render(true); } } catch (err) { halted(); }
 }
 
+/* The theme, and the colour of the phone's bar (theme-color, live page only): the system's choice on Auto. */
 function paintTheme() {
   if (theme === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme;
+  const bars = document.querySelectorAll('meta[name="theme-color"]'), pick = [...bars].find(m => theme !== "auto" && m.media.includes(theme));
+  bars.forEach(m => { m.content = (pick || m).dataset.auto; });
   const name = {auto: "Auto", light: "Light", dark: "Dark"}[theme];
   $("theme").innerHTML = I[theme === "auto" ? "auto" : theme === "light" ? "sun" : "moon"];
   $("theme").title = $("theme").ariaLabel = `Theme: ${name}. Click to change`;

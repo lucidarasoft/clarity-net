@@ -272,7 +272,7 @@ try {
   if (updated) { sessionStorage.removeItem("claritynet:updated"); toast(`Updated to ${updated}`, I.check); }
   if (sessionStorage.getItem("claritynet:welcome")) {
     sessionStorage.removeItem("claritynet:welcome");
-    toast("Bookmark this page, or add it to your home screen.", I.star, 7000);
+    toast(homeTipWanted() ? "You're all set" : "Bookmark this page, or add it to your home screen.", I.star, 7000);   // phones get the home screen tip
   }
 } catch (err) { /* private mode */ }
 /* Server mode, back to this page after signing out: never show a stale copy. */

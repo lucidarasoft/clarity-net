@@ -25,6 +25,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import auth as signin
+from . import metrics
 from .actions import desktop_notify, open_on_computer, probe, set_startup, wake
 from .alerts import Invalid, label
 from .log import log, plain
@@ -55,6 +56,22 @@ LOCAL_NAMES = frozenset(("localhost", "127.0.0.1", "::1"))
 UNKNOWN_HOST = "Unknown address. Start ClarityNet with --host-name <name> to allow it."
 NOT_ALLOWED = "Not allowed. ClarityNet answers only devices on your home network."
 REFUSED_LOG_EVERY, MOST_REFUSED = 3600, 1000      # a refused address is logged once an hour; this many are remembered
+# The phone home screen (Add to Home Screen, Install app): the manifest and icons open without sign-in, so they say
+# nothing about the network. The icons are drawn from tools/installer/icon.svg by tools/make_icons.py.
+ICONS = ("/icon-192.png", "/icon-512.png", "/icon-maskable.png", "/apple-touch-icon.png")
+LIGHT, DARK = "#F2F3F6", "#11141A"                # the page background (--bg in base.css), also the phone's bar colour
+MANIFEST = json.dumps({
+    "name": "ClarityNet", "short_name": "ClarityNet", "description": "See every device on your network.",
+    "id": "/", "start_url": "/", "scope": "/", "display": "standalone", "background_color": LIGHT, "theme_color": LIGHT,
+    "user_preferences": {"color_scheme_dark": {"background_color": DARK, "theme_color": DARK}},   # browsers that know it
+    "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+              {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+              {"src": "/icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]})
+HOME_TAGS = ('<link rel="manifest" href="/manifest.webmanifest">\n<link rel="apple-touch-icon" href="/apple-touch-icon.png">\n'
+             f'<meta name="theme-color" content="{LIGHT}" media="(prefers-color-scheme: light)" data-auto="{LIGHT}">\n'
+             f'<meta name="theme-color" content="{DARK}" media="(prefers-color-scheme: dark)" data-auto="{DARK}">\n'
+             '<meta name="mobile-web-app-capable" content="yes">\n<meta name="apple-mobile-web-app-capable" content="yes">\n'
+             '<meta name="apple-mobile-web-app-title" content="ClarityNet">\n<meta name="apple-mobile-web-app-status-bar-style" content="default">')
 
 
 def security_headers(nonce=None, trusted=True):
@@ -119,16 +136,20 @@ def tls_stamp(cert, key):
         return None
 
 
+def web_file(name):
+    """One file from web/, as bytes. `__loader__` also works inside claritynet.pyz, where there is no folder."""
+    return __loader__.get_data(str(WEB / name))
+
+
 def read_web(name):
-    """One file from web/. `__loader__` also works inside claritynet.pyz, where there is no folder."""
-    return __loader__.get_data(str(WEB / name)).decode("utf-8")
+    return web_file(name).decode("utf-8")
 
 
 @functools.lru_cache(maxsize=1)
 def font_face():
     """Inter (SIL Open Font License, web/fonts/OFL.txt), Latin letters, weights 400 to 600, inside the
     page itself: no request to any other site, and saved reports look the same offline."""
-    data = base64.b64encode(__loader__.get_data(str(WEB / "fonts" / "inter-latin.woff2"))).decode("ascii")
+    data = base64.b64encode(web_file("fonts/inter-latin.woff2")).decode("ascii")
     return ("@font-face{font-family:Inter;font-style:normal;font-weight:400 600;font-display:swap;"
             f"src:url(data:font/woff2;base64,{data}) format('woff2');"
             "unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,"
@@ -139,8 +160,9 @@ def page_for(snapshot=None, nonce=None):
     """The dashboard as one self-contained page: web/index.html with the styles and scripts put inside.
     With a snapshot baked in it works as a standalone file, no server needed. Read fresh each time,
     so page edits show on reload. A saved report leaves out the update offers and how the program runs (LIVE_ONLY).
-    `nonce`: the live page's script nonce (see security_headers)."""
+    `nonce`: the live page's script nonce (see security_headers). Only the live page links the home screen manifest."""
     page = (with_nonce(read_web("index.html"), nonce)
+            .replace("<!--HOME-->", HOME_TAGS if snapshot is None else "", 1)
             .replace("/*APP_CSS*/", "\n".join([font_face(), *map(read_web, CSS_FILES)]), 1)
             .replace("/*APP_JS*/", "\n".join(map(read_web, JS_FILES)), 1))
     report = None if snapshot is None else {k: v for k, v in snapshot.items() if k not in LIVE_ONLY}
@@ -163,6 +185,7 @@ def page_for_auth(kind, code=False, plain_http=False, nonce=None):
     if kind == "setup":
         script = script.replace("/*WORDS*/[]", json.dumps(words()), 1)
     return (with_nonce(read_web("auth.html"), nonce)
+            .replace("<!--HOME-->", HOME_TAGS, 1)                 # added to the home screen from here, it opens the dashboard
             .replace("/*AUTH_CSS*/", "\n".join([font_face(), *map(read_web, AUTH_CSS)]), 1)
             .replace("/*AUTH_JS*/", script, 1))
 
@@ -222,7 +245,7 @@ class Handler(BaseHTTPRequestHandler):
     def reply(self, status, body, kind="application/json", headers=()):
         data = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(status)
-        self.send_header("Content-Type", f"{kind}; charset=utf-8")
+        self.send_header("Content-Type", kind if kind.startswith("image/") else f"{kind}; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         for name, value in headers:
             self.send_header(name, value)
@@ -464,6 +487,19 @@ class Handler(BaseHTTPRequestHandler):
         ok, why = self.scanner.health()
         self.send_json(200 if ok else 503, {"ok": True} if ok else {"ok": False, "why": why})
 
+    def metrics(self):
+        """/metrics for Prometheus (metrics.render): server mode with Settings > Integrations > Prometheus metrics on
+        (else 404), and an access token (read only is enough); never a session cookie."""
+        if not self.server.auth or not self.scanner.store.settings["metrics"]:
+            self.send_json(404, {"error": "Not found"})
+        elif self.bearer() is None:
+            self.reply(401, json.dumps({"error": "Send an access token: Authorization: Bearer cn_..."}),
+                       headers=[("WWW-Authenticate", "Bearer")])
+        elif not self.signed_in():
+            self.not_signed_in()
+        else:
+            self.reply(200, metrics.render(self.scanner.snapshot(), self.scanner.counters()), "text/plain; version=0.0.4")
+
     def do_HEAD(self):
         if self.path.split("?", 1)[0] == "/healthz":
             self.health()
@@ -481,6 +517,12 @@ class Handler(BaseHTTPRequestHandler):
         api = v1 or self.path in ("/api/state", "/api/export", "/api/backup")
         if path == "/healthz":
             self.health()
+        elif path == "/manifest.webmanifest":
+            self.reply(200, MANIFEST, "application/manifest+json")
+        elif path in ICONS:
+            self.reply(200, web_file(path[1:]), "image/png")
+        elif path == "/metrics":
+            self.metrics()
         elif not (self.path in PAGES or api and (self.api_ok() or v1 and self.bearer() is not None)):
             self.send_json(404, {"error": "Not found"})
         elif not self.signed_in():

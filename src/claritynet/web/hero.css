@@ -21,6 +21,8 @@
 .watch-offer b{display:flex;align-items:center;font-size:14px;font-weight:600}
 .watch-offer small{display:block;color:var(--muted);font-size:12.5px}
 .wo-x{width:30px;height:30px;box-shadow:none}
+/* the home screen tip: the system's own button drawn in the steps */
+.home-note small svg.i{display:inline-block;margin:0 1px;vertical-align:-3px}
 .err{max-width:52ch;margin:18px 0 0;padding:12px 14px;border-radius:10px;background:var(--card);color:var(--ink);font-size:14px}
 
 .dial{position:relative;justify-self:end;width:100%;max-width:440px;margin:0}

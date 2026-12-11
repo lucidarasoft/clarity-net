@@ -98,6 +98,7 @@ function renderSettings() {
       + setRow("Maker names", "makers", S.vendors ? `<span class="ok">${I.check}Installed</span>` : '<button class="btn sm" type="button" data-set="makers">Download</button>',
                S.vendors ? "" : "About 1.4 MB, one time")],
     !SNAPSHOT && S.server && ["Security", securityBody()],
+    !SNAPSHOT && S.server && ["Integrations", integrationsBody()],
     !SNAPSHOT && ["Data", dataFrozen(backupRows()
       + setRow("Answer times", "trend", clear("history", "Clear"), `${data.answers || 0} saved`)
       + setRow("Online history and activity", "presence", clear("sessions", "Clear"), `${data.stays || 0} ${plural(data.stays || 0, "time", "times")} online, last ${Math.max(8, keepDays())} days`)
@@ -248,7 +249,7 @@ function tokensBlock() {
   const rows = tokenRows || [], busy = tokenForm || tokenMade;
   return setRow("Access tokens", "tokens", busy ? "" : '<button class="btn sm" type="button" data-tok="new">New token</button>',
                 !tokenRows ? "Looking…" : rows.length ? `${rows.length} ${plural(rows.length, "token", "tokens")}` : "For Home Assistant or your own scripts", "ss-head tk-head")
-    + (tokenMade ? tokenMadeHTML() : tokenForm ? tokenFormHTML() : "")
+    + (tokenMade && !tokenMade.metrics ? tokenMadeHTML() : tokenForm ? tokenFormHTML() : "")
     + (rows.length ? `<ul class="ss-list">${rows.map(tokenRow).join("")}</ul>` : "");
 }
 
@@ -273,15 +274,17 @@ function tokenFormHTML() {
   </form>`;
 }
 
-/* The new token, this one time: a code box with Copy, and how a program sends it. */
+/* The new token, this one time: a code box with Copy, and how a program sends it (Prometheus: its own words). */
 function tokenMadeHTML() {
+  const how = tokenMade.metrics ? 'Prometheus sends it as a bearer token. The <a href="https://github.com/lucidarasoft/clarity-net/blob/main/docs/api.md#prometheus-metrics" target="_blank" rel="noopener">API guide</a> has a scrape job to copy.'
+    : `Your program sends it in the header <code>Authorization: Bearer</code> and the token.${info("tokenhow")}`;
   return `<div class="pl-form tk-made" role="group" aria-label="New token for ${esc(tokenMade.name)}">
     <div class="pl-head"><span class="pl-ico">${I.check}</span><b>${esc(tokenMade.name)}</b></div>
     <p class="tk-warn">${I.alert}<span>Copy it now. You won't see it again.</span></p>
     <div class="tk-code"><code id="tk-code">${esc(tokenMade.token)}</code>
       <button class="btn sm" type="button" data-copy="${esc(tokenMade.token)}" data-said="the token" aria-label="Copy the token">${I.copy}Copy</button></div>
-    <small class="tk-how">Your program sends it in the header <code>Authorization: Bearer</code> and the token.${info("tokenhow")}</small>
-    <div class="pw-acts"><button class="btn sm solid" type="button" data-tok="done">Done</button></div>
+    <small class="tk-how">${how}</small>
+    <div class="pw-acts"><button class="btn sm solid" type="button" ${tokenMade.metrics ? 'data-mx="done"' : 'data-tok="done"'}>Done</button></div>
   </div>`;
 }
 
@@ -332,6 +335,51 @@ function tokenAction(button) {
   if (what === "new") tokenOpen(true);
   else if (what === "cancel" || what === "done") tokenOpen(false);
   else if (what === "remove") removeToken(button);
+}
+
+/* ---------- integrations (server mode): Prometheus reads /metrics with a read-only access token ---------- */
+/* Where Prometheus finds it: this page's address, or the server's own on the network when this page runs on it. */
+function metricsAddress() {
+  const local = /^(localhost|127\.|\[::1\])/.test(location.host), there = (S.addresses || [])[0];
+  return (local && there ? there.replace(/\/+$/, "") : location.origin) + "/metrics";
+}
+
+function integrationsBody() {
+  const on = !!cfg().metrics, url = metricsAddress(), made = (tokenRows || []).filter(t => t.name.startsWith("Prometheus"));
+  const last = made[0], note = !made.length ? "Read only, for Prometheus"
+    : `${last.name} · ${last.used ? "Used " + ago(last.used) : "Not used yet"}`;
+  return setRow("Prometheus metrics", "metrics", setSwitch("metrics", on, "Prometheus metrics"), on ? "Counts and answer times at /metrics" : "Off")
+    + (on ? `<div class="set-path mx-url"><span title="${esc(url)}">${esc(url)}</span>`
+      + `<button class="copy" type="button" data-copy="${esc(url)}" data-said="the address" aria-label="Copy the scrape address" title="Copy">${I.copy}</button></div>`
+      + (tokenMade && tokenMade.metrics ? tokenMadeHTML()
+        : setRow("Access token", "", '<button class="btn sm" type="button" data-mx="token">Make a token</button>', tokenRows ? note : "Looking…")) : "");
+}
+
+async function metricsAction(button) {
+  if (button.dataset.mx === "done") {
+    tokenMade = null;
+    securityFrozen = "";
+    renderSettings();
+    const to = $("set-body").querySelector('[data-mx="token"]');
+    return to && to.focus({preventScroll: true});
+  }
+  if (button.disabled) return;
+  const taken = new Set((tokenRows || []).map(t => t.name));
+  let name = "Prometheus";
+  for (let n = 2; taken.has(name); n++) name = `Prometheus ${n}`;
+  authBusy(button, "Making…");
+  const answer = await authPost("/api/tokens/new", {name, rights: "read", days: 365});
+  authBusy(button);
+  if (answer.status === 401) return signedOut();
+  if (!answer.ok) return toast(answer.error);
+  tokenRows = answer.body.tokens;
+  tokenForm = false;
+  tokenMade = {name, token: answer.body.token, metrics: true};
+  securityFrozen = "";
+  renderSettings();
+  const copyBtn = $("set-body").querySelector(".tk-code [data-copy]");
+  if (copyBtn) { copyBtn.closest(".tk-made").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"}); copyBtn.focus({preventScroll: true}); }
+  loadActivity();
 }
 
 /* ---------- activity: sign-ins and security changes, 20 at a time ---------- */
@@ -517,12 +565,43 @@ $("settings").addEventListener("change", event => {     // Enter or leaving the 
 });
 authClicks($("set-body"));                 // Show / Hide on the password boxes
 
+/* Phones: a one-time tip to add ClarityNet to the home screen, with the steps for this phone's system. "Got it" (or
+   installing it) answers it for good on this phone. Not in a saved report, nor once it runs from the home screen.
+   Android Chrome over HTTPS offers its own Install dialog: the tip then has an Install button (installPrompt). */
+const PHONE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? "ios"
+  : /Android/.test(navigator.userAgent) ? "android" : "";
+let installPrompt = null;
+const fromHomeScreen = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const homeTipWanted = () => !SNAPSHOT && !!PHONE && !fromHomeScreen() && keep.get("homescreen", "") !== "done";
+function homeTip() {
+  if (!homeTipWanted()) return null;
+  const how = installPrompt ? "One tap, then it opens like an app"
+    : PHONE === "ios" ? `Tap Share ${I.share} then Add to Home Screen`
+    : `Tap the menu ${I.dots} then ${location.protocol === "https:" ? "Install app" : "Add to Home screen"}`;
+  return {cls: "home-note", html: `<span class="wo-icon">${glyph(KINDS.phone[1], 18, 1.8)}</span>`
+    + `<div><b>Add ClarityNet to your home screen${info("homescreen")}</b><small>${how}</small></div><div class="u-acts">`
+    + (installPrompt ? '<button class="btn sm solid" type="button" data-home="install">Install</button>' : "")
+    + '<button class="btn sm" type="button" data-home="done">Got it</button></div>'};
+}
+function homeTipDone() {
+  keep.set("homescreen", "done");
+  installPrompt = null;
+  if (S) offerWatch();
+}
+addEventListener("beforeinstallprompt", event => {      // only while the tip may show: else the browser offers it itself
+  if (!homeTipWanted()) return;
+  event.preventDefault();
+  installPrompt = event;
+  if (S) offerWatch();
+});
+addEventListener("appinstalled", homeTipDone);
+
 /* First run only: one button to keep watching (a scan every 5 minutes, and start at sign-in), so alerts and
    history keep working with the page closed. Asked once: "Turn on", "Not now" or choosing a background scan in
    Settings answers it for good, so it never comes back after someone turned scanning off on purpose.
-   The same place shows an update notice first (updates.js): one notice at a time. */
+   The same place shows an update notice first (updates.js), then the home screen tip: one notice at a time. */
 function offerWatch() {
-  const box = $("watch-offer"), note = !SNAPSHOT && !viewingPast() && updateNotice();
+  const box = $("watch-offer"), note = !SNAPSHOT && !viewingPast() && (updateNotice() || homeTip());
   if (note) {
     box.hidden = false;
     box.className = `watch-offer u-note ${note.cls}`;
@@ -537,6 +616,15 @@ function offerWatch() {
     <button class="ghost wo-x" type="button" data-watch="no" aria-label="Not now" title="Not now">${I.close}</button>`);
 }
 $("watch-offer").addEventListener("click", async event => {
+  const home = event.target.closest("[data-home]");
+  if (home && home.dataset.home === "done") return homeTipDone();
+  if (home && installPrompt) {
+    const asked = installPrompt;
+    installPrompt = null;
+    asked.prompt();
+    const choice = await asked.userChoice.catch(() => ({}));
+    return choice.outcome === "accepted" ? homeTipDone() : offerWatch();
+  }
   const button = event.target.closest("[data-watch]");
   if (!button) return;
   if (button.dataset.watch === "no") return change("/api/settings", {asked: true});
@@ -573,6 +661,7 @@ $("settings").addEventListener("click", event => {
     if (name === "nets") return showNetsPage(true);
     if (name === "notify") return change("/api/settings", {notify: !cfg().notify}, cfg().notify ? "Desktop alerts off" : "Desktop alerts on");
     if (name === "goinet") return flashInternet();
+    if (name === "metrics") return change("/api/settings", {metrics: !cfg().metrics}, cfg().metrics ? "Prometheus metrics off" : "Prometheus metrics on");
     if (name === "quiet" || name === "quietbreak" || name === "summary") return calmSwitch(name);
     if (name === "theme") { setTheme(value, set); return renderSettings(); }
     if (name === "startup") return change("/api/startup", {on: !S.startup}, S.startup ? "ClarityNet won't start at sign-in" : "ClarityNet will start at sign-in");
@@ -597,6 +686,8 @@ $("settings").addEventListener("click", event => {
   }
   const tok = event.target.closest("[data-tok]");
   if (tok) return tokenAction(tok);
+  const mx = event.target.closest("[data-mx]");
+  if (mx) return metricsAction(mx);
   const bk = event.target.closest("[data-bk]");
   if (bk) return backupAction(bk);
   const pl = event.target.closest("[data-pl]");
