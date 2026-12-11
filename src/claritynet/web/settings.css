@@ -135,8 +135,25 @@
 .a-field input.pl-plain{padding-right:14px}
 .pl-keep{overflow-wrap:anywhere}
 .pl-keep .a-link{font-size:12.5px}
-.seg.pl-prio{display:flex}
-.seg.pl-prio button{flex:1;justify-content:center;height:32px;padding:0 4px}
+.seg.pl-prio,.seg.pl-seg{display:flex}
+.seg.pl-prio button,.seg.pl-seg button{flex:1;justify-content:center;height:32px;padding:0 4px}
+.pl-group{margin:6px 0 -2px 2px;color:var(--muted);font:600 11px/1.2 var(--sans);letter-spacing:.08em;text-transform:uppercase}
+.pl-group:first-child{margin-top:0}
+.pl-howto{display:flex;flex:none;align-items:center;margin-left:auto;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.pl-warn{display:flex;align-items:flex-start;gap:6px;margin:8px 0 0;font-size:13px;line-height:1.4;animation:rise .25s var(--ease)}
+.pl-warn[hidden]{display:none}
+.pl-warn svg{flex:none;width:16px;height:16px;margin-top:1px;color:var(--star-a)}
+/* "Tell me when": one compact switch row per event, under the places */
+.rl-head{border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
+.rl-list{margin:-4px 0 4px;padding:0;list-style:none}
+.rl-row{display:flex;align-items:center;gap:12px;min-height:42px;padding:3px 0 3px 2px}
+.rl-row>div{flex:1;min-width:0}
+.rl-row span{display:flex;align-items:center;font-size:13.5px}
+.rl-row small{display:block;margin-top:1px;color:var(--muted);font-size:12px}
+.rl-row small .a-link{font-size:12px}
+.rl-row .switch{flex:none;height:32px}
+.rl-row.rl-off>div>span{color:var(--muted)}
+.switch:disabled{cursor:default;opacity:.45}
 .pl-sub{display:flex;align-items:center;gap:14px;margin-top:14px;padding:12px;border-radius:12px;background:var(--panel);animation:rise .3s var(--ease)}
 .pl-sub[hidden]{display:none}
 .pl-qr{flex:none;width:132px;height:132px;overflow:hidden;border-radius:8px;background:#fff}
@@ -162,7 +179,7 @@
 .pl-linkbox input{height:40px}
 .pl-linkbox+.a-err{margin:0 0 10px}
 @media (max-width:380px){.pl-sub{flex-direction:column;align-items:flex-start}}
-@media (prefers-reduced-motion:reduce){.pl-add,.pl-form,.pl-sub,.pl-said{animation:none}}
+@media (prefers-reduced-motion:reduce){.pl-add,.pl-form,.pl-sub,.pl-said,.pl-warn{animation:none}}
 /* Settings > Security: access tokens (a new one shows once, in a code box) and the activity log */
 .tk-row small{white-space:normal}
 .tk-row.ended b span{color:var(--muted)}

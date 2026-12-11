@@ -640,6 +640,18 @@ class Choices(Folder):
         self.assertEqual(alert.call_args[0], ("ClarityNet 1.2.0 fixes a security problem", "Fixes a security problem"))
 
 
+    def test_each_new_version_is_told_once_for_alerts(self):
+        """#42: on_new (Scanner.new_version) hears of a version once, also after a restart."""
+        up = self.updater(m=manifest())
+        up.on_new = mock.Mock()
+        with mock.patch.object(update, "limited", return_value=(None, "")), mock.patch("builtins.print"):
+            up.step()
+            up.step()
+            up._told = ""                                                       # as after a restart
+            up.step()
+        up.on_new.assert_called_once()
+        self.assertEqual((up.on_new.call_args[0][0]["version"], self.store.settings["update_alerted"]), ("1.2.0", "1.2.0"))
+
 class SelfTest(unittest.TestCase):
     def test_this_version_passes(self):
         with mock.patch("builtins.print") as said:

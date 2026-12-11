@@ -1,21 +1,27 @@
 # ClarityNet by LucidaraSoft (https://lucidarasoft.com)
 # Author: Oshan Pitigala
 # SPDX-License-Identifier: Apache-2.0
-"""alerts.py: ntfy and webhook places, retries, the test button, secrets.json and the log. Every request goes to a
-fake server on this computer, never to the internet."""
+"""alerts.py: every kind of place (ntfy, Pushover, Gotify, Telegram, Discord, Slack, Teams, email, webhooks), retries,
+the test button, rules and levels, secrets.json and the log. Every request goes to a fake server on this computer (HTTP,
+or SMTP built from socketserver), never to the internet."""
 
+import base64
 import contextlib
+import email
+import email.policy
 import hashlib
 import hmac
 import io
 import json
 import os
+import socketserver
 import ssl
 import threading
 import time
 import unittest
 import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest import mock
 
 import support
@@ -24,6 +30,9 @@ from claritynet.alerts import Alerts, Invalid, SendError
 from claritynet.store import Store
 
 TOKEN = "tk_secret0123456789abcd"
+BOT = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw1"
+USER_KEY, APP_TOKEN = "uQiRzpo4DXghDmr9QzzfQu27cmVRsG", "azGDORePK8gMaC0QOYAMyEEuzJnyUi"
+TLS = Path(__file__).with_name("tls")                 # test certificates, made for localhost and 127.0.0.1
 NAME = "**bold** <b>x</b>"
 ALERT = {"event": "joined", "time": 1_000_000, "link": "http://192.168.1.20:8765/#device=aa:bb:cc:dd:ee:ff",
          "device": {"key": "aa:bb:cc:dd:ee:ff", "name": NAME, "ip": "192.168.1.9", "mac": "aa:bb:cc:dd:ee:ff",
@@ -62,6 +71,68 @@ class Fake:
     def close(self):
         self.server.shutdown()
         self.server.server_close()
+
+
+class FakeSMTP:
+    """A small SMTP server on 127.0.0.1: `mode` "starttls" (offers STARTTLS unless `offer` is False), "ssl" (TLS from the
+    first byte) or "none", with the test certificate. Records logins (user, password) and each mail it gets."""
+
+    def __init__(self, mode="starttls", offer=True):
+        self.mails, self.logins, self.secure = [], [], []
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(TLS / "a-cert.pem", TLS / "a-key.pem")
+        fake = self
+
+        class Handler(socketserver.BaseRequestHandler):
+            def handle(self):
+                conn = context.wrap_socket(self.request, server_side=True) if mode == "ssl" else self.request
+                stream = conn.makefile("rwb")
+
+                def say(*lines):
+                    stream.write(b"".join(line.encode() + b"\r\n" for line in lines))
+                    stream.flush()
+                say("220 fake ESMTP")
+                while True:
+                    line = stream.readline().decode().strip()
+                    verb = line.split(" ", 1)[0].upper()
+                    if not line or verb == "QUIT":
+                        return say("221 bye") if line else None
+                    if verb in ("EHLO", "HELO"):
+                        tls = not isinstance(conn, ssl.SSLSocket) and mode == "starttls" and offer
+                        say(*["250-fake"] + (["250-STARTTLS"] if tls else []) + ["250 AUTH PLAIN"])
+                    elif verb == "STARTTLS":
+                        say("220 go ahead")
+                        conn = context.wrap_socket(conn, server_side=True)
+                        stream = conn.makefile("rwb")
+                    elif verb == "AUTH":
+                        fake.logins.append(tuple(part.decode() for part in base64.b64decode(line.split(" ")[2]).split(b"\0")[1:]))
+                        say("235 ok")
+                    elif verb == "DATA":
+                        say("354 go ahead")
+                        data = b"".join(iter(stream.readline, b".\r\n"))
+                        fake.mails.append(email.message_from_bytes(data, policy=email.policy.default))
+                        fake.secure.append(isinstance(conn, ssl.SSLSocket))
+                        say("250 queued")
+                    else:
+                        say("250 ok")
+
+        self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.server.handle_error = lambda *args: None    # a client that refuses the certificate is no problem
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def trusting():
+    """The SSL settings of a client that trusts the test certificate (patched in for email)."""
+    return REAL_CONTEXT(cafile=str(TLS / "a-cert.pem"))
+
+
+REAL_CONTEXT = ssl.create_default_context
 
 
 class NoWait:
@@ -183,7 +254,7 @@ class Webhook(Base):
         sent = self.fake.got[0]
         self.assertEqual(sent["path"], "/hooks/private-path")
         body = json.loads(sent["body"])
-        self.assertEqual(body, {"event": "joined", "time": "1970-01-12T13:46:40Z", "device": ALERT["device"], "link": ALERT["link"]})
+        self.assertEqual(body, {"event": "joined", "time": "1970-01-12T13:46:40Z", "level": "normal", "device": ALERT["device"], "link": ALERT["link"]})
         self.assertEqual(body["device"]["name"], NAME)                      # a JSON string, as typed
         expected = "sha256=" + hmac.new(b"s3cret", sent["body"], hashlib.sha256).hexdigest()
         self.assertEqual(sent["headers"]["X-ClarityNet-Signature"], expected)
@@ -227,6 +298,189 @@ class Webhook(Base):
         self.alerts.act({"action": "test", "id": pid}, "", told=told)            # a test changes nothing
         self.alerts.act({"action": "remove", "id": pid}, "", told=told)
         self.assertEqual([(c.args[0], c.args[1]["name"]) for c in told.call_args_list], [("added", "HA"), ("changed", "Home"), ("removed", "Home")])
+
+
+class Kinds(Base):
+    """#41: each place sends the same content (title, name, address, maker, link), plain, to the exact request."""
+
+    def place(self, kind, **fields):
+        self.alerts.act(dict({"action": "add", "kind": kind}, **fields), "")
+        place = self.alerts.places()[-1]
+        self.alerts.deliver(place["id"], ALERT)
+        self.assertEqual(self.alerts.results[place["id"]], {"ok": True, "at": mock.ANY, "text": "Sent"})
+        sent = self.fake.got[-1]
+        return sent, json.loads(sent["body"])
+
+    def test_pushover(self):
+        with mock.patch.object(alerts, "PUSHOVER", self.fake.url):
+            sent, body = self.place("pushover", user=USER_KEY, token=APP_TOKEN, priority=1)
+        self.assertEqual(sent["path"], "/1/messages.json")
+        self.assertEqual(body, {"token": APP_TOKEN, "user": USER_KEY, "title": "New device on your network", "priority": 1,
+                                "message": f"{NAME}\n192.168.1.9 · Apple", "url": ALERT["link"], "url_title": "Open ClarityNet"})
+
+    def test_gotify_keeps_its_token_in_a_header(self):
+        sent, body = self.place("gotify", server=self.fake.url, token="AbCdEf.123")
+        self.assertEqual((sent["path"], sent["headers"]["X-Gotify-Key"]), ("/message", "AbCdEf.123"))
+        self.assertEqual(body, {"title": "New device on your network", "message": f"{NAME}\n192.168.1.9 · Apple", "priority": 5,
+                                "extras": {"client::display": {"contentType": "text/plain"},
+                                           "client::notification": {"click": {"url": ALERT["link"]}}}})
+
+    def test_telegram_sends_plain_text_and_never_says_the_token(self):
+        with mock.patch.object(alerts, "TELEGRAM", self.fake.url):
+            sent, body = self.place("telegram", token=BOT, chat="-1001234567890")
+            self.assertEqual(sent["path"], f"/bot{BOT}/sendMessage")
+            self.assertEqual(body, {"chat_id": -1001234567890, "text": f"New device on your network\n{NAME}\n192.168.1.9 · Apple\n{ALERT['link']}",
+                                    "link_preview_options": {"is_disabled": True}})          # no parse_mode: names show as typed
+            self.fake.answers = [401]
+            place = self.alerts.places()[-1]
+            self.alerts.deliver(place["id"], ALERT)
+        self.assertEqual(self.alerts.results[place["id"]]["text"], "Telegram answered 401: check the bot token")
+        self.assertNotIn(BOT.split(":")[1], json.dumps(self.alerts.state()))
+        self.assertEqual(self.alerts.state()[0]["where"], "api.telegram.org")
+
+    def test_discord_pings_nobody_and_escapes_markdown(self):
+        everyone = dict(ALERT, device=dict(ALERT["device"], name="@everyone **x** [a](http://evil)"))
+        self.alerts.act({"action": "add", "kind": "discord", "url": self.fake.url + "/api/webhooks/1/secret-key"}, "")
+        self.alerts.deliver(self.alerts.places()[0]["id"], everyone)
+        body = json.loads(self.fake.got[0]["body"])
+        self.assertEqual(body["allowed_mentions"], {"parse": []})
+        self.assertEqual(body["content"], "**New device on your network**\n@everyone \\*\\*x\\*\\* \\[a\\]\\(http://evil\\)\n"
+                                          f"192.168.1.9 · Apple\n<{ALERT['link']}>")
+        self.assertEqual(self.alerts.state()[0]["url"], "••••-key")                         # the address is a secret
+
+    def test_slack_plain_text(self):
+        _, body = self.place("slack", url=self.fake.url + "/services/T0/B0/xyz")
+        self.assertEqual(body, {"text": f"New device on your network\n**bold** &lt;b&gt;x&lt;/b&gt;\n192.168.1.9 · Apple\n{ALERT['link']}",
+                                "mrkdwn": False})
+
+    def test_teams_adaptive_card_with_plain_text_runs(self):
+        _, body = self.place("teams", url=self.fake.url + "/workflows/abc/triggers/manual/paths/invoke?sig=" + "s" * 300)
+        card = body["attachments"][0]["content"]
+        self.assertEqual((body["type"], body["attachments"][0]["contentType"]), ("message", "application/vnd.microsoft.card.adaptive"))
+        self.assertEqual([block["inlines"][0]["text"] for block in card["body"]], ["New device on your network", f"{NAME}\n192.168.1.9 · Apple"])
+        self.assertTrue(all(block["type"] == "RichTextBlock" for block in card["body"]))     # text runs: never Markdown
+        self.assertEqual(card["actions"], [{"type": "Action.OpenUrl", "title": "Open ClarityNet", "url": ALERT["link"]}])
+        self.assertEqual(self.alerts.state()[0]["site"], self.fake.url)                      # the long address shows only as its site
+
+    def test_what_each_form_checks(self):
+        bad = [({"kind": "gotify", "server": "", "token": "x"}, "server"), ({"kind": "gotify", "server": self.fake.url}, "token"),
+               ({"kind": "telegram", "token": "123:short", "chat": "1"}, "token"), ({"kind": "telegram", "token": BOT, "chat": "my chat"}, "chat"),
+               ({"kind": "pushover", "user": "short", "token": APP_TOKEN}, "user"), ({"kind": "pushover", "user": USER_KEY}, "token"),
+               ({"kind": "discord"}, "url"), ({"kind": "slack", "url": "ftp://x"}, "url"),
+               ({"kind": "email", "host": "smtp.example.com", "to": "me@example.com"}, "from"),
+               ({"kind": "email", "host": "smtp example", "from": "a@example.com", "to": "me@example.com"}, "host"),
+               ({"kind": "email", "host": "smtp.example.com", "from": "a@example.com", "to": "me@example.com\nBcc: x@y.z"}, "to"),
+               ({"kind": "email", "host": "smtp.example.com", "from": "a@example.com", "to": "me@example.com", "port": 70000}, "port")]
+        for fields, field in bad:
+            with self.assertRaises(Invalid, msg=fields) as caught:
+                self.alerts.act(dict({"action": "add"}, **fields), "")
+            self.assertEqual(caught.exception.field, field, fields)
+        for wrong in ({"kind": "gotify", "server": self.fake.url, "token": "x", "priority": 3}, {"kind": "slack", "url": "h.example", "send": "some"},
+                      {"kind": "email", "host": "smtp.example.com", "from": "a@example.com", "to": "b@example.com", "security": "tls"}):
+            with self.assertRaises(ValueError):
+                self.alerts.act(dict({"action": "add"}, **wrong), "")
+        self.alerts.act({"action": "add", "kind": "email", "host": "SMTP.Example.com", "user": "me@example.com", "password": "pw",
+                         "to": "a@example.com, b@example.com"}, "")
+        self.assertEqual({k: self.alerts.places()[0][k] for k in ("host", "port", "security", "from", "to", "send")},
+                         {"host": "smtp.example.com", "port": 587, "security": "starttls", "from": "me@example.com",
+                          "to": "a@example.com, b@example.com", "send": "all"})
+        self.assertNotIn('"pw"', self.store.path.read_text(encoding="utf-8"))
+
+
+class Email(Base):
+    """#41: email by SMTP, STARTTLS on 587 or SSL on 465, the certificate checked, plain text plus HTML."""
+
+    def mail(self, mode="starttls", offer=True, trusted=True, **fields):
+        server = FakeSMTP(mode, offer)
+        self.addCleanup(server.close)
+        config, secret = self.alerts.clean(dict({"kind": "email", "host": "127.0.0.1", "port": server.port, "security": mode,
+                                                 "user": "me@example.com", "password": "app-pass", "to": "you@example.com"}, **fields), None)
+        alert = dict(ALERT, device=dict(ALERT["device"], name="Galaxy-Tab <b>&</b>"))
+        with mock.patch.object(alerts.ssl, "create_default_context", side_effect=trusting if trusted else REAL_CONTEXT):
+            try:
+                alerts.Email(config, secret).send(alert)
+            except SendError as problem:
+                return server, problem
+        return server, None
+
+    def test_starttls_with_login_plain_and_html(self):
+        server, problem = self.mail()
+        self.assertIsNone(problem)
+        self.assertEqual((server.logins, server.secure), ([("me@example.com", "app-pass")], [True]))
+        mail = server.mails[0]
+        self.assertEqual((mail["Subject"], mail["From"], mail["To"]), ("ClarityNet: new device Galaxy-Tab <b>&</b>", "me@example.com", "you@example.com"))
+        plain = mail.get_body(("plain",)).get_content().replace("\r\n", "\n")
+        self.assertEqual(plain.strip(), f"New device on your network\nGalaxy-Tab <b>&</b>\n192.168.1.9 · Apple\n{ALERT['link']}")
+        page = mail.get_body(("html",)).get_content()
+        self.assertIn("Galaxy-Tab &lt;b&gt;&amp;&lt;/b&gt;<br>192.168.1.9 · Apple", page)
+        self.assertNotIn("<b>&", page)
+        self.assertIn(f'<a href="{ALERT["link"]}">Open ClarityNet</a>', page)
+
+    def test_ssl(self):
+        server, problem = self.mail("ssl")
+        self.assertIsNone(problem)
+        self.assertEqual((len(server.mails), server.secure), (1, [True]))
+
+    def test_a_server_without_starttls_fails_plainly(self):
+        server, problem = self.mail(offer=False)
+        self.assertEqual(str(problem), "127.0.0.1 doesn't offer STARTTLS. Choose SSL (usually port 465).")
+        self.assertEqual((server.mails, server.logins), ([], []))                          # the password never went out
+
+    def test_the_certificate_is_checked(self):
+        server, problem = self.mail(trusted=False)
+        self.assertIn("127.0.0.1 has a certificate this computer doesn't trust", str(problem))
+        self.assertEqual(server.mails, [])
+
+    def test_none_sends_without_encryption_when_chosen(self):
+        server, problem = self.mail("none", user="", password="", **{"from": "alerts@example.com"})
+        self.assertIsNone(problem)
+        self.assertEqual((server.secure, server.logins), ([False], []))
+
+    def test_test_button_subject(self):
+        self.assertEqual(alerts.subject({"event": "test"}), "ClarityNet: test alert")
+        self.assertEqual(alerts.subject({"event": "offline", "since": time.time() - 60, "device": {"name": "NAS"}}), "ClarityNet: NAS is offline")
+
+
+class Levels(Base):
+    """#42: a place takes all alerts or only important ones; an alert whose rule is turned off is dropped."""
+
+    def test_only_important_places_skip_normal_alerts(self):
+        everything, urgent = self.add(), self.add(send="important")
+        self.alerts.worker = mock.Mock()                                 # no sending thread: look at the queue
+        self.alerts.send([dict(ALERT, level="normal", rule="new"), dict(ALERT, event="offline", since=1, level="important", rule="important")])
+        queued = [(pid, alert["event"]) for pid, alert in list(self.alerts.waiting.queue)]
+        self.assertEqual(queued, [(everything["id"], "joined"), (everything["id"], "offline"), (urgent["id"], "offline")])
+
+    def test_rule_turned_off_drops_queued_alerts(self):
+        place = self.add()
+        self.alerts.deliver(place["id"], dict(ALERT, rule="new", level="normal"))
+        self.store.configure({"rules": {"new": False}})
+        self.alerts.deliver(place["id"], dict(ALERT, rule="new", level="normal"))
+        self.alerts.act({"action": "edit", "id": place["id"], "send": "important"}, "")
+        self.alerts.deliver(place["id"], dict(ALERT, event="left", rule="watch", level="normal"))
+        self.assertEqual(len(self.fake.got), 1)
+        self.alerts.worker = mock.Mock()
+        self.alerts.send([dict(ALERT, rule="new", level="important")])
+        self.assertTrue(self.alerts.waiting.empty())
+
+    def test_words_for_the_new_alerts(self):
+        nas = {"name": "NAS", "ip": "192.168.1.50", "maker": "Synology"}
+        with mock.patch.object(alerts, "since", return_value="02:10"):
+            self.assertEqual(alerts.words({"event": "offline", "since": 1, "device": nas}), ("NAS is offline", "Not seen since 02:10\n192.168.1.50 · Synology"))
+            self.assertEqual(alerts.words({"event": "internet_down", "since": 1, "target": "1.1.1.1"}),
+                             ("The internet stopped answering", "1.1.1.1 has not answered since 02:10"))
+        self.assertEqual(alerts.words({"event": "online", "gone": 1500, "device": nas}), ("NAS is back online", "Gone 25 min\n192.168.1.50 · Synology"))
+        self.assertEqual(alerts.words({"event": "address", "was": "192.168.1.9", "device": nas}), ("NAS has a new address", "192.168.1.50 (was 192.168.1.9)"))
+        self.assertEqual(alerts.words({"event": "internet_back", "gone": 7500}), ("The internet is back", "It was down for 2 h 5 min"))
+        self.assertEqual(alerts.words({"event": "scans_failing", "text": "No network."}), ("ClarityNet scans keep failing", "No network."))
+        self.assertEqual(alerts.words({"event": "update", "version": "1.2.0", "level": "important"})[0], "ClarityNet 1.2.0 fixes a security problem")
+        self.assertEqual([alerts.span(s) for s in (5, 60, 3600, 3660, 3 * 86400)], ["1 min", "1 min", "1 h", "1 h 1 min", "3 days"])
+
+    def test_webhook_carries_level_and_details(self):
+        place = self.hook()
+        self.alerts.deliver(place["id"], {"event": "online", "time": 100, "since": 10, "gone": 90, "level": "important", "device": ALERT["device"], "link": ""})
+        body = json.loads(self.fake.got[0]["body"])
+        self.assertEqual((body["level"], body["since"], body["gone"]), ("important", "1970-01-01T00:00:10Z", 90))
 
 
 class Places(Base):

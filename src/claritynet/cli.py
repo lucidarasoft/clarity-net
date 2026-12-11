@@ -580,7 +580,7 @@ def main():
             print_devices(sweep)
         show_counts()
     updater = None if args.save else Updater(store, checks=not args.no_update_check, locked=locked, demo=args.demo)
-    alerts = None if args.save else Alerts(store, None if args.demo else cache_dir() / "secrets.json")   # a report sends no alerts
+    alerts = None if args.save else Alerts(store, None if args.demo else cache_dir() / "secrets.json", server=args.server)   # a report sends none
     scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store, updater=updater, server=args.server, env=used, alerts=alerts)
 
     if args.save:
@@ -636,7 +636,7 @@ def main():
             updater.act({"action": "install"})
         except ScanError:                         # this copy can't update itself (the menu item is gone soon)
             pass
-    updater.busy, updater.on_install = scanner.busy, stop_for_update
+    updater.busy, updater.on_install, updater.on_new = scanner.busy, stop_for_update, scanner.new_version
     updater.start()
     if args.server:
         stop_on_signals(stop_server, server.reload_tls if server.tls else None)

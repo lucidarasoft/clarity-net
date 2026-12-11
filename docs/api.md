@@ -28,7 +28,7 @@ curl -H "Authorization: Bearer cn_..." http://192.168.1.20:8765/api/v1/devices
 {"devices": [
   {"key": "a4:83:e7:3b:77:10", "name": "studio-macbook", "kind": "computer", "ip": "192.168.1.23",
    "mac": "a4:83:e7:3b:77:10", "maker": "Apple", "online": true, "last_seen": 1767225600.5,
-   "known": true, "watched": false}
+   "known": true, "watched": false, "important": 0}
 ]}
 ```
 
@@ -43,6 +43,7 @@ curl -H "Authorization: Bearer cn_..." http://192.168.1.20:8765/api/v1/devices
 | `last_seen` | When it was last seen (seconds since 1970, UTC), or `null` |
 | `known` | You marked it as known (this server and the router always are) |
 | `watched` | You asked to hear when it comes or goes |
+| `important` | Minutes it may be offline before an alert (5, 15 or 60), or `0` when it is not important |
 
 The list is the network ClarityNet scans now, devices that left included (`"online": false`).
 

@@ -113,14 +113,19 @@ Settings > Security lists every signed-in device. Sign out any you don't know.
 
 ## Phone alerts
 
-ClarityNet can tell your phone when a new device joins, or when a device you watch comes or goes. With
-[ntfy](https://ntfy.sh), a free app:
+ClarityNet can tell your phone when a new device joins, a device you watch comes or goes, an important device like
+your NAS goes offline, the internet stops answering, or scans keep failing (Settings > Alerts > **Tell me when**).
+Alerts can also go to Pushover, Gotify, Telegram, Discord, Slack, Microsoft Teams or email (each form says how to get
+what it needs). With [ntfy](https://ntfy.sh), a free app:
 
 1. Install the ntfy app on your phone (App Store or Google Play).
 2. In the dashboard, open Settings (the gear) > Alerts > **Send alerts to** > **Add** > **ntfy**.
 3. Scan the QR code with your phone (or open the link on it) to subscribe. Keep the long random topic name:
    anyone who knows a topic on ntfy.sh can read it.
 4. Choose **Send a test**. Your phone shows the alert in a few seconds.
+
+For a NAS, camera or printer: open the device, turn on **Important** and pick 5, 15 or 60 minutes. A place set to
+**Only important** gets just those alerts, the internet and scan problems.
 
 Tapping an alert opens that device in the dashboard. **Dashboard address for links** must be an address your phone
 can open (at home, or over a VPN). Webhooks for Home Assistant and others: see the README,

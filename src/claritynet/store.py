@@ -29,9 +29,19 @@ UPDATE_FIELDS = {"update_checked": 0,             # what the updater remembers (
                  "update_later": None,            # a "Later" choice {"version", "until", "skip"},
                  "update_tries": None,            # automatic installs tried {"version", "count"},
                  "update_slot": None,             # this copy's place in a staged rollout (seconds, see update.policy),
-                 "updated_to": ""}                # and the version just installed, until the page has shown it
+                 "updated_to": "",                # the version just installed, until the page has shown it,
+                 "update_alerted": ""}            # and the newest version an alert was considered for (once each)
 ALERT_FIELDS = ("places",                         # alert places (alerts.py), without their secrets (secrets.json),
                 "alert_link")                     # and the dashboard address alerts link to ("": the first one it prints)
+RULES = {"new": True,                             # what sends an alert, and whether it starts on: a new device joins,
+         "watch": True,                           # a watched device comes or goes,
+         "important": True,                       # an important device is offline longer than its time (and back),
+         "internet": True,                        # the internet check stops answering (and answers again),
+         "scans": None,                           # scans keep failing (and work again); None: on in server mode,
+         "address": False,                        # a known device gets a new address,
+         "signin": False,                         # someone signs in from a new device (server mode),
+         "update": False}                         # a new ClarityNet version (a security fix alerts anyway)
+IMPORTANT = (5, 15, 60)                           # an important device may be offline this many minutes before an alert
 INTERNET_NAMES = {"cloudflare": "1.1.1.1", "google": "8.8.8.8"}   # short names for the internet check
 KIND_NAMES = ("router", "computer", "phone", "tv", "speaker", "printer", "console", "plug", "unknown")
 
@@ -53,6 +63,7 @@ CLEAN = {    # what a person may change, and how each value is tidied; an empty 
     "link": lambda value: value if value in ("wifi", "cable") else "",
     "watch": bool,
     "known": bool,
+    "important": lambda value: value if type(value) is int and value in IMPORTANT else 0,
 }
 
 
@@ -98,7 +109,7 @@ class Store:
         self._loose = {"devices": {}, "events": []}   # devices before the first scan (and a 1.0 file's set-up ones)
         self.settings, self._fresh = {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask",   # asked: "Keep watching" was answered
                                       "gone": 10, "updates": True, **UPDATE_FIELDS, "places": [], "alert_link": "",
-                                      "signin_alert": False}, []
+                                      "rules": {}}, []     # rules: the owner's choices only (RULES has the rest)
         self._saved, self._dirty = float("-inf"), False   # _saved: time.monotonic() of the last write (never yet)
         self._introduced = {}                       # mac -> (name, system) heard from devices not seen yet
 
@@ -150,11 +161,13 @@ class Store:
             self.settings["internet"] = internet_target(self.settings["internet"])
         except ValueError:                        # a hand-edited file: the check stays off
             self.settings["internet"] = ""
-        for name, kind in (("update_later", dict), ("update_tries", dict), ("updated_to", str), ("update_checked", (int, float)), ("update_slot", int)):
+        for name, kind in (("update_later", dict), ("update_tries", dict), ("updated_to", str), ("update_alerted", str),
+                           ("update_checked", (int, float)), ("update_slot", int)):
             if not isinstance(self.settings[name], kind):                 # a hand-edited file: forget it
                 self.settings[name] = UPDATE_FIELDS[name]
         self.settings["updates"] = self.settings["updates"] is not False
-        self.settings["signin_alert"] = self.settings["signin_alert"] is True
+        rules = self.settings["rules"]
+        self.settings["rules"] = {k: v for k, v in rules.items() if k in RULES and isinstance(v, bool)} if isinstance(rules, dict) else {}
         if not isinstance(self.settings["places"], list):                 # a hand-edited file: forget it
             self.settings["places"] = []
         if not isinstance(self.settings["alert_link"], str):
@@ -289,6 +302,8 @@ class Store:
                     if rec.get("present") is not False:   # missing over a long time with no scans: it left meanwhile
                         self._log(rec["last_seen"], key, "left")
                     self._log(now, key, "back")
+                if rec.get("known") and device["mac"] and rec.get("ip") and rec["ip"] != device["ip"] and not device["self"]:
+                    self._fresh.append([round(now), key, "address", rec["ip"]])    # an alert only, not activity
                 rec["present"] = True
                 rec.setdefault("first_seen", round(now))
                 rec.update(last_seen=round(now), ip=device["ip"], mac=device["mac"])
@@ -370,19 +385,21 @@ class Store:
         """Settings from the dashboard: background scan interval, desktop alerts, how long to keep devices,
         whether the "Keep watching" offer was answered (choosing a background scan answers it too), who the
         internet check pings, the alerts of networks joined later (NEW_NET), automatic updates (on or off), and how
-        long a device may be missing before it counts as gone (GONE_AFTER, minutes), and the alert for a sign-in from
-        a new device (server mode).
-        A bad internet target raises ValueError before anything changes."""
+        long a device may be missing before it counts as gone (GONE_AFTER, minutes), and which events send alerts
+        ({"rules": {name: bool}}, RULES; the ones not sent stay as they are).
+        A bad internet target or rule raises ValueError before anything changes."""
         target = internet_target(changes["internet"]) if "internet" in changes else None
+        rules = changes.get("rules", {})
+        if not isinstance(rules, dict) or any(name not in RULES or not isinstance(on, bool) for name, on in rules.items()):
+            raise ValueError(rules)
         with self.lock:
+            self.settings["rules"] = dict(self.settings["rules"], **rules)
             if changes.get("every") in INTERVALS and isinstance(changes.get("every"), int):
                 self.settings["every"], self.settings["asked"] = changes["every"], True
             if changes.get("asked") is True:
                 self.settings["asked"] = True
             if "notify" in changes:
                 self.settings["notify"] = bool(changes["notify"])
-            if isinstance(changes.get("signin_alert"), bool):
-                self.settings["signin_alert"] = changes["signin_alert"]
             if changes.get("keep") in KEEP_DAYS and isinstance(changes.get("keep"), int):
                 self.settings["keep"] = changes["keep"]
             if target is not None:
@@ -442,6 +459,36 @@ class Store:
         """When this computer was on network `net`: [[start, end], ...]."""
         with self.lock:
             return [list(stay) for stay in self.networks.get(net, {}).get("watched", [])]
+
+    def rules(self, server):
+        """Every rule (RULES) as it stands: the owner's choice, else its default. `server`: server mode."""
+        with self.lock:
+            chosen = self.settings["rules"]
+            return {name: chosen.get(name, server if usual is None else usual) for name, usual in RULES.items()}
+
+    def rule(self, name, server):
+        return self.rules(server)[name]
+
+    def important(self, present, now):
+        """Important devices of this network (CLEAN "important", minutes) after a scan that found `present` (keys):
+        [(key, "offline", last seen)] for one missing longer than its time, once, and [(key, "online", last seen before)]
+        for one back after that. A device back within its time gives nothing. The mark ("down": when it was last seen)
+        is kept in the record, so a restart neither repeats an alert nor loses the one for coming back; a gap while
+        ClarityNet was off counts from the last time it was seen."""
+        found = []
+        with self.lock:
+            for key, rec in self.devices.items():
+                if not rec.get("important") or rec.get("self"):
+                    continue
+                if key in present and "down" in rec:
+                    found.append((key, "online", rec.pop("down")))
+                elif key not in present and "down" not in rec and now - rec.get("last_seen", now) >= rec["important"] * 60:
+                    rec["down"] = rec["last_seen"]
+                    found.append((key, "offline", rec["down"]))
+            self._dirty = self._dirty or bool(found)
+        if found:
+            self.flush()                          # at once: an alert went out on the strength of this mark
+        return found
 
     def alerts_on(self):
         """Desktop alerts may come from the current network. With one network there is nothing to choose:
@@ -511,6 +558,8 @@ class Store:
                         rec[field] = value
                     else:
                         rec.pop(field, None)
+            if not rec.get("important"):
+                rec.pop("down", None)             # no longer important: no "back online" alert waits for it
         self.save()
 
     def clear(self, what, key=None):

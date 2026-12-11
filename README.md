@@ -159,23 +159,48 @@ start, each scan, settings changed (names only), alert places added or failing (
 ## Phone alerts
 
 Settings > Alerts > **Send alerts to** lists where alerts go: **This computer** (desktop notices, desktop version
-only) and the places you add. Each place gets an alert when a new device joins, and when a device you watch comes or
-goes (more than 3 new devices in one scan make one alert for all). A network whose bell is off sends none.
+only) and the places you add. **Tell me when** chooses the events, each with a switch:
+
+| Event | Starts |
+|---|---|
+| A new device joins (more than 3 in one scan make one alert) | On |
+| A watched device comes or goes | On |
+| An important device is offline longer than its time, and when it is back | On |
+| The internet stops answering (2 checks in a row; needs the internet check), and when it is back | On |
+| Scans keep failing (3 in a row), and when they work again | On for a server |
+| A known device gets a new address | Off |
+| Someone signs in from a new device (server) | Off |
+| A new ClarityNet version is out (a security fix always alerts) | Off |
+
+**Important** devices are the ones that should always be on, like a NAS, camera or printer: open the device, turn on
+**Important** and pick 5, 15 or 60 minutes. You get "NAS is offline" once it has been gone that long ("Not seen since
+02:10"), and "NAS is back online" with how long it was gone. A network whose bell is off sends no device alerts.
+Each place can take **All alerts** or **Only important** (important devices, the internet and scan problems).
+
+Places, each with **Send a test** and a "How to get this" tip in its form:
 
 - **ntfy** (a free phone app): Add > ntfy. The topic is filled in with a long random name; keep it, because anyone
   who knows a topic on ntfy.sh can read it. Scan the QR code with your phone (or open the link) to subscribe, then
   press **Send a test**. Your own ntfy server works too: change the server address. A server with a self-signed
   certificate is refused; use `http://` on your home network, or a real certificate.
+- **Pushover** (user key and app token), **Gotify** (your server and an app token), **Telegram** (a bot token from
+  @BotFather and the chat ID): plain text, a tap opens the device.
+- **Discord**, **Slack** and **Microsoft Teams** (a channel's webhook or workflow address). Names show as typed: a device
+  called `@everyone` pings nobody, and Markdown or HTML in a name stays plain text.
+- **Email**: your mail server with STARTTLS (port 587) or SSL (465); the server's certificate is checked. Gmail and
+  Outlook need an app password. Plain text plus a simple HTML part, subject like "ClarityNet: new device Galaxy-Tab".
 - **Webhook** (for Home Assistant, n8n and others): Add > Webhook, paste the address. ClarityNet sends JSON:
-  `{"event": "joined" | "back" | "left" | "test", "time": "2026-12-11T14:05:00Z", "device": {"key", "name", "ip", "mac",
-  "maker", "kind"}, "link"}` (several new devices at once add `"devices"` and `"count"`; a sign-in from a new device
-  sends `"event": "signin"`, `"device": null` and `"signin": {"device", "address"}`). With a secret, the header
+  `{"event", "time": "2026-12-11T14:05:00Z", "level": "normal" | "important", "device": {"key", "name", "ip", "mac",
+  "maker", "kind"}, "link"}`. Events: `joined`, `back`, `left`, `offline` and `online` (with `"since"`, and `"gone"` in
+  seconds), `address` (with `"was"`), `internet_down` and `internet_back`, `scans_failing` (with `"text"`) and
+  `scans_ok`, `update` (with `"version"`), `signin` (with `"signin": {"device", "address"}`) and `test`; the last ones
+  have `"device": null`. Several new devices at once add `"devices"` and `"count"`. With a secret, the header
   `X-ClarityNet-Signature: sha256=<hex>` holds an HMAC-SHA256 of the body made with it.
 
 Tapping an alert opens that device in the dashboard (after sign-in). **Dashboard address for links** sets the address
 links use; it starts with the first one ClarityNet shows. Use an address your phone can open (at home, or over a
 VPN). Sending never holds up a scan: each alert is tried 3 times, and the place shows the last problem ("Last send
-failed at 14:05: Can't reach ntfy.example.com"). Tokens, secrets and webhook addresses stay in `secrets.json` in the
+failed at 14:05: Can't reach ntfy.example.com"). Tokens, passwords, secrets and webhook addresses stay in `secrets.json` in the
 data folder (only you can read it); the page shows only their last 4 characters, and saved reports and logs never
 hold them.
 

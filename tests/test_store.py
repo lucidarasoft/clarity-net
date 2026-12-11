@@ -17,7 +17,7 @@ from claritynet.store import EVENTS, HISTORY, Store, internet_target
 from claritynet.system import ScanError
 from support import DAY, NET, found
 
-UPDATES = {"updates": True, **store_mod.UPDATE_FIELDS, "places": [], "alert_link": "", "signin_alert": False}   # what the updater and alerts keep, untouched here
+UPDATES = {"updates": True, **store_mod.UPDATE_FIELDS, "places": [], "alert_link": "", "rules": {}}   # what the updater and alerts keep, untouched here
 
 T = 1_000_000           # a fixed "now" for the tests
 GONE = 600              # how long a device may be missing by default (10 minutes, no background scan)
@@ -322,6 +322,53 @@ class Pruning(unittest.TestCase):
         self.assertIn(A, store.devices)
 
 
+class Important(unittest.TestCase):
+    """#42: an important device missing longer than its time gives one "offline", and one "online" when it is back."""
+
+    def setUp(self):
+        self.store = Store(None)
+        self.store.seen([found(A), found(B)], T, NET)
+        self.store.update(B, {"important": 15})
+
+    def scan(self, at, *keys):
+        self.store.seen([found(key) for key in keys], at, NET)
+        return self.store.important(set(keys), at)
+
+    def test_offline_once_then_back_with_when_it_was_last_seen(self):
+        self.assertEqual(self.scan(T + 600, A), [])                         # 10 minutes: not yet
+        self.assertEqual(self.scan(T + 900, A), [(B, "offline", T)])        # 15 minutes: offline, last seen at T
+        self.assertEqual(self.scan(T + 1200, A), [])                        # said once
+        self.assertEqual(self.store.devices[B]["down"], T)
+        self.assertEqual(self.scan(T + 2400, A, B), [(B, "online", T)])     # back: gone since T
+        self.assertNotIn("down", self.store.devices[B])
+        self.assertEqual(self.scan(T + 2460, A, B), [])
+
+    def test_back_within_its_time_says_nothing(self):
+        self.assertEqual(self.scan(T + 300, A), [])
+        self.assertEqual(self.scan(T + 600, A, B), [])
+        self.assertEqual(self.scan(T + 1200, A), [])                        # missing for 10 minutes since T + 600
+
+    def test_the_mark_survives_a_restart(self):
+        """ClarityNet was off: the time counts from the last time the device was seen, and the mark is in the file."""
+        path = support.SANDBOX / self.id() / "devices.json"
+        store = Store(path)
+        store.seen([found(A), found(B)], T, NET)
+        store.update(B, {"important": 5})
+        store.seen([found(A)], T + 4 * 3600, NET)
+        self.assertEqual(store.important({A}, T + 4 * 3600), [(B, "offline", T)])
+        again = Store(path).load()
+        again.seen([found(A)], T + 4 * 3600 + 60, NET)
+        self.assertEqual(again.important({A}, T + 4 * 3600 + 60), [])     # not said again
+        again.seen([found(A), found(B)], T + 5 * 3600, NET)
+        self.assertEqual(again.important({A, B}, T + 5 * 3600), [(B, "online", T)])
+
+    def test_a_known_device_with_a_new_address(self):
+        self.store.update(A, {"known": True})
+        fresh = self.store.seen([found(A, ip="192.168.1.99"), found(B, ip="192.168.1.98")], T + 60, NET)
+        self.assertEqual(fresh, [[T + 60, A, "address", found(A)["ip"]]])   # B is not known: nothing
+        self.assertEqual(self.store.events, [])                              # an alert, not activity
+
+
 class Changes(unittest.TestCase):
     def test_update_cleans_values(self):
         store = Store(None)
@@ -331,6 +378,30 @@ class Changes(unittest.TestCase):
         self.assertEqual((len(store.devices["k"]["label"]), len(store.devices["k"]["note"])), (60, 500))
         store.update("k", {"label": "", "watch": False, "link": None, "group": "  "})
         self.assertEqual(store.devices["k"], {"note": store.devices["k"]["note"]})
+
+    def test_important_takes_5_15_or_60_minutes_and_keeps_the_device(self):
+        """#42: "important" is minutes (5, 15 or 60); anything else removes it. An important device is set up, so it is
+        never pruned, and turning it off forgets a waiting "back online"."""
+        store = Store(None)
+        for bad in (10, "15", 15.0, True, None, -5):
+            store.update("k", {"important": bad})
+            self.assertNotIn("important", store.devices["k"], bad)
+        store.update("k", {"important": 15})
+        self.assertEqual(store.devices["k"]["important"], 15)
+        self.assertTrue(store_mod.set_up(store.devices["k"]))
+        rec = {"important": 5, "first_seen": T - 60 * DAY, "last_seen": T - 40 * DAY, "present": False, "mac": "02:00:00:00:00:01"}
+        self.assertFalse(Store._expired(rec, T, 30 * DAY))
+        store.devices["k"]["down"] = T
+        store.update("k", {"important": 0})
+        self.assertEqual(store.devices["k"], {})
+
+    def test_rules_defaults_and_choices(self):
+        store = Store(None)
+        self.assertEqual(store.rules(server=False), {"new": True, "watch": True, "important": True, "internet": True,
+                                                     "scans": False, "address": False, "signin": False, "update": False})
+        self.assertTrue(store.rule("scans", server=True))                 # scan problems matter most on a server
+        store.configure({"rules": {"scans": False, "new": False}})
+        self.assertEqual((store.rule("scans", True), store.rule("new", False), store.rule("watch", False)), (False, False, True))
 
     def test_names_devices_give_when_joining(self):
         store = Store(None)
@@ -361,13 +432,18 @@ class Changes(unittest.TestCase):
     def test_configure_accepts_only_the_offered_choices(self):
         store = Store(None)
         for bad in ({"every": 7}, {"every": "60"}, {"every": True}, {"keep": 99}, {"keep": 7.0}, {"new_net": True}, {"new_net": ["on"]},
-                    {"gone": 7}, {"gone": "10"}, {"gone": 20.0}, {"signin_alert": 1}, {"signin_alert": "on"}):
+                    {"gone": 7}, {"gone": "10"}, {"gone": 20.0}):
             store.configure(bad)
+        for bad in ({"rules": {"new": 1}}, {"rules": {"new": "on"}}, {"rules": {"nope": True}}, {"rules": ["new"]},
+                    {"rules": {"new": False, "watch": None}}):
+            with self.assertRaises(ValueError):                         # a bad rule changes nothing, not even the good ones
+                store.configure(dict(bad, every=300))
         self.assertEqual(store.settings, {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask",
                                           "gone": 10, **UPDATES})
-        store.configure({"every": 300, "notify": 1, "keep": 7, "gone": 20, "signin_alert": True})
+        store.configure({"every": 300, "notify": 1, "keep": 7, "gone": 20, "rules": {"signin": True}})
+        store.configure({"rules": {"new": False}})                      # one rule at a time: the others stay
         self.assertEqual(store.settings, {"every": 300, "notify": True, "keep": 7, "asked": True, "new_net": "ask",   # a choice answers the offer
-                                          "internet": "", "gone": 20, **dict(UPDATES, signin_alert=True)})
+                                          "internet": "", "gone": 20, **dict(UPDATES, rules={"signin": True, "new": False})})
 
     def test_internet_target(self):
         for value, target in (("", ""), ("off", ""), (" Cloudflare ", "1.1.1.1"), ("google", "8.8.8.8"), ("9.9.9.9", "9.9.9.9")):
@@ -587,7 +663,8 @@ class Updates(unittest.TestCase):
 
     def test_hand_edited_update_values_are_forgotten(self):
         self.path.write_text(json.dumps({"version": 2, "settings": {"updates": "yes", "update_later": "soon", "update_tries": 3,
-                                                                    "updated_to": 5, "update_checked": "x"}}), encoding="utf-8")
+                                                                    "updated_to": 5, "update_checked": "x", "update_alerted": 1,
+                                                                    "rules": ["new"]}}), encoding="utf-8")
         store = Store(self.path).load()
         self.assertEqual({k: store.settings[k] for k in UPDATES}, {**UPDATES, "updates": True})
 
