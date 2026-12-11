@@ -64,7 +64,7 @@
   .bars{height:104px;margin-bottom:20px}
   .hbar small{font-size:10px}
   .ins-week .tile{padding:9px 11px}
-  .ins-week .tile b{font-size:20px}
+  .ins-week .tile b{font-size:clamp(15px,17cqi,20px)}
   .card{padding:12px 14px 13px}
 
   /* footer: hints first, then the LucidaraSoft line, then the tagline */

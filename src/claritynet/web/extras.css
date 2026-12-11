@@ -11,8 +11,8 @@
 .hbar:first-child small{left:0;transform:none}
 .hbar:last-child small{left:auto;right:0;transform:none}
 .ins-week .tiles{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:0}
-.ins-week .tile{padding:12px 13px}
-.ins-week .tile b{display:block;margin-top:2px;font-size:24px;letter-spacing:-.02em}
+.ins-week .tile{padding:12px 13px;container-type:inline-size}
+.ins-week .tile b{display:block;margin-top:2px;font-size:clamp(15px,17cqi,24px);letter-spacing:-.02em}     /* "Wednesday" fits a narrow tile */
 .top{display:grid;gap:12px;margin:0;padding:0;list-style:none}
 .top li{display:grid;grid-template-columns:30px minmax(0,1fr) auto;align-items:center;gap:11px;font-size:13.5px;cursor:pointer}
 .top li.muted{display:block;cursor:default;color:var(--muted)}
