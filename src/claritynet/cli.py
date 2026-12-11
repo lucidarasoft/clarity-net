@@ -23,7 +23,7 @@ import webbrowser
 from pathlib import Path
 
 from . import version_text
-from .actions import DEFAULT_PORT, SERVICE_DATA, service_installed, service_status, set_service, set_startup
+from .actions import DEFAULT_PORT, SERVICE_CACHE, SERVICE_DATA, service_installed, service_status, set_service, set_startup
 from .alerts import Alerts, Invalid
 from .auth import Auth, AuthError, Refused, SecurityLog, private_write, write_password
 from .log import log, set_mode
@@ -32,7 +32,7 @@ from .server import DashboardServer, TlsError, page_for, port_answers, print_dev
 from .store import BACKUP_MOST, NOT_BACKUP, Store, internet_target, store_file
 from .system import MAX_ADDRESSES, SYSTEM, ScanError, as_root
 from .tray import Tray
-from .update import UpdateError, Updater, self_test
+from .update import UpdateError, Updater, self_test, service_update
 from .vendors import cache_dir, load_vendors, set_data_dir
 
 SERVER_EVERY = 300                                # server mode scans this often when no interval was chosen (seconds)
@@ -216,6 +216,9 @@ def update_running(port):
     """--update while ClarityNet runs: that copy checks and installs, and this one follows it. Exit code."""
     state = (call(port, "/api/update", {"action": "check"}, timeout=40) or {}).get("update") or {}
     latest, problem = state.get("latest"), state.get("problem")
+    if state.get("how") == "home-assistant":
+        print("\n  Home Assistant keeps this add-on up to date.\n")
+        return 0
     if problem and problem.get("kind") in ("check", "unsafe"):
         print(f"\n  Couldn't check for updates: {problem['text']}\n")
         return 1
@@ -248,6 +251,9 @@ def update_here():
     updater = Updater(Store(store_file()).load())
     if updater.way["how"] == "source":
         print("\n  Built from source. Update with git pull.\n")
+        return 0
+    if updater.way["how"] == "home-assistant":
+        print("\n  Home Assistant keeps this add-on up to date.\n")
         return 0
     updater.check(manual=True)
     latest = updater.latest()
@@ -322,6 +328,20 @@ def service(what, port):
         return 1
     print("\n" + "".join(f"  {line}\n" for line in lines))
     return 0 if running else 1
+
+
+def update_service(args):
+    """--update --service-update (the service's helper, started by systemd), or --update on a computer with the Linux
+    service: the helper installs for the service, with sudo now. Its own data folder, never the service's. Exit code."""
+    if not as_root():
+        print("\n  The ClarityNet service updates itself at night when Automatic updates is on. "
+              "To update it now: sudo claritynet --update\n" if not args.service_update else "\n  Run this with sudo.\n")
+        return 0 if not args.service_update else 1
+    if not args.service_update:
+        print(f"\n  For the ClarityNet service ({SERVICE_DATA}).")
+    set_mode(True, args.quiet)                    # one line each with the time, like the service's own log
+    use_data(SERVICE_CACHE)
+    return service_update(asked=not args.service_update)
 
 
 def restore(name, replace, port):
@@ -455,7 +475,10 @@ def make_parser():
     """The options, and next to each the CLARITYNET_ variable that can set it: (parser, [(action, NAME)])."""
     parser = argparse.ArgumentParser(description="See every device on your local network, Wi-Fi or cable, in a live dashboard. "
                                                  "Each option can also be set with the variable named next to it; "
-                                                 "an option on the command line wins.")
+                                                 "an option on the command line wins.",
+                                     epilog=f"{ENV}INSTALL=docker, home-assistant or systemd says how ClarityNet runs, so "
+                                            "updates work the right way (the Docker image, the Home Assistant add-on and "
+                                            "--service on set it). Server mode installs updates at night (2 to 5 am).")
     variables = []
 
     def add(*flags, env="", **options):           # env: "PORT", or "SERVER=1" for a switch (the name, then how to turn it on)
@@ -508,6 +531,7 @@ def make_parser():
     add("--no-update-check", action="store_true", env="UPDATE_CHECK=off", help="never ask GitHub for a newer version")
     add("--quiet", action="store_true", env="QUIET=1", help="server mode: log only warnings and errors")
     add("--update", action="store_true", help="check for a newer version now and install it")
+    add("--service-update", action="store_true", help=argparse.SUPPRESS)   # the Linux service's update helper (root)
     add("--quit", action="store_true", help="stop the ClarityNet that runs, after it saves its data")
     add("--set-password", action="store_true", help="server mode: set the owner password (asks twice), then exit")
     add("--password-file", metavar="FILE", env="PASSWORD_FILE",
@@ -577,6 +601,8 @@ def main():
         locked, args.updates = args.updates == "on", None
     if args.service:
         sys.exit(service(args.service, args.port))
+    if args.service_update or args.update and service_installed() and not args.data:
+        sys.exit(update_service(args))
     if args.replace and not args.restore:
         parser.error("--replace goes with --restore FILE.")
     if (args.set_password or args.restore) and not args.data and service_installed() and as_root():
@@ -644,7 +670,8 @@ def main():
         else:
             print_devices(sweep)
         show_counts()
-    updater = None if args.save else Updater(store, checks=not args.no_update_check, locked=locked, demo=args.demo)
+    updater = None if args.save else Updater(store, checks=not args.no_update_check, locked=locked, demo=args.demo,
+                                                 server=args.server)
     alerts = None if args.save else Alerts(store, None if args.demo else cache_dir() / "secrets.json", server=args.server,   # a report sends none
                                            state_path=None if args.demo else cache_dir() / "alerts.json")
     scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store, updater=updater, server=args.server, env=used, alerts=alerts)

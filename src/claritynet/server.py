@@ -42,7 +42,7 @@ OPEN = ("/api/setup", "/api/login", "/api/logout")  # server mode: the only rout
 SESSION_ONLY = ("/api/password", "/api/passphrase", "/api/sessions", "/api/sessions/end",    # the owner's own, never a token
                 "/api/security-log", "/api/tokens", "/api/tokens/new", "/api/tokens/remove")
 OWNER = OPEN + SESSION_ONLY                       # server mode only
-NO_TOKEN = SESSION_ONLY + ("/api/restore",)       # never with an access token, whatever it may do (restore: desktop mode too)
+NO_TOKEN = SESSION_ONLY + ("/api/restore", "/api/update")   # never with an access token, whatever it may do (desktop mode too)
 V1 = ("/api/v1/devices", "/api/v1/events")       # the stable read API for other programs (docs/api.md)
 FORWARDED = ("X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "Forwarded", "X-Real-IP")   # set by reverse proxies
 TLS_LOOK_EVERY = 300                              # replaced certificate files are noticed within this (seconds)
@@ -482,10 +482,13 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, make(nonce=self.nonce), "text/html")
 
     def health(self):
-        """/healthz for Docker and monitors: 200 {"ok": true}, or 503 with a short reason. It says only whether
-        ClarityNet works, nothing about the devices, so it needs no sign-in."""
+        """/healthz for Docker and monitors: 200 {"ok": true}, or 503 with a short reason, and a newer version when
+        there is one ("update", and "update_level": "critical" for a security fix). It says only whether ClarityNet
+        works, nothing about the devices, so it needs no sign-in."""
         ok, why = self.scanner.health()
-        self.send_json(200 if ok else 503, {"ok": True} if ok else {"ok": False, "why": why})
+        latest = self.scanner.updater.latest() if self.scanner.updater else None
+        update = {"update": latest["version"], **({"update_level": "critical"} if latest["level"] == "critical" else {})} if latest else {}
+        self.send_json(200 if ok else 503, {"ok": True, **update} if ok else {"ok": False, "why": why, **update})
 
     def metrics(self):
         """/metrics for Prometheus (metrics.render): server mode with Settings > Integrations > Prometheus metrics on

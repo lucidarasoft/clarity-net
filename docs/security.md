@@ -31,7 +31,7 @@ It is checked again, and finished, before 1.1 is released. "Later" names the sto
 | Files | `auth.json`, `sessions.json`, `tokens.json`, `secrets.json`, `security.json` readable only by the owner (0600 on Linux and macOS), written by temp file and rename, never in saved reports |
 | Logs | Never passwords, used setup codes, session IDs, tokens or secret addresses; webhook addresses without their path |
 | Alerts out | HTTPS with the certificate checked and no redirects followed; tokens in headers or (Telegram) the address, never in messages or logs; email with STARTTLS or SSL and the certificate checked ("None" only when chosen, with a warning); device names sent as plain text (no Markdown or HTML, Discord mentions off) |
-| Updates | Signed with Ed25519 by the release job; checked (signature, size, SHA-256) before anything installs |
+| Updates | Signed with Ed25519 by the release job; checked (signature, size, SHA-256) before anything installs. Only the owner starts one (no token). The Linux service asks a root helper that checks and downloads by itself; from the service it reads only the request time and the automatic update choices, never a path, version or file |
 | Docker | Two capabilities (`NET_RAW`, `NET_BIND_SERVICE`), `no-new-privileges`, read-only files, image signed with cosign, SBOM and provenance |
 
 ## ASVS 5.0 Level 2 check

@@ -131,12 +131,13 @@ two rights: ping, and hearing the names phones give when they join.
 | `sudo claritynet --service off` | Remove the service. Your data stays in `/var/lib/claritynet` |
 | `sudo systemctl restart claritynet` | Start it again |
 | `sudo claritynet --set-password` | A new owner password for the service (every device is signed out) |
+| `sudo claritynet --update` | Install a new version now (it also updates itself, see [Updates](#updates)) |
 | `journalctl -u claritynet -f` | Follow its log |
 
 **Good to know**
 
 - Its data is in `/var/lib/claritynet`. After `--service off`, delete it with
-  `sudo rm -r /var/lib/claritynet /var/lib/private/claritynet` if you don't need it any more.
+  `sudo rm -r /var/lib/claritynet /var/lib/private/claritynet /var/cache/claritynet-update` if you don't need it any more.
 - More options: every option has a `CLARITYNET_` variable. Run `sudo systemctl edit claritynet`, add for example
 
   ```
@@ -368,16 +369,37 @@ together. Check both paths (in Docker, the paths inside the container) and that 
 
 ## Updates
 
-The dashboard tells you when a new version is out (Settings > About and updates).
+The dashboard tells you when a new version is out (Settings > About and updates). Every update is signed by
+LucidaraSoft and checked before it installs, and your data stays. With **Automatic updates** on, a server installs
+a new version at night, from 2 to 5 am server time, when no page has been open for 10 minutes; a security fix
+doesn't wait for the night. Only the owner (signed in) can start or postpone an update. An alert can tell you when
+a new version is out: Settings > Alerts > **Tell me when** (always on for security fixes).
 
-| You run | Update with |
-|---|---|
-| Docker | `docker compose pull && docker compose up -d` in the folder of `compose.yaml` (your data stays) |
-| `pipx` | `pipx upgrade claritynet` |
-| The Linux service | `sudo pipx upgrade --global claritynet` (or replace the `.pyz` in `/opt/claritynet/`), then `sudo systemctl restart claritynet` |
-| `pip` in your own environment, the one file (`.pyz`), the Windows installer | By itself |
+**Docker.** A container doesn't change itself: a new version is a new image, signed like the first. In the folder of
+`compose.yaml`:
 
-The Docker image never updates itself: a new version is a new image, signed like the first.
+```
+docker compose pull && docker compose up -d
+```
+
+Using `docker run`? Pull the image (`docker pull ghcr.io/lucidarasoft/claritynet:1`), then remove the container and
+start it again with the same command as before. Your data in the volume stays. Watchtower is no longer maintained;
+we don't recommend it. Set `TZ` so "night" is your night.
+
+**The Linux service.** It updates itself. `--service on` also adds a small helper that the system runs: when you choose
+**Update** (or at night with Automatic updates on) it downloads the new version, checks the signature itself,
+tests it, installs it (`pipx --global`, or the `.pyz` in `/opt/claritynet/`) and starts the service again. A version
+that doesn't start is put back (the `.pyz`). To update now: `sudo claritynet --update`. See what the helper did:
+`journalctl -u claritynet-update`.
+
+**The one file (`.pyz`) or `pip` in your own environment.** It updates itself, in the same place, at night.
+
+**pipx in your home folder.** Settings shows the command: `pipx upgrade claritynet`, then start ClarityNet again.
+
+**Home Assistant add-on.** Home Assistant keeps it up to date.
+
+To stop the daily check: `CLARITYNET_UPDATE_CHECK=off` (or `--no-update-check`). `CLARITYNET_UPDATES=off` keeps the
+check but never installs by itself.
 
 ## Security in short
 

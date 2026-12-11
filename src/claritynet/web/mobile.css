@@ -54,6 +54,9 @@
   .u-dlg[open]{animation:rise .3s var(--ease)}
   .u-dlg footer{padding-bottom:max(16px,env(safe-area-inset-bottom))}
   .watch-offer.u-note .u-acts .btn{height:34px}
+  /* the update row in Settings (a server is mostly seen from a phone): buttons share the full width */
+  .u-row:not(.side) .u-acts>.btn,.u-row:not(.side) .u-acts>.drop{flex:1 1 auto}
+  .u-row:not(.side) .u-acts>.btn,.u-row:not(.side) .u-acts>.drop>.btn{justify-content:center;width:100%}
 
   /* shorter charts */
   .bars{height:104px;margin-bottom:20px}

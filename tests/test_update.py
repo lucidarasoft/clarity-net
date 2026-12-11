@@ -154,6 +154,17 @@ class Policy(unittest.TestCase):
         self.assertEqual(self.decide(later_until=2000.0), "idle")
         self.assertEqual(self.decide(tries=2), "idle")                   # two failed tries: wait for a click
 
+    def test_a_server_installs_at_night(self):
+        """#21: server mode installs from 2 to 5 am, server time; a critical release doesn't wait for the night."""
+        for hour, expected in ((1, "wait"), (2, "install"), (4, "install"), (5, "wait"), (14, "wait"), (23, "wait")):
+            self.assertEqual(self.decide(night=True, hour=hour), expected, hour)
+            self.assertEqual(self.decide(night=False, hour=hour), "install", hour)       # desktop: any calm moment
+        self.assertEqual(self.decide(night=True, hour=14, level="important"), "wait")
+        self.assertEqual(self.decide(night=True, hour=14, level="critical"), "install")
+        self.assertEqual(self.decide(night=True, hour=14, level="critical", view_age=60, ready_age=update.HOUR), "countdown")
+        self.assertEqual(self.decide(night=True, hour=3, age=DAY - 1), "idle")          # the day's wait still applies
+        self.assertEqual(self.decide(night=True, hour=14, downloaded=False), "download")   # a download may come any time
+
     def test_installs_spread_over_the_second_day(self):
         slot = 6 * update.HOUR                                            # this copy's own place in the rollout
         self.assertEqual(self.decide(age=DAY + 5 * update.HOUR, slot=slot), "idle")
@@ -174,6 +185,13 @@ class How(unittest.TestCase):
         docker = self.how("package", Path("x"), CLARITYNET_INSTALL="docker")
         self.assertEqual((docker["how"], docker["command"]), ("docker", "docker compose pull && docker compose up -d"))
         self.assertEqual(self.how("package", Path("x"), CLARITYNET_INSTALL="Home-Assistant")["how"], "home-assistant")
+        self.assertEqual(docker["also"], "docker pull ghcr.io/lucidarasoft/claritynet:1")
+        service = self.how("pyz", Path("/opt/claritynet/claritynet.pyz"), CLARITYNET_INSTALL="systemd")
+        self.assertEqual((service["how"], service["command"]), ("systemd", ""))
+        with mock.patch.object(update, "program", return_value=("pyz", Path("x"))):
+            self.assertEqual(update.file_kind("systemd"), "pyz")                     # the .pyz in /opt/claritynet/
+        with mock.patch.object(update, "program", return_value=("package", Path("x"))):
+            self.assertEqual(update.file_kind("systemd"), "wheel")                   # pipx --global
 
     def test_windows_installer_for_one_user_or_everyone(self):
         exe = support.SANDBOX / "ClarityNet" / "ClarityNet.exe"
@@ -282,8 +300,8 @@ class Folder(Keys):
             self.addCleanup(patch.stop)
         self.store = Store(self.data / "devices.json")
 
-    def updater(self, way="pyz", m=None, **options):
-        with mock.patch.object(update, "how", return_value=update._way(way)), mock.patch.object(update, "__version__", "1.1.3"):
+    def updater(self, way="pyz", m=None, version="1.1.3", **options):
+        with mock.patch.object(update, "how", return_value=update._way(way)), mock.patch.object(update, "__version__", version):
             up = update.Updater(self.store, **options)
         if m is not None:
             up.manifest = update.read_manifest(*signed(m))
@@ -651,6 +669,237 @@ class Choices(Folder):
             up.step()
         up.on_new.assert_called_once()
         self.assertEqual((up.on_new.call_args[0][0]["version"], self.store.settings["update_alerted"]), ("1.2.0", "1.2.0"))
+
+def now_thread(target, args=(), daemon=None):
+    """A Thread that runs its work at once when started (no waiting in tests)."""
+    return mock.Mock(**{"start.side_effect": lambda: target(*args)})
+
+
+class Servers(Folder):
+    """#21: updates for Docker, Home Assistant, the Linux service and server mode."""
+
+    def test_docker_shows_the_command_and_never_installs(self):
+        up = self.updater(m=manifest())
+        up.way = update._way("docker", *update.DOCKER[:1], "Docker", update.DOCKER[1])
+        state = up.state()
+        self.assertEqual((state["can"], state["command"], state["also"], state["checks"]),
+                         (False, "docker compose pull && docker compose up -d", "docker pull ghcr.io/lucidarasoft/claritynet:1", True))
+        for action in ("install", "download"):
+            with self.assertRaisesRegex(ScanError, "can't update itself"):
+                up.act({"action": action})
+        self.assertEqual(up.notice(up.latest()), "available")
+        with mock.patch.object(update, "limited", return_value=(None, "")):
+            up.step()
+            up.step()
+        said = [c.args[0] for c in update.say.call_args_list if "available" in c.args[0]]
+        self.assertEqual(said, ["Update: ClarityNet 1.2.0 is available. Using docker run? Pull the image, then start the container "
+                                "again. With Docker Compose: docker compose pull && docker compose up -d"])   # once per version
+
+    def test_home_assistant_never_checks(self):
+        up = self.updater("home-assistant")
+        with mock.patch.object(update, "fetch") as fetch, mock.patch.object(update.threading, "Thread") as thread:
+            self.assertTrue(up.check(manual=True))
+            up.start()
+        fetch.assert_not_called()
+        thread.assert_not_called()
+        self.assertEqual((up.state()["checks"], up.state()["latest"], up.can()), (False, None, False))
+        with self.assertRaisesRegex(ScanError, "can't update itself"):
+            up.act({"action": "install"})
+
+    def test_an_all_users_windows_install_on_a_server_shows_the_link(self):
+        self.assertTrue(self.updater("installer-all", m=manifest()).can())
+        self.assertFalse(self.updater("installer-all", m=manifest(), server=True).can())   # nobody may be there to approve it
+
+    def test_server_mode_waits_for_the_night_in_server_time(self):
+        up = self.updater(m=manifest(published=time.time() - 3 * DAY), server=True)
+        up.file, up.last_view = self.data / "new.pyz", time.monotonic() - update.CALM - 5
+        up.file.write_bytes(b"x")
+        self.store.settings["update_slot"] = 0
+        decided = []
+        real = update.policy
+
+        def watch(**state):
+            decided.append(state)
+            return real(**state)
+        now = time.time()
+        with mock.patch.object(update, "limited", return_value=(None, "")), mock.patch.object(update, "policy", watch), \
+                mock.patch.object(up, "_automatic_install") as install:
+            up.step(now)
+        self.assertEqual((decided[0]["night"], decided[0]["hour"]), (True, time.localtime(now).tm_hour))
+        self.assertEqual(install.called, 2 <= time.localtime(now).tm_hour < 5)
+
+    @unittest.skipUnless(hasattr(time, "tzset"), "TZ needs time.tzset (Linux, macOS)")
+    def test_the_night_follows_tz(self):
+        """The night is the server's: 03:00 UTC is night with TZ=UTC, and 08:30 in Sri Lanka (TZ in compose.yaml)."""
+        at = 1_790_000_000 - 1_790_000_000 % DAY + 3 * update.HOUR      # 03:00 UTC
+        self.addCleanup(time.tzset)
+        for zone, night in (("UTC0", True), ("IST-5:30", False)):       # POSIX TZ strings: no tz database needed
+            up = self.updater(m=manifest(published=at - 3 * DAY), server=True)
+            up.file, up.last_view = self.data / "new.pyz", time.monotonic() - update.CALM - 5
+            up.file.write_bytes(b"x")
+            self.store.settings["update_slot"] = 0
+            with mock.patch.dict(os.environ, {"TZ": zone}), mock.patch.object(update, "limited", return_value=(None, "")), \
+                    mock.patch.object(up, "_automatic_install") as install:
+                time.tzset()
+                up.step(at)
+            self.assertEqual(install.called, night, zone)
+
+    def service(self, version="1.1.3"):
+        result = self.data / "result.json"
+        patches = (mock.patch.object(update, "RESULT", result), mock.patch.object(update, "__version__", version))
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        up = self.updater("systemd", m=manifest())
+        return up, result
+
+    def test_the_service_asks_the_system_and_follows_its_answer(self):
+        up, result = self.service()
+        self.assertTrue(up.can() and up.downloaded())                    # the system's helper downloads
+        with mock.patch.object(update.threading, "Thread", now_thread):
+            up.act({"action": "install"})
+        request = self.data / "updates" / "request"
+        self.assertTrue(request.is_file())
+        self.assertEqual(up.status, "installing")
+        up.step(up.asked_at + 60)                                        # no answer yet: it waits
+        self.assertEqual(up.status, "installing")
+        result.write_text(json.dumps({"time": round(up.asked_at) + 30, "from": "1.1.3", "to": "1.2.0", "ok": False,
+                                      "text": "pipx couldn't install the update. Nothing was changed."}), encoding="utf-8")
+        with mock.patch.object(update, "limited", return_value=(None, "")):
+            up.step(up.asked_at + 90)
+        self.assertEqual((up.status, up.asked_at, up.problem["kind"]), ("idle", None, "failed"))
+        self.assertEqual(up.problem["text"], "pipx couldn't install the update. Nothing was changed.")
+
+    def test_the_service_says_when_the_system_never_answers(self):
+        up, _ = self.service()
+        up._ask_system()
+        with mock.patch.object(update, "limited", return_value=(None, "")):
+            up.step(up.asked_at + update.SYSTEM_WAIT + 1)
+        self.assertEqual(up.status, "idle")
+        self.assertIn("The system didn't install the update", up.problem["text"])
+        self.assertIn("journalctl -u claritynet-update", up.problem["details"])
+
+    def test_the_service_learns_what_its_helper_did_once(self):
+        result = self.data / "result.json"
+        with mock.patch.object(update, "RESULT", result):
+            result.write_text(json.dumps({"time": round(time.time()), "from": "1.1.3", "to": "1.2.0", "ok": True}), encoding="utf-8")
+            self.updater("systemd", version="1.2.0")
+            self.assertEqual(self.store.settings["updated_to"], "1.2.0")
+            self.store.set_update(updated_to="")                            # the page showed it
+            self.updater("systemd", version="1.2.0")                         # a restart: not again
+            self.assertEqual(self.store.settings["updated_to"], "")
+        with mock.patch.object(update, "RESULT", result):
+            result.write_text(json.dumps({"time": round(time.time()) + 1, "from": "1.1.3", "to": "1.2.0", "ok": False,
+                                          "text": "ClarityNet 1.2.0 didn't start, so the version from before is back."}), encoding="utf-8")
+            up = self.updater("systemd")
+        self.assertEqual(up.problem["text"], "ClarityNet 1.2.0 didn't start, so the version from before is back.")
+
+    def test_service_settings_are_read_without_trusting_the_file(self):
+        good = self.data / "devices.json"
+        good.write_text(json.dumps({"settings": {"updates": False, "update_slot": 7}}), encoding="utf-8")
+        self.assertEqual(update.service_settings(str(good)), {"updates": False, "update_slot": 7})
+        for text in ("[1]", "not json", '{"settings": 5}'):
+            good.write_text(text, encoding="utf-8")
+            self.assertEqual(update.service_settings(str(good)), {}, text)
+        self.assertEqual(update.service_settings(str(self.data / "missing.json")), {})
+        self.assertEqual(update.service_settings(str(self.data)), {})                # a folder, not a file
+        if hasattr(os, "O_NOFOLLOW"):
+            link = self.data / "link.json"
+            target = self.data / "secret.json"
+            target.write_text(json.dumps({"settings": {"updates": True}}), encoding="utf-8")
+            link.symlink_to(target)
+            self.assertEqual(update.service_settings(str(link)), {})             # a link is never followed
+
+    def helper(self, kind="pyz", settings=None, request=False, test_code=0, started=(True, ""), pipx="/usr/bin/pipx"):
+        """_service_update with a fake program, release and restart; the service's files in this test's folder."""
+        program = self.data / "opt" / "claritynet.pyz"
+        program.parent.mkdir(exist_ok=True)
+        program.write_bytes(b"old")
+        service = self.data / "service"
+        (service / "updates").mkdir(parents=True, exist_ok=True)
+        (service / "devices.json").write_text(json.dumps({"settings": settings or {}}), encoding="utf-8")
+        if request:
+            (service / "updates" / "request").write_text("1", encoding="utf-8")
+        new = self.data / "claritynet-1.2.0.pyz"
+        new.write_bytes(b"pyz")
+
+        calls, self.at_restart = [], []
+
+        def fake_check(this, manual=False):
+            this.manifest = update.read_manifest(*signed(manifest(published=time.time() - 3 * DAY)))
+            return True
+
+        def fake_download(this):
+            this.file = new
+            return new
+        patches = (mock.patch.object(update, "RESULT", self.data / "result.json"), mock.patch.object(update, "__version__", "1.1.3"),
+                   mock.patch.object(update, "UPDATE_REQUEST", str(service / "updates" / "request")),
+                   mock.patch.object(update, "SERVICE_DATA", str(service)),
+                   mock.patch.object(update, "program", return_value=(kind, program)),
+                   mock.patch.object(update.Updater, "check", fake_check), mock.patch.object(update.Updater, "download", fake_download),
+                   mock.patch.object(update, "run", side_effect=lambda cmd, **kw: calls.append(cmd) or (test_code, "")),
+                   mock.patch.object(update, "restart_service", side_effect=lambda backup, version: (
+                       self.at_restart.append(json.loads((self.data / "result.json").read_text(encoding="utf-8"))), started)[1]),
+                   mock.patch.object(update.shutil, "which", return_value=pipx),
+                   mock.patch("claritynet.store.store_file", return_value=self.data / "helper-devices.json"))
+        for patch in patches:
+            patch.start()
+        try:
+            code = update._service_update(False)
+        finally:
+            for patch in reversed(patches):
+                patch.stop()
+        result = json.loads((self.data / "result.json").read_text(encoding="utf-8")) if (self.data / "result.json").is_file() else None
+        return code, program.read_bytes(), result, calls
+
+    def test_the_helper_installs_what_the_page_asked_for(self):
+        code, program, result, calls = self.helper(request=True, settings={"updates": False})   # a click works with the switch off
+        self.assertEqual((code, program, result["ok"], result["to"], result["from"]), (0, b"pyz", True, "1.2.0", "1.1.3"))
+        self.assertTrue(result["request"] > 0)                           # this request is answered
+        self.assertIn("--self-test", calls[0])                           # tested before anything changed
+        self.assertEqual((self.data / "claritynet-before.pyz").read_bytes(), b"old")   # kept for a version that can't start
+        self.assertEqual((self.at_restart[0]["ok"], self.at_restart[0]["to"]), (True, "1.2.0"))   # the new version reads it at start
+
+    def test_the_night_run_follows_the_switch(self):
+        code, program, result, _ = self.helper(settings={"updates": False, "update_slot": 0})
+        self.assertEqual((code, program, result), (0, b"old", None))      # off: nothing done, nothing written
+        with mock.patch.object(update.time, "localtime", return_value=time.struct_time((2026, 1, 1, 3, 0, 0, 3, 1, 0))):
+            code, program, result, _ = self.helper(settings={"updates": True, "update_slot": 0})
+        self.assertEqual((code, program, result["ok"]), (0, b"pyz", True))
+        with mock.patch.object(update.time, "localtime", return_value=time.struct_time((2026, 1, 1, 14, 0, 0, 3, 1, 0))):
+            (self.data / "result.json").unlink()
+            code, program, result, _ = self.helper(settings={"updates": True, "update_slot": 0})
+        self.assertEqual((program, result), (b"old", None))               # on, but not at night
+
+    def test_the_helper_changes_nothing_when_the_test_fails(self):
+        code, program, result, _ = self.helper(request=True, test_code=1)
+        self.assertEqual((code, program, result["ok"]), (1, b"old", False))
+        self.assertIn("start-up test", result["text"])
+
+    def test_the_helper_uses_pipx_for_a_global_install(self):
+        code, _, result, calls = self.helper("package", request=True)
+        self.assertEqual(calls[-1], ["/usr/bin/pipx", "install", "--global", "--force", str(self.data / "claritynet-1.2.0.pyz")])
+        self.assertTrue(result["ok"])
+        code, _, result, _ = self.helper("package", request=True, pipx=None)
+        self.assertEqual((code, result["ok"]), (1, False))
+        self.assertIn("pipx isn't installed", result["text"])
+        code, _, result, _ = self.helper("package", request=True, started=(False, "ClarityNet 1.2.0 didn't start."))
+        self.assertEqual((code, result["ok"], result["text"]), (1, False, "ClarityNet 1.2.0 didn't start."))
+
+    def test_a_version_that_cant_start_is_put_back(self):
+        program = self.data / "claritynet.pyz"
+        program.write_bytes(b"new")
+        backup = self.data / "before.pyz"
+        backup.write_bytes(b"old")
+        answers = {"show": "ActiveState=activating\nNRestarts=2\n"}
+        with mock.patch.object(update, "run", side_effect=lambda cmd, **kw: (0, answers["show"] if "show" in cmd else "")), \
+                mock.patch.object(update.time, "sleep"), mock.patch.object(update, "program", return_value=("pyz", program)):
+            ok, text = update.restart_service(backup, "1.2.0")
+            self.assertEqual((ok, program.read_bytes()), (False, b"old"))
+            self.assertEqual(text, "ClarityNet 1.2.0 didn't start, so the version from before is back.")
+            answers["show"] = "ActiveState=active\nNRestarts=0\n"
+            self.assertEqual(update.restart_service(None, "1.2.0"), (True, ""))
+
 
 class SelfTest(unittest.TestCase):
     def test_this_version_passes(self):

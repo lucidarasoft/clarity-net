@@ -641,6 +641,20 @@ class Health(unittest.TestCase):
         self.assertEqual((status, json.loads(raw)), (503, {"ok": False, "why": "The last scan failed"}))   # no address, no devices
         self.assertEqual(set(json.loads(raw)), {"ok", "why"})
 
+    def test_a_newer_version_is_named_and_nothing_else(self):
+        """#21: "update" when one is out, "update_level" only for a security fix; nothing else about updates."""
+        self.scanner.updater = mock.Mock()
+        self.scanner.updater.latest.return_value = {"version": "1.2.0", "level": "important", "reason": "x", "notes": ["y"]}
+        self.assertEqual(json.loads(self.client.call("GET", "/healthz", api=False)[2]), {"ok": True, "update": "1.2.0"})
+        self.scanner.updater.latest.return_value = {"version": "1.2.1", "level": "critical", "reason": "x", "notes": []}
+        self.assertEqual(json.loads(self.client.call("GET", "/healthz", api=False)[2]),
+                         {"ok": True, "update": "1.2.1", "update_level": "critical"})
+        self.scanner.error, self.scanner.scans = "No network.", 1
+        self.assertEqual(json.loads(self.client.call("GET", "/healthz", api=False)[2]),
+                         {"ok": False, "why": "The last scan failed", "update": "1.2.1", "update_level": "critical"})
+        self.scanner.updater.latest.return_value = None
+        self.assertEqual(json.loads(self.client.call("GET", "/healthz", api=False)[2]), {"ok": False, "why": "The last scan failed"})
+
     def test_head_has_no_body(self):
         status, headers, raw = self.client.call("HEAD", "/healthz", api=False)
         self.assertEqual((status, raw, headers["Content-Type"]), (200, b"", "application/json; charset=utf-8"))
@@ -1011,6 +1025,19 @@ class AccessTokens(Signed):
             self.assertEqual(self.bearer(change, "POST", path, {})[0], 403, path)   # tokens can't make tokens
         self.assertEqual(self.bearer(change, "POST", "/api/quit", {})[0], 403)
         self.assertTrue(self.thread.is_alive())
+
+    def test_only_the_owner_updates(self):
+        """#21: starting, cancelling or postponing an update is the owner's: no token may, whatever its rights."""
+        cookie = self.signed_in()
+        self.scanner.updater = mock.Mock(shown_version="1.1.0", **{"state.return_value": {}})
+        for rights in ("read", "change"):
+            token = self.make(cookie, rights, f"Script {rights}")["token"]
+            for action in ({"action": "install"}, {"action": "cancel"}, {"action": "later", "for": "1h"}):
+                self.assertEqual(self.bearer(token, "POST", "/api/update", action)[0], 403, (rights, action))
+        self.scanner.updater.act.assert_not_called()
+        self.assertEqual(self.client.call("POST", "/api/update", {"action": "install"})[0], 401)     # signed out
+        self.assertEqual(self.client.call("POST", "/api/update", {"action": "install"}, headers=cookie)[0], 200)
+        self.scanner.updater.act.assert_called_once_with({"action": "install"})
 
     def test_only_the_owner_backs_up_and_restores(self):
         """#51: a backup holds every name and note, and a restore can replace everything: never with a token."""

@@ -15,7 +15,8 @@ const LATER_FOR = {normal: ["1h", "tomorrow", "skip"], important: ["1h", "tomorr
 const LATER_DONE = {"1h": () => "Reminder in 1 hour", tomorrow: () => `Reminder tomorrow at ${clock(Date.now() / 1000 + 86400)}`, skip: () => "Skipped this version"};
 /* How to start ClarityNet again by hand, by how it was installed. */
 const START_AGAIN = {"installer-user": "Open ClarityNet from the Start menu.", "installer-all": "Open ClarityNet from the Start menu.",
-                     pyz: "Run the claritynet.pyz file again.", pip: "Run claritynet again."};
+                     pyz: "Run the claritynet.pyz file again.", pip: "Run claritynet again.",
+                     systemd: "Start it again with: sudo systemctl restart claritynet."};
 
 const uBtn = (action, label, solid, icon) =>
   `<button class="btn sm${solid ? " solid" : ""}" type="button" data-upd="${action}">${icon || ""}${label}</button>`;
@@ -28,40 +29,47 @@ function laterMenu(latest) {
       `<button type="button" role="menuitem" data-later="${o}"><span>${label[o][0]}</span>${label[o][1] ? `<small>${esc(label[o][1])}</small>` : ""}</button>`).join("")}</div></div>`;
 }
 /* The command line a tool updates this copy with, ready to copy. */
-const commandChip = u => `<div class="u-cmd"><code>${esc(u.command)}</code><button class="copy" type="button" data-copy="${esc(u.command)}" aria-label="Copy command" title="Copy">${I.copy}</button></div>`;
+const commandChip = command => `<div class="u-cmd"><code>${esc(command)}</code><button class="copy" type="button" data-copy="${esc(command)}" aria-label="Copy command" title="Copy">${I.copy}</button></div>`;
+/* Docker: the compose command, then the one for docker run (the container is started again by hand). */
+const dockerRun = u => u.also ? `<small class="u-also">Using docker run? Pull the image, then start the container again.</small>${commandChip(u.also)}` : "";
 
 /* What the update row says now: [state class, icon, title, small line, buttons, more below the text], or null when
-   there is nothing to say (a source build or Home Assistant: the version line says it). */
+   there is nothing to say (a source build: the version line says it). */
 function updateView(u) {
   const L = u.latest, v = L ? esc(L.version) : "", ready = u.ready, p = u.progress;
   const sized = L && L.size ? fileSize(L.size) : "";
   const whatsNew = L && L.notes.length ? uBtn("notes", "What's new") : "";
-  if (u.how === "source" || u.how === "home-assistant") return null;
+  const service = u.how === "systemd" ? info("updateservice") : "";        // the Linux service: the system installs it
+  if (u.how === "source") return null;
+  if (u.how === "home-assistant") return ["ok", I.check, "Home Assistant keeps this add-on up to date", "", "", ""];
   if (u.status === "downloading" && L) {
     const share = p && p[1] ? p[0] / p[1] : 0;
     return ["new", I.download, `Downloading ${v}`, p ? `${fileSize(p[0])} of ${fileSize(p[1])}` : "Starting",
       uBtn("cancel", "Cancel"), `<div class="u-bar" role="progressbar" aria-label="Download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(share * 100)}"><i style="transform:scaleX(${share.toFixed(3)})"></i></div>`];
   }
   if (u.status === "verifying") return ["new", I.shield, "Checking the download is genuine" + info("updatesafe"), "Then ClarityNet installs it", "", ""];
-  if (u.status === "installing") return ["new", I.download, `Installing ${v || "the update"}`, "ClarityNet starts again in a few seconds", "", ""];
+  if (u.status === "installing") return ["new", I.download, `Installing ${v || "the update"}` + service,
+    service ? "The system installs it, then starts ClarityNet again" : "ClarityNet starts again in a few seconds", "", ""];
   if (u.problem && (L || u.problem.kind === "check")) {
     const again = u.problem.kind === "check" || u.problem.kind === "unsafe" ? "check" : "install";
     return ["warn", I.alert, PROBLEM[u.problem.kind] || "Something went wrong", esc(u.problem.text),
       uBtn(again, "Try again", true) + (u.problem.details ? uBtn("details", "Copy details") : ""), ""];
   }
   if (L && !u.can) {
-    if (u.command) return ["new", I.arrowUp, `Version ${v} is available` + levelChip(L.level), `Update with${info("updatecmd")}`, whatsNew, commandChip(u)];
+    if (u.command) return ["new", I.arrowUp, `Version ${v} is available` + levelChip(L.level),
+      `Update with:${info(u.how === "docker" ? "updatedocker" : "updatecmd")}`, whatsNew, commandChip(u.command) + dockerRun(u)];
     return ["new", I.arrowUp, `Version ${v} is available` + levelChip(L.level), released(L.published),
       (L.url ? `<a class="btn sm solid" href="${esc(L.url)}" target="_blank" rel="noopener">Download it${I.ext}</a>` : "") + whatsNew, ""];
   }
   if (L) {
     const reason = L.reason ? `<span class="u-reason">${esc(L.reason)}</span>` : "";
-    if (u.auto && ready && !u.admin) return ["new", I.arrowUp, `${v} is ready` + levelChip(L.level), reason || "Installs by itself while this page is closed",
+    const by = u.server ? "Installs by itself at night" : "Installs by itself while this page is closed";
+    if (u.auto && ready && !u.admin) return ["new", I.arrowUp, `${v} is ready` + levelChip(L.level), (reason || by) + service,
       uBtn("install", "Install now", true) + laterMenu(L) + whatsNew, ""];
     if (u.limited && !ready) return ["new", I.gauge, `Version ${v} is available` + levelChip(L.level), reason || `You're on a limited connection${info("limiteddata")}`,
       uBtn(u.auto ? "download" : "install", `${u.auto ? "Download anyway" : "Update"} (${sized})`, true) + laterMenu(L) + whatsNew, ""];
     const note = [released(L.published), sized].filter(Boolean).join(" · ") + (u.admin ? " · Windows asks for administrator approval" : "");
-    return ["new", I.arrowUp, `Version ${v} is available` + levelChip(L.level), reason || note,
+    return ["new", I.arrowUp, `Version ${v} is available` + levelChip(L.level), (reason || note) + service,
       uBtn("install", "Update", true, u.admin ? I.shield : "") + laterMenu(L) + whatsNew, ""];
   }
   const check = `<button class="btn sm" type="button" data-upd="check" title="${CHECK_TIP}">Check now</button>`;
@@ -78,10 +86,10 @@ function updateBlock(u) {
   if (!view) return "";
   const [cls, icon, title, small, acts, more] = view, side = cls === "ok" || cls === "off";
   const button = updChecking ? `<button class="btn sm" type="button" disabled><span class="u-spin"></span>Checking</button>` : acts;
-  const status = `<div class="u-row is-${cls}${side ? " side" : ""}"><span class="u-ico">${icon}</span><div class="u-txt"><b>${title}</b><small>${small}</small>${more}</div>`
+  const status = `<div class="u-row is-${cls}${side ? " side" : ""}"><span class="u-ico">${icon}</span><div class="u-txt"><b>${title}</b>${small ? `<small>${small}</small>` : ""}${more}</div>`
     + (button ? `<div class="u-acts">${button}</div>` : "") + "</div>";
-  if (!["installer-user", "installer-all", "pyz", "pip", "demo"].includes(u.how)) return status;   // a tool or Docker updates it
-  const note = u.locked ? "Set when ClarityNet was started" : !u.auto ? "Asks you first"
+  if (!["installer-user", "installer-all", "pyz", "pip", "systemd", "demo"].includes(u.how)) return status;   // a tool or Docker updates it
+  const note = u.locked ? "Set when ClarityNet was started" : !u.auto ? "Asks you first" : u.server ? "Installs at night (2 to 5 am)"
     : u.admin ? "Downloads by itself; installing asks for administrator approval" : "Installs while this page is closed";
   return status + `<div class="ab-row"><div><b>Automatic updates${info("autoupdate")}</b><small>${note}</small></div>`
     + `<button class="switch" type="button" role="switch" data-upd="auto" aria-checked="${u.auto}" aria-label="Automatic updates"${u.locked ? " disabled" : ""}><span class="track"><span class="thumb"></span></span></button></div>`;
@@ -192,7 +200,7 @@ function openRun(version) {
   clearTimeout(runTimer);
   setTimeout(() => { if (updating && runStep < 2) markRun(2); }, 1500);
   const u = upd();             // Windows checks a new installer before it runs, which can take a minute
-  runTimer = setTimeout(lostRun, u && u.how.startsWith("installer") ? 180000 : 120000);
+  runTimer = setTimeout(lostRun, u && u.how === "systemd" ? 300000 : u && u.how.startsWith("installer") ? 180000 : 120000);   // the service's helper downloads too
 }
 /* Two minutes (three for an installer) and no answer: say how to start ClarityNet again. */
 function lostRun() {

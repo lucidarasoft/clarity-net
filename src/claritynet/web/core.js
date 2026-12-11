@@ -189,12 +189,18 @@ const TIPS = {
   restoresettings: "Also take the backup's settings: scan times, alert rules, quiet hours and the like. Alert places, passwords and sign-ins are never in a backup: set them again here.",
   keys: () => "<kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>Devices, Insights, Activity\n<kbd>/</kbd>Search\n"
     + (SNAPSHOT ? "" : "<kbd>R</kbd>Scan now\n<kbd>N</kbd>Name devices\n<kbd>F</kbd>Find a device\n<kbd>,</kbd>Settings\n") + "<kbd>Esc</kbd>Close or clear",
-  autoupdate: "On: ClarityNet downloads a new version in the background and installs it while this page is closed (no page open "
-    + "for 10 minutes, no scan running). It starts again in a few seconds and keeps all your names, groups and history. "
+  autoupdate: () => (S && S.update && S.update.server
+    ? "On: ClarityNet installs a new version by itself at night, from 2 to 5 am server time, when no page has been open for 10 minutes "
+      + "and no scan runs. A security fix doesn't wait for the night. "
+    : "On: ClarityNet downloads a new version in the background and installs it while this page is closed (no page open "
+      + "for 10 minutes, no scan running). ")
+    + "It starts again in a few seconds and keeps all your names, groups and history. "
     + "A normal version waits one to two days after its release, so a rare bad one can be stopped first. If the page is never closed, it asks first with a 60-second countdown. "
     + "Off: it tells you and waits for you.\nEither way it asks GitHub, where its releases live, once a day if there is a newer version. "
     + "It sends no device names and no ID. Start it with --no-update-check to stop this.",
   updatecmd: () => `This copy was installed by ${(S && S.update && S.update.tool) || "a tool"}, which keeps its own programs up to date. Run this command to update it.`,
+  updatedocker: "A Docker container doesn't change itself. Pull the new image and start the container again; your data in the volume stays.",
+  updateservice: "The service can't change its own program files, so a small helper run by the system installs the update, then starts the service again.",
   updatesafe: "Every update is signed by LucidaraSoft. ClarityNet checks the signature, the size and the checksum before it installs anything, and deletes a file that doesn't pass.",
   updateneeded: "LucidaraSoft marks a version important or a security fix when it fixes something you shouldn't wait for. These can be postponed, not skipped.",
   updating: "ClarityNet saves your data, installs the new version and starts again. It takes a few seconds.",

@@ -227,9 +227,33 @@ class LinuxService(unittest.TestCase):
         lines = actions.set_service(True)
         self.assertEqual(self.exec_start(), [*self.PROGRAM, "--server", "--data", "/var/lib/claritynet"])
         self.assertEqual(self.calls, [["systemctl", "daemon-reload"], ["systemctl", "enable", "claritynet"],
+                                      ["systemctl", "enable", "--now", "claritynet-update.path", "claritynet-update.timer"],
                                       ["systemctl", "restart", "claritynet"]])
+        for name in actions.UPDATE_UNITS:                                    # #21: the update units come with it
+            self.assertTrue(self.unit.with_name(name).is_file(), name)
         self.assertIn("Dashboard: http://192.168.1.20:8765", lines)
         self.assertIn("See the setup code with: journalctl -u claritynet", lines)
+
+    def test_update_units(self):
+        """#21: a root helper, started by the request file the service writes and by a nightly timer."""
+        units = actions.update_units([*self.PROGRAM, "--update", "--service-update"])
+        self.assertEqual(sorted(units), sorted(actions.UPDATE_UNITS))
+        service, path, timer = (units[name] for name in actions.UPDATE_UNITS)
+        line = next(line for line in service.splitlines() if line.startswith("ExecStart="))
+        self.assertEqual(parse_exec_start(line[len("ExecStart="):]), [*self.PROGRAM, "--update", "--service-update"])
+        for setting in ("Type=oneshot", "CacheDirectory=claritynet-update", "NoNewPrivileges=yes", "PrivateTmp=yes"):
+            self.assertIn(setting + "\n", service)
+        self.assertNotIn("DynamicUser", service)                             # root: it replaces the program files
+        self.assertNotIn("[Install]", service)                               # started only by the path and the timer
+        self.assertIn("PathChanged=/var/lib/claritynet/updates/request\n", path)
+        self.assertIn("Unit=claritynet-update.service\n", path)
+        self.assertIn("WantedBy=paths.target\n", path)
+        for setting in ("OnCalendar=*-*-* 02:30", "RandomizedDelaySec=1h", "Unit=claritynet-update.service", "WantedBy=timers.target"):
+            self.assertIn(setting + "\n", timer)
+        for text in units.values():
+            self.assertTrue(text.startswith("# Made by claritynet --service on."))
+        on_disk = actions.set_service(True) and self.unit.with_name("claritynet-update.service").read_text(encoding="utf-8")
+        self.assertIn('"--update" "--service-update"', on_disk)
 
     def test_on_twice_updates_the_port(self):
         actions.set_service(True)
@@ -266,7 +290,9 @@ class LinuxService(unittest.TestCase):
         self.calls.clear()
         lines = actions.set_service(False)
         self.assertFalse(self.unit.exists())
-        self.assertEqual(self.calls, [["systemctl", "disable", "--now", "claritynet"], ["systemctl", "daemon-reload"]])
+        self.assertFalse(any(self.unit.with_name(name).exists() for name in actions.UPDATE_UNITS))
+        self.assertEqual(self.calls, [["systemctl", "disable", "--now", "claritynet", "claritynet-update.path", "claritynet-update.timer"],
+                                      ["systemctl", "daemon-reload"]])
         self.assertIn("Your data stays in /var/lib/claritynet.", lines)
         self.root = False
         with self.assertRaisesRegex(ScanError, "sudo"):

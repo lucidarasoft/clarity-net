@@ -21,6 +21,9 @@ SERVICE_FILE = Path("/etc/systemd/system/claritynet.service")    # the Linux ser
 SERVICE_DATA = "/var/lib/claritynet"              # its data folder: systemd's StateDirectory, kept for its user
 SYSTEMD = Path("/run/systemd/system")             # there when systemd runs this computer (sd_booted)
 SERVICE_PORT = re.compile(r'"--port" "(\d+)"')    # the port in the unit's ExecStart line
+SERVICE_CACHE = "/var/cache/claritynet-update"   # the update helper's own folder (root's; the service only reads it)
+UPDATE_REQUEST = SERVICE_DATA + "/updates/request"   # the service writes it to ask for an update (update.Updater)
+UPDATE_UNITS = ("claritynet-update.service", "claritynet-update.path", "claritynet-update.timer")
 HARDENING = """\
 DynamicUser=yes
 StateDirectory=claritynet
@@ -200,6 +203,31 @@ def service_unit(cmd):
             "[Install]\nWantedBy=multi-user.target\n")
 
 
+def update_units(cmd):
+    """The three units that update the service, which can't change its own program files ({file name: text}):
+    a root helper that runs `cmd` (claritynet --update --service-update), started when the service writes
+    UPDATE_REQUEST (the path unit) and every night (the timer; the helper acts then only when automatic updates
+    are on). The helper checks the signature itself: nothing the service writes is trusted."""
+    made = "# Made by claritynet --service on. Remove it with: sudo claritynet --service off\n"
+    return {
+        "claritynet-update.service": made + (
+            "[Unit]\nDescription=ClarityNet: install an update for the ClarityNet service\n"
+            "Documentation=https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md#updates\n"
+            "Wants=network-online.target\nAfter=network-online.target\n\n"
+            f"[Service]\nType=oneshot\nExecStart={systemd_exec(cmd)}\nCacheDirectory=claritynet-update\nUMask=0022\n"
+            "TimeoutStartSec=15min\nNoNewPrivileges=yes\nPrivateTmp=yes\nProtectKernelTunables=yes\n"
+            "ProtectKernelModules=yes\nProtectControlGroups=yes\nRestrictSUIDSGID=yes\nLockPersonality=yes\n"),
+        "claritynet-update.path": made + (
+            "[Unit]\nDescription=ClarityNet: install an update when the dashboard asks\n\n"
+            f"[Path]\nPathChanged={UPDATE_REQUEST}\nUnit=claritynet-update.service\n\n"
+            "[Install]\nWantedBy=paths.target\n"),
+        "claritynet-update.timer": made + (
+            "[Unit]\nDescription=ClarityNet: look for an update at night\n\n"
+            "[Timer]\nOnCalendar=*-*-* 02:30\nRandomizedDelaySec=1h\nUnit=claritynet-update.service\n\n"
+            "[Install]\nWantedBy=timers.target\n"),
+    }
+
+
 def others_can_read(path):
     """Every user may read `path` (a folder: and open it) and open each folder above it, as the service's own user
     must."""
@@ -249,17 +277,19 @@ def systemctl(*args):
 
 
 def set_service(on, port=DEFAULT_PORT):
-    """--service on: write the unit, then enable it and (re)start it, so a second run with another port just updates
-    it. --service off: stop it and remove the unit; the data stays. Returns the lines to print."""
+    """--service on: write the unit and its update units, then enable them and (re)start the service, so a second run
+    with another port just updates it. --service off: stop them and remove the units; the data stays. Returns the
+    lines to print."""
     service_ready()
     if not on:
         if not SERVICE_FILE.is_file():
             return ["The ClarityNet service is not installed."]
-        run(["systemctl", "disable", "--now", "claritynet"], timeout=90)    # already stopped or disabled: fine
-        SERVICE_FILE.unlink(missing_ok=True)
+        run(["systemctl", "disable", "--now", "claritynet", *UPDATE_UNITS[1:]], timeout=90)    # already stopped: fine
+        for name in ("claritynet.service", *UPDATE_UNITS):
+            SERVICE_FILE.with_name(name).unlink(missing_ok=True)
         systemctl("daemon-reload")
         return ["Removed the ClarityNet service.", f"Your data stays in {SERVICE_DATA}.",
-                f"To delete it too: sudo rm -r {SERVICE_DATA} /var/lib/private/claritynet"]
+                f"To delete it too: sudo rm -r {SERVICE_DATA} /var/lib/private/claritynet {SERVICE_CACHE}"]
     if not all(map(others_can_read, program_files())):
         raise ScanError("The service can't read ClarityNet's program files (they are in a private folder). Install it "
                         "for every user with: sudo pipx install --global claritynet (pipx 1.5 or newer), or put "
@@ -267,13 +297,16 @@ def set_service(on, port=DEFAULT_PORT):
     cmd = service_command(port)
     if any(ord(char) < 32 for part in cmd for char in part):
         raise ScanError("ClarityNet's folder name has a line break in it. Move it, for example to /opt/claritynet/.")
-    with SERVICE_FILE.open("w", encoding="utf-8", newline="") as file:
-        file.write(service_unit(cmd))
-    os.chmod(SERVICE_FILE, 0o644)
-    for step in (("daemon-reload",), ("enable", "claritynet"), ("restart", "claritynet")):
+    units = {SERVICE_FILE.name: service_unit(cmd), **update_units(start_command(["--update", "--service-update"]))}
+    for name, text in units.items():
+        with SERVICE_FILE.with_name(name).open("w", encoding="utf-8", newline="") as file:
+            file.write(text)
+        os.chmod(SERVICE_FILE.with_name(name), 0o644)
+    for step in (("daemon-reload",), ("enable", "claritynet"), ("enable", "--now", *UPDATE_UNITS[1:]), ("restart", "claritynet")):
         systemctl(*step)
     return ["ClarityNet runs as a service now. It starts at every boot.", f"Dashboard: {dashboard_address(port)}",
-            "See the setup code with: journalctl -u claritynet"]
+            "See the setup code with: journalctl -u claritynet",
+            "With Automatic updates on (Settings, About), it updates itself at night."]
 
 
 def service_status():

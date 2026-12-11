@@ -551,6 +551,27 @@ class RestoreAndService(unittest.TestCase):
         self.assertIn(f"For the ClarityNet service ({folder}).", out)
         self.assertEqual(Store(folder / "devices.json").load().devices["00:11:22:33:44:01"]["label"], "NAS")
 
+    def test_updates_for_the_service_go_through_its_helper(self):
+        """#21: --update --service-update (systemd starts it as root) and sudo claritynet --update on a computer with the
+        service run the helper, in its own folder; without sudo it says how."""
+        folder = support.SANDBOX / f"helper-{self.id()}"
+        with mock.patch.object(cli, "SERVICE_CACHE", str(folder)), mock.patch.object(cli, "as_root", return_value=True), \
+                mock.patch.object(cli, "service_update", return_value=0) as helper, mock.patch.object(cli, "set_mode"):
+            self.assertEqual(self.main("--update", "--service-update")[0], 0)
+            helper.assert_called_once_with(asked=False)                   # started by systemd: the request or the night decides
+            self.assertEqual(vendors.cache_dir(), folder.resolve())       # never the service's own folder
+            with mock.patch.object(cli, "service_installed", return_value=True):
+                code, out = self.main("--update")
+            self.assertEqual(helper.call_args, mock.call(asked=True))     # sudo claritynet --update: install now
+            self.assertIn("For the ClarityNet service", out)
+        with mock.patch.object(cli, "as_root", return_value=False), mock.patch.object(cli, "service_installed", return_value=True), \
+                mock.patch.object(cli, "service_update") as helper:
+            code, out = self.main("--update")
+            self.assertEqual(code, 0)
+            self.assertIn("To update it now: sudo claritynet --update", out)
+            self.assertEqual(self.main("--update", "--service-update")[0], 1)
+        helper.assert_not_called()
+
     def test_service_commands(self):
         with mock.patch.object(cli, "set_service", return_value=["Done.", "See the setup code with: journalctl -u claritynet"]) as service:
             code, out = self.main("--service", "on", "--port", "9000")
