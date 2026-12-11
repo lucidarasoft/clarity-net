@@ -692,9 +692,9 @@ class Handler(BaseHTTPRequestHandler):
         auth.sessions.end(self.token())
         self.send_cookie(token, signin.KEEP_IDLE if keep else None)
         alerts = self.scanner.alerts
-        if not known and alerts and self.scanner.store.settings.get("signin_alert"):
+        if not known and alerts and self.scanner.store.rule("signin", self.scanner.server):
             alerts.send([{"event": "signin", "time": time.time(), "device": None, "signin": {"device": device, "address": address},
-                          "link": self.scanner.link_base()}])
+                          "link": self.scanner.link_base(), "rule": "signin", "level": "normal"}])
         return {"ok": True}
 
     def sign_out(self):
@@ -783,7 +783,7 @@ class Handler(BaseHTTPRequestHandler):
         """The devices of the network scanned now, the ones that left included."""
         return {"devices": [{"key": d["key"], "name": d["name"], "kind": d["kind"], "ip": d["ip"], "mac": d["mac"],
                              "maker": d["vendor"], "online": not (d["away"] or d["missing"]), "last_seen": d["last_seen"],
-                             "known": d["known"], "watched": d["watch"]} for d in self.scanner.snapshot()["devices"]]}
+                             "known": d["known"], "watched": d["watch"], "important": d["important"]} for d in self.scanner.snapshot()["devices"]]}
 
     def v1_events(self):
         """?since=<unix time>: devices that joined, came back or left after it, oldest first."""

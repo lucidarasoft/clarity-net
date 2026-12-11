@@ -64,6 +64,7 @@ const I = {
   alert:   glyph(`<path d="M12 4l9 15.5H3z"/><path d="M12 10v4"/><circle cx="12" cy="16.8" r=".9" fill="currentColor" stroke="none"/>`, 18, 1.8),
   code:    glyph(`<path d="M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5M13.5 5l-3 14"/>`, 18, 1.8),
   gauge:   glyph(`<path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l3.5-5"/><circle cx="12" cy="17" r="1.2" fill="currentColor" stroke="none"/>`, 15, 1.8),
+  flag:    glyph(`<path d="M6 20.5V4M6 4.5h11.5l-2.3 4.25 2.3 4.25H6"/>`, 15, 1.8),
   find:    glyph(`<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12l6-6"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>`, 17, 1.8),
 };
 
@@ -128,8 +129,34 @@ const TIPS = {
   internet: "Online or Offline comes from your computer's own internet check, so nothing extra is sent.\n"
     + "When on, ClarityNet also pings one address with each scan to show how fast the internet answers. "
     + "That company (Cloudflare or Google) then sees your public IP address. Nothing else leaves this computer.",
-  alerts: "Desktop notifications on this computer when a new device joins, or a watched device comes or goes.",
-  places: "Where ClarityNet sends an alert when a new device joins, or a device you watch comes or goes. Add your phone with ntfy, or another app with a webhook.",
+  alerts: "Desktop notifications on this computer, for the events you choose under Tell me when.",
+  places: "Where ClarityNet sends alerts: a phone app, a chat, email or a webhook. Choose what they tell you under Tell me when.",
+  gotify: "1. In Gotify, open Apps and choose Create application.\n2. Copy its token.\n3. Type your Gotify address, like http://192.168.1.20:8080, and paste the token here.",
+  pushover: "1. Sign in at pushover.net and copy Your User Key.\n2. Choose Create an Application, name it ClarityNet, and copy its API token.\n3. Paste both here. The Pushover app on your phone shows the alerts.",
+  telegram: "1. In Telegram, open @BotFather, send /newbot and copy the token it gives.\n2. Open your new bot and send it any message.\n"
+    + "3. Open api.telegram.org/bot<token>/getUpdates in a browser and copy the number after \"chat\":{\"id\":\n4. For a group, add the bot to the group first. Its ID starts with -100.",
+  discord: "1. In Discord, open the channel's settings (the gear).\n2. Choose Integrations, then Webhooks, then New Webhook.\n3. Choose Copy Webhook URL and paste it here.",
+  slack: "1. Open api.slack.com/apps and choose Create New App, then From scratch.\n2. Open Incoming Webhooks and turn them on.\n3. Choose Add New Webhook, pick the channel, and paste the address here.",
+  teams: "1. In Teams, open the channel, choose More options (...), then Workflows.\n2. Pick the template \"Post to a channel when a webhook request is received\".\n3. Finish the steps and paste the address it shows here.",
+  email: "1. Type your mail provider's SMTP server, like smtp.gmail.com or smtp.office365.com.\n2. Choose STARTTLS (port 587) or SSL (port 465).\n"
+    + "3. User is usually your email address.\n4. Gmail and Outlook need an app password: make one in your account's security settings.",
+  emailsec: "How the connection to the mail server is kept private. STARTTLS (port 587) and SSL (port 465) encrypt it and check the server's certificate. "
+    + "None sends everything, the password too, without encryption: only for a mail server on your own network.",
+  placeprio: "How your phone shows the alert. High may sound even in quiet mode, depending on the phone.",
+  send: "All alerts: every event you chose under Tell me when. Only important: important devices offline, the internet and scan problems, for a place that should stay quiet.",
+  rules: "Each switch decides whether that event sends an alert. Device alerts come only from networks whose alerts are on.",
+  rulenew: "A device this network has never seen joins. More than 3 at once make one alert.",
+  rulewatch: "A device you watch comes online or goes away. Turn on Alert on come and go in a device's details.",
+  ruleimportant: "For devices that should always be on, like a NAS, camera or printer. Phones sleep often, so they are not good choices. "
+    + "Mark a device Important in its details and choose how long it may be offline.",
+  ruleinternet: "The internet check gets no answer twice in a row, and again when it answers. Places at home get this alert at once; "
+    + "places on the internet (like ntfy.sh) get it only when the internet is back.",
+  rulescans: "3 scans in a row fail, for example when the network is gone, and again when a scan works.",
+  ruleaddress: "A device you marked as known shows up with a new IP address. Useful for printers and servers that should keep theirs.",
+  rulesignin: "Someone signs in from a device and address that did not sign in during the last 90 days.",
+  ruleupdate: "A new ClarityNet version is out. A version that fixes a security problem always sends an alert.",
+  important: "An alert when this device is offline longer than the time you choose, and again when it is back. "
+    + "For devices that should always be on, like a NAS, camera or printer. Phones sleep often, so they are not good choices.",
   ntfy: "ntfy is a free app that shows alerts on your phone. Anyone who knows the topic name can read it, so keep the long random name.",
   ntfyprio: "How your phone shows the alert. Normal suits most people. High and Max may sound and vibrate even in quiet mode, depending on the phone.",
   webhook: "ClarityNet sends a short JSON message to this address for each alert. Add a secret to let the receiver check it came from ClarityNet.",
@@ -146,7 +173,6 @@ const TIPS = {
   tokens: "Let other programs like Home Assistant read ClarityNet without your password. Remove a token to stop that program.",
   tokenrights: "Read only: the program reads devices and events. Read and change: it can also scan, rename devices and change settings. A token can never change the password, see sign-ins or make tokens.",
   tokenhow: "For example: curl -H \"Authorization: Bearer cn_...\" http://<server>:8765/api/v1/devices. The server guide (docs/api.md) has more.",
-  signinalert: "Sends an alert when someone signs in from a device and address that did not sign in during the last 90 days.",
   forgot: "Run this on the server: claritynet --set-password. Docker: docker exec -it claritynet claritynet --set-password. Linux service: sudo claritynet --set-password. Every device is then signed out.",
   serverstop: "To stop it, use the server itself: press Ctrl+C where it runs, run claritynet --quit, or stop its Docker container or service. It saves your data first.",
   reset: "Deletes every remembered device, name, group, note and all history. Settings stay.",
@@ -182,6 +208,9 @@ let deferred = false;                  // a redraw waits while someone types in 
 let locked = false;                    // server mode: the session ended and the sign-in card covers the page
 const cfg = () => (S && S.settings) || {every: 0, notify: false};      // background scans and desktop alerts live on the scanner
 const alertsAny = () => (!!cfg().notify && !(S && S.server)) || !!(S && S.alerts && S.alerts.places.length);   // desktop notices or a place
+/* What a toast adds when an alert would reach nobody yet: there is nowhere to send it, or its rule (Tell me when) is off. */
+const alertHint = rule => !alertsAny() ? (S.server ? ". Add a place for alerts in Settings" : ". Turn on alerts in Settings")
+  : S.alerts && S.alerts.rules && S.alerts.rules[rule] === false ? ". Its alert is off in Settings" : "";
 let theme = keep.get("theme", "auto");
 let filter = "all", query = "", order = keep.get("sort", "status"), groupSel = "";
 let mixedLinks = false;                // show Wi-Fi / cable icons only when the network has both

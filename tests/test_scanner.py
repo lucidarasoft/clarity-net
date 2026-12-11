@@ -408,9 +408,9 @@ class Alerts(unittest.TestCase):
     def test_places_get_each_new_device_and_watched_ones(self):
         got = self.sent([[5, "a", "joined"], [6, "c", "left"], [7, "b", "left"]])
         self.assertEqual(got, [
-            {"event": "joined", "time": 5, "link": "http://192.168.1.20:8765/#device=a",
+            {"event": "joined", "time": 5, "link": "http://192.168.1.20:8765/#device=a", "rule": "new", "level": "normal",
              "device": {"key": "a", "name": "TV", "ip": "192.168.1.5", "mac": "a", "maker": "Sony", "kind": "tv"}},
-            {"event": "left", "time": 6, "link": "http://192.168.1.20:8765/#device=c",
+            {"event": "left", "time": 6, "link": "http://192.168.1.20:8765/#device=c", "rule": "watch", "level": "normal",
              "device": {"key": "c", "name": "Sam's phone", "ip": "192.168.1.7", "mac": "", "maker": "", "kind": "phone"}}])
 
     def test_many_new_devices_make_one_alert(self):
@@ -451,6 +451,161 @@ class Alerts(unittest.TestCase):
         self.assertEqual((missing["away"], missing["missing"], missing["responding"], missing["last_seen"]), (False, True, False, 1_000_000))
         gone = next(d for d in shots[2]["devices"] if d["key"] == "f6:1b:2c:9d:40:7e")
         self.assertEqual((gone["away"], gone["missing"]), (True, False))
+
+
+class Rules(unittest.TestCase):
+    """#42: which events send alerts (store.RULES), important devices, the internet and scan problems. Fake time: each
+    scan is run() at the time given; the alert places are a fake sender with one place."""
+
+    NAS_MAC, TV_MAC = "00:11:32:d4:90:6a", "b0:a7:37:c1:08:5d"
+
+    def setUp(self):
+        self.store = Store(None)
+        self.store.configure({"every": 300, "internet": "1.1.1.1"})
+        self.sender = mock.Mock()
+        self.sender.places.return_value = [{"id": "p1", "kind": "ntfy"}]
+        self.sweep = Scanner(store=self.store, server=True, alerts=self.sender)
+        self.sweep.addresses = ["http://192.168.1.20:8765"]
+        self.problem, self.online = None, True
+        quiet = mock.patch.object(self.sweep, "plan_checks")
+        quiet.start()
+        self.addCleanup(quiet.stop)
+
+    def scan(self, at, *macs):
+        """One scan at `at`: these devices answer (or self.problem stops it), the internet answers when self.online."""
+        def fake():
+            if self.problem:
+                raise ScanError(self.problem)
+            self.sweep.network = {"cidr": support.NET, "id": "home"}
+            self.sweep.internet = {"online": self.online, "target": "1.1.1.1", "ms": 12.0 if self.online else None}
+            return [support.raw_device(mac=mac, ip=f"192.168.1.{n + 10}", host=f"dev{n}.lan") for n, mac in enumerate(macs)]
+        before = self.sender.send.call_count
+        with mock.patch.object(self.sweep, "_scan", side_effect=fake), mock.patch.object(scanner.time, "time", return_value=at):
+            self.sweep.run()
+        return [a for call in self.sender.send.call_args_list[before:] for a in call.args[0]]
+
+    def events(self, at, *macs):
+        return [(a["event"], a["level"]) for a in self.scan(at, *macs)]
+
+    def test_important_device_offline_after_its_time_then_back_with_how_long(self):
+        t = 1_000_000
+        self.scan(t, self.NAS_MAC, self.TV_MAC)
+        self.store.update(self.NAS_MAC, {"important": 15})
+        self.assertEqual(self.events(t + 600, self.TV_MAC), [])                  # 10 minutes: not yet
+        offline = self.scan(t + 900, self.TV_MAC)
+        self.assertEqual([(a["event"], a["level"], a["rule"], a["since"], a["device"]["key"]) for a in offline],
+                         [("offline", "important", "important", t, self.NAS_MAC)])
+        self.assertEqual(offline[0]["link"], "http://192.168.1.20:8765/#device=00:11:32:d4:90:6a")
+        self.assertEqual(self.events(t + 1200, self.TV_MAC), [])                 # said once
+        back = self.scan(t + 2400, self.NAS_MAC, self.TV_MAC)
+        self.assertEqual([(a["event"], a["gone"]) for a in back], [("online", 2400)])
+
+    def test_back_within_its_time_sends_nothing(self):
+        t = 1_000_000
+        self.scan(t, self.NAS_MAC, self.TV_MAC)
+        self.store.update(self.NAS_MAC, {"important": 15})
+        self.assertEqual(self.events(t + 600, self.TV_MAC) + self.events(t + 840, self.NAS_MAC, self.TV_MAC), [])
+
+    def test_a_rule_turned_off_sends_nothing_and_no_old_news_later(self):
+        t = 1_000_000
+        self.scan(t, self.NAS_MAC)
+        self.store.update(self.NAS_MAC, {"important": 5})
+        self.store.configure({"rules": {"important": False}})
+        self.assertEqual(self.events(t + 900), [])
+        self.store.configure({"rules": {"important": True}})
+        self.assertEqual(self.events(t + 1200), [])                              # it went offline while the rule was off
+        self.assertEqual(self.events(t + 1500, self.NAS_MAC), [("online", "important")])
+
+    def test_device_rules_follow_the_network_alert_choice(self):
+        t = 1_000_000
+        self.scan(t, self.NAS_MAC)
+        self.store.update(self.NAS_MAC, {"important": 5})
+        self.store.enter("cafe", support.NET, t)                                 # a second network, so each one's choice counts
+        self.store.enter("home", support.NET, t)
+        self.store.set_networks(["home"], {"alerts": False})
+        self.assertEqual(self.events(t + 900), [])
+
+    def test_internet_down_after_two_checks_and_back(self):
+        t = 1_000_000
+        self.scan(t, self.TV_MAC)
+        self.online = False
+        self.assertEqual(self.events(t + 300, self.TV_MAC), [])
+        down = self.scan(t + 600, self.TV_MAC)
+        self.assertEqual([(a["event"], a["level"], a["since"], a["target"]) for a in down], [("internet_down", "important", t + 300, "1.1.1.1")])
+        self.assertEqual(self.events(t + 900, self.TV_MAC), [])
+        self.online = True
+        back = self.scan(t + 1200, self.TV_MAC)
+        self.assertEqual([(a["event"], a["gone"]) for a in back], [("internet_back", 900)])
+        self.online = False
+        self.scan(t + 1500, self.TV_MAC)
+        self.online = True                                                       # one miss, then an answer: nothing
+        self.assertEqual(self.events(t + 1800, self.TV_MAC), [])
+
+    def test_internet_rule_needs_the_check(self):
+        t = 1_000_000
+        self.store.configure({"internet": "off"})
+        self.online = False
+        for n in range(3):
+            self.assertEqual(self.events(t + n * 300, self.TV_MAC), [])
+
+    def test_three_failed_scans_then_scans_work_again(self):
+        t = 1_000_000
+        self.problem = "This computer isn't connected to a network."
+        self.assertEqual(self.events(t) + self.events(t + 300), [])
+        failing = self.scan(t + 600)
+        self.assertEqual([(a["event"], a["level"], a["text"]) for a in failing],
+                         [("scans_failing", "important", "This computer isn't connected to a network.")])
+        self.assertEqual(self.events(t + 900), [])
+        self.problem = None
+        self.assertEqual([(a["event"], a["gone"]) for a in self.scan(t + 1200, self.TV_MAC)], [("scans_ok", 1200)])
+
+    def test_scan_problems_are_off_by_default_on_a_desktop(self):
+        sweep = Scanner(store=self.store, alerts=self.sender)
+        with mock.patch.object(sweep, "_scan", side_effect=ScanError("No network.")), mock.patch.object(scanner, "desktop_notify"):
+            for _ in range(4):
+                sweep.run()
+        self.sender.send.assert_not_called()
+
+    def test_new_and_watch_rules(self):
+        t = 1_000_000
+        self.scan(t, self.TV_MAC)
+        self.store.configure({"rules": {"new": False}})
+        self.assertEqual(self.events(t + 60, self.TV_MAC, self.NAS_MAC), [])
+        self.store.configure({"rules": {"new": True, "address": True}})
+        self.store.update(self.TV_MAC, {"known": True})
+        moved = self.scan(t + 120, self.NAS_MAC, self.TV_MAC)                    # the TV now has the NAS's old address
+        self.assertEqual([(a["event"], a["was"], a["device"]["ip"]) for a in moved], [("address", "192.168.1.10", "192.168.1.11")])
+
+    def test_desktop_notices_follow_the_rules_too(self):
+        t, told = 1_000_000, []
+        store = Store(None)
+        store.configure({"notify": True})
+        sweep = Scanner(store=store)
+        devices = [[self.NAS_MAC, self.TV_MAC], [self.TV_MAC]]
+
+        def fake():
+            sweep.network = {"cidr": support.NET, "id": "home"}
+            return [support.raw_device(mac=mac, ip=f"192.168.1.{n + 10}", host=f"dev{n}.lan") for n, mac in enumerate(devices.pop(0))]
+        with mock.patch.object(sweep, "_scan", side_effect=fake), mock.patch.object(sweep, "plan_checks"), \
+                mock.patch.object(scanner, "desktop_notify", side_effect=lambda *a: told.append(a)):
+            with mock.patch.object(scanner.time, "time", return_value=t):
+                sweep.run()
+            store.update(self.NAS_MAC, {"important": 5})
+            with mock.patch.object(scanner.time, "time", return_value=t + 600):
+                sweep.run()
+        self.assertEqual(told[0][0], "dev0 is offline")
+        self.assertTrue(told[0][1].startswith("Not seen since "))
+
+    def test_new_version_alert(self):
+        latest = {"version": "1.2.0", "level": "normal", "reason": ""}
+        self.sweep.new_version(latest)
+        self.sender.send.assert_not_called()                                     # the rule is off by default
+        self.sweep.new_version(dict(latest, level="critical", reason="Fixes a security problem."))
+        sent = self.sender.send.call_args[0][0][0]
+        self.assertEqual((sent["event"], sent["level"], sent["rule"], sent["version"]), ("update", "important", None, "1.2.0"))
+        self.store.configure({"rules": {"update": True}})
+        self.sweep.new_version(latest)
+        self.assertEqual(self.sender.send.call_args[0][0][0]["rule"], "update")
 
 
 class Schedule(unittest.TestCase):

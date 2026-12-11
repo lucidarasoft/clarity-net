@@ -423,6 +423,7 @@ class Updater:
         self.last_view = time.monotonic()
         self.busy = None                          # set by cli: True while a scan or "Find it" runs
         self.on_install = None                    # set by cli: stops the program cleanly (the server, then main)
+        self.on_new = None                        # set by cli: told of each new version once (Scanner.new_version)
         self.switch_ready, self.shown_version = False, __version__
         self._wake, self._cancel = threading.Event(), threading.Event()
         self._install_after, self._automatic, self._told, self._alerted = False, False, "", 0.0
@@ -846,6 +847,9 @@ class Updater:
         if self._told != latest["version"]:
             self._told = latest["version"]
             say(f"Update: ClarityNet {latest['version']} is available (Settings, About and updates).")
+        if self.on_new and self.store.settings.get("update_alerted") != latest["version"]:
+            self.store.set_update(update_alerted=latest["version"])     # once per version, across restarts too
+            self.on_new(latest)
         if latest["level"] == "critical" and not (self.auto() and self.can()) and now - self._alerted >= DAY:
             self._alerted = now
             say(f"Update: ClarityNet {latest['version']} fixes a security problem. Please update.", "WARN")

@@ -13,7 +13,7 @@ from functools import partial
 
 from . import __build__, __version__
 from .actions import desktop_notify, startup_enabled
-from .alerts import GROUP_OVER, device_link
+from .alerts import GROUP_OVER, device_link, words
 from .devices import away_device, describe
 from .names import DhcpListener, NameLookups
 from .store import ALERT_FIELDS, KIND_NAMES, SAVE_EVERY, Store
@@ -30,6 +30,8 @@ CHECK_WORKERS = 32      # devices whose ports are checked at the same time (each
 DEMO_GAP = 0.35         # the demo's port checks: quicker, so the progress is easy to see
 STALE_SCANS = 3         # health: no scan for this many intervals is a problem,
 STALE_MIN = 900         # and never sooner than this (seconds)
+SCAN_FAILS = 3          # failed scans in a row before a "scans keep failing" alert
+INTERNET_FAILS = 2      # internet checks in a row with no answer before an "internet stopped answering" alert
 DOCKER_BRIDGE = ("ClarityNet runs inside Docker's own network and can't see your devices. "
                  "Start it with --network host (in compose.yaml: network_mode: host).")
 
@@ -105,6 +107,7 @@ class Scanner:
         self.paused = False                                       # an update is about to restart the program: no new scans
         self.idle = threading.Event()                             # set while no scan runs
         self.idle.set()
+        self.failing = {"scans": [0, 0.0, False], "internet": [0, 0.0, False]}   # in a row, since, alert sent
 
     def listen(self):
         """Hear the names devices give themselves as they join (not in the demo)."""
@@ -190,7 +193,8 @@ class Scanner:
                 fresh = self.store.seen(found, now, self.network.get("id", ""), self.network.get("cidr", ""))
                 self._known_ports(found)
                 self.devices = found
-                self._alert(fresh)
+                self._alert(fresh, self.store.important({d["mac"] or d["ip"] for d in found}, now), now)
+            self._alert_health(error, found is not None, now)
             self.error, self.finished, self.progress = error, now, 1.0
             self._done_at = time.monotonic()
             self.scans += 1
@@ -258,24 +262,22 @@ class Scanner:
             with self.lock:
                 self.checking.pop(key, None)
 
-    def _alert(self, fresh):
-        """Alerts for new devices and for devices someone chose to watch (at most 3 of those a scan): desktop notices
-        ("This computer", desktop mode with Desktop alerts on) and every alert place. Never in the demo, and only from
-        a network whose alerts are on."""
+    def _alert(self, fresh, important=(), now=0.0):
+        """Alerts about devices, each only while its rule is on (store.RULES), never in the demo, and only from a network
+        whose alerts are on: new devices, devices someone watches (at most 3 a scan), known devices with a new address,
+        and important devices offline longer than their time or back (store.important, `now` the scan's time)."""
         if self.demo or not self.store.alerts_on():
             return
+        rule = partial(self.store.rule, server=self.server)
+        joined = [(e[0], e[1]) for e in fresh if e[2] == "joined"] if rule("new") else []
+        watched = [e for e in fresh if e[2] in ("back", "left") and self.store.get(e[1]).get("watch")][:3] if rule("watch") else []
         desktop = not self.server and self.store.settings.get("notify")
-        places = bool(self.alerts and self.alerts.places())
-        joined = [(at, key) for at, key, what in fresh if what == "joined"]
-        watched = [e for e in fresh if e[2] in ("back", "left") and self.store.get(e[1]).get("watch")][:3]
         if desktop and joined:
             names = [self.store.name(key) for _, key in joined]
             desktop_notify("New device on your network" if len(names) == 1 else f"{len(names)} new devices on your network",
                            ", ".join(names))
         for _, key, what in watched if desktop else ():
             desktop_notify(f"{self.store.name(key)} {'came online' if what == 'back' else 'went away'}", "ClarityNet")
-        if not places:
-            return
         base = self.link_base()
         if len(joined) > GROUP_OVER:
             group = [self._alert_device(key) for _, key in joined]
@@ -283,7 +285,73 @@ class Scanner:
         else:
             sent = [{"event": "joined", "time": at, "device": self._alert_device(key), "link": device_link(base, key)} for at, key in joined]
         sent += [{"event": what, "time": at, "device": self._alert_device(key), "link": device_link(base, key)} for at, key, what in watched]
-        self.alerts.send(sent)
+        for alert in sent:
+            alert.update(rule="new" if alert["event"] == "joined" else "watch", level="normal")
+        more = [{"event": "address", "time": e[0], "device": self._alert_device(e[1]), "was": e[3], "link": device_link(base, e[1]),
+                 "rule": "address", "level": "normal"} for e in fresh if e[2] == "address"] if rule("address") else []
+        more += [{"event": what, "time": now, "since": at, **({"gone": round(now - at)} if what == "online" else {}),
+                  "device": self._alert_device(key), "link": device_link(base, key), "rule": "important", "level": "important"}
+                 for key, what, at in important] if rule("important") else []
+        self._send(sent, more)
+
+    def _alert_health(self, error, scanned, now):
+        """Scans that keep failing (SCAN_FAILS in a row) and the internet check not answering (INTERNET_FAILS checks in
+        a row, only while it is on), each said once, then once more when it works again. Counted always, so turning a
+        rule on later sends no old news; sent only while the rule is on, never in the demo."""
+        alerts, scans, net = [], self.failing["scans"], self.failing["internet"]
+        if self._streak(scans, bool(error), SCAN_FAILS, now):
+            alerts.append({"event": "scans_failing", "time": now, "text": error, "rule": "scans"})
+        elif not error:
+            if scans[2]:
+                alerts.append({"event": "scans_ok", "time": now, "gone": round(now - scans[1]), "rule": "scans"})
+            scans[:] = [0, 0.0, False]
+        if not self.store.settings["internet"]:
+            net[:] = [0, 0.0, False]              # the check is off: nothing to say about it
+        elif scanned and self.internet["target"]:
+            missed = self.internet["ms"] is None
+            if self._streak(net, missed, INTERNET_FAILS, now):
+                alerts.append({"event": "internet_down", "time": now, "since": net[1], "target": self.internet["target"], "rule": "internet"})
+            elif not missed:
+                if net[2]:
+                    alerts.append({"event": "internet_back", "time": now, "gone": round(now - net[1]), "rule": "internet"})
+                net[:] = [0, 0.0, False]
+        if self.demo:
+            return
+        base = self.link_base()
+        for alert in alerts:
+            alert.update(device=None, link=base, level="important")
+        self._send([], [a for a in alerts if self.store.rule(a["rule"], self.server)])
+
+    @staticmethod
+    def _streak(state, bad, limit, now):
+        """Count one more check in a streak [in a row, since, said]: True when it has just reached `limit`."""
+        if not bad:
+            return False
+        state[0] += 1
+        state[1] = state[1] or now
+        if state[0] >= limit and not state[2]:
+            state[2] = True
+            return True
+        return False
+
+    def new_version(self, latest):
+        """The updater found a new version (once each): an alert when the "update" rule is on, and always for a
+        security fix. To the alert places only (the updater gives the desktop its own notice)."""
+        critical = latest["level"] == "critical"
+        if self.demo or not (critical or self.store.rule("update", self.server)) or not self.alerts:
+            return
+        self.alerts.send([{"event": "update", "time": time.time(), "device": None, "version": latest["version"],
+                           "reason": latest.get("reason", ""), "link": self.link_base(),
+                           "level": "important" if critical else "normal", "rule": None if critical else "update"}])
+
+    def _send(self, noticed, alerts):
+        """Hand alerts to the alert places, and `alerts` also to this computer's desktop (desktop mode, Desktop alerts
+        on); `noticed` ones (joining and watching) had their own desktop notice already."""
+        if not self.server and self.store.settings.get("notify"):
+            for alert in alerts:
+                desktop_notify(*words(alert))
+        if self.alerts and (noticed or alerts):
+            self.alerts.send(noticed + alerts)
 
     def _alert_device(self, key):
         """What an alert tells about one device, as the page names it."""
@@ -354,7 +422,7 @@ class Scanner:
                 "networks": store.networks_list(), "viewing": viewing, "watched": store.watched(viewing),
                 "settings": {k: v for k, v in store.settings.items() if k not in ALERT_FIELDS}, "platform": SYSTEM,
                 "alerts": {"places": self.alerts.state() if self.alerts else [], "link": store.settings["alert_link"],
-                           "auto": "" if store.settings["alert_link"] else self.link_base()},
+                           "auto": "" if store.settings["alert_link"] else self.link_base(), "rules": store.rules(self.server)},
                 "startup": None if self.demo or self.server else startup_enabled(), "data": store.facts(),
                 "version": self.updater.shown_version if self.updater else __version__,
                 "build": __build__,                                   # saved reports record which build made them

@@ -169,6 +169,18 @@ class Api(unittest.TestCase):
         status, state = self.client.post("/api/clear", {"what": "history"})
         self.assertEqual((status, state["data"]["answers"]), (200, 0))
 
+    def test_alert_rules_and_important_devices(self):
+        """#42: /api/settings takes rules, /api/device takes "important"; the page gets both."""
+        status, state = self.client.post("/api/settings", {"rules": {"address": True, "new": False}})
+        self.assertEqual((status, state["alerts"]["rules"]["address"], state["alerts"]["rules"]["new"], state["alerts"]["rules"]["watch"]),
+                         (200, True, False, True))
+        for bad in ({"rules": {"address": "yes"}}, {"rules": {"bogus": True}}, {"rules": []}):
+            self.assertEqual(self.client.post("/api/settings", bad), (400, {"error": "That setting could not be read."}))
+        status, state = self.client.post("/api/device", {"key": NAS, "important": 15})
+        self.assertEqual((status, next(d for d in state["devices"] if d["key"] == NAS)["important"]), (200, 15))
+        status, state = self.client.post("/api/device", {"key": NAS, "important": 0})
+        self.assertEqual(next(d for d in state["devices"] if d["key"] == NAS)["important"], 0)
+
     def test_internet_check_setting(self):
         with mock.patch.object(self.scanner, "start") as start:
             status, state = self.client.post("/api/settings", {"internet": "1.1.1.1"})
@@ -864,7 +876,7 @@ class SecurityActivity(Signed):
         self.scanner.alerts = mock.Mock()
         self.login(self.PHONE)
         self.scanner.alerts.send.assert_not_called()                             # off by default
-        self.scanner.store.configure({"signin_alert": True})
+        self.scanner.store.configure({"rules": {"signin": True}})
         self.login("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1")
         sent = self.scanner.alerts.send.call_args[0][0]
         self.assertEqual((sent[0]["event"], sent[0]["signin"]), ("signin", {"device": "Safari on iPhone", "address": "127.0.0.1"}))
@@ -946,7 +958,7 @@ class AccessTokens(Signed):
         """docs/api.md promises these names; a change here is a change of the API."""
         read = self.make(self.signed_in())["token"]
         device = json.loads(self.bearer(read)[2])["devices"][0]
-        self.assertEqual(set(device), {"key", "name", "kind", "ip", "mac", "maker", "online", "last_seen", "known", "watched"})
+        self.assertEqual(set(device), {"key", "name", "kind", "ip", "mac", "maker", "online", "last_seen", "known", "watched", "important"})
         self.assertEqual((device["ip"], device["name"], device["online"]), ("192.168.1.50", "Living-Room-TV", True))
         self.scanner.store.events = [(100.0, NAS, "joined"), (200.0, NAS, "left"), (300.0, NAS, "back")]
         status, _, raw = self.bearer(read, "GET", "/api/v1/events?since=150")
@@ -1304,7 +1316,9 @@ class Updates(unittest.TestCase):
         self.assertEqual(state["update"]["latest"]["version"], "1.2.0")
         status, _, report = self.client.call("GET", "/api/export")
         self.assertEqual(status, 200)
-        self.assertNotIn(b'"update"', report)
+        baked = json.loads(re.search(rb"const SNAPSHOT = (.*?);     //", report).group(1))
+        self.assertNotIn("update", baked)
+        self.assertEqual(baked["version"], state["version"])
 
     def test_a_page_asking_for_the_state_counts_as_someone_looking(self):
         self.updater.last_view = 0

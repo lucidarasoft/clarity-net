@@ -18,6 +18,7 @@ function detailHTML(d) {
     d.group ? `<span class="pill">${esc(d.group)}</span>` : "",
     d.self || d.gateway ? "" : `<span class="pill${d.known ? "" : " warn"}">${d.known ? I.check + "Known" : "Unknown"}</span>`,
     d.watch ? `<span class="pill">${I.bellSm}Watching</span>` : "",
+    d.important ? `<span class="pill">${I.flag}Important</span>` : "",
   ].join("");
   const p = pings.get(d.key);
   const ports = new Set(d.self || d.away ? [] : (d.services || []).map(svc => svc.port));   // what a scan found it listening on
@@ -83,7 +84,8 @@ function detailHTML(d) {
       </select></label>`}
       <label class="fld"><span>Group${info("group")}</span><input class="grp" list="groups" maxlength="30" autocomplete="off" value="${esc(d.group)}" placeholder="For example: Living room"></label>
       <label class="fld"><span>Note${info("note")}</span><textarea class="note" maxlength="500" rows="2" placeholder="For example: Dad's work laptop">${esc(d.note)}</textarea></label>
-      <div class="toggles">${d.self || d.gateway ? "" : toggleRow("Known", "known", d.known, "known")}${d.self ? "" : toggleRow("Alert on come and go", "watch", d.watch, "watch")}</div>
+      <div class="toggles">${d.self || d.gateway ? "" : toggleRow("Known", "known", d.known, "known")}${d.self ? "" : toggleRow("Alert on come and go", "watch", d.watch, "watch")
+        + toggleRow("Important", "important", !!d.important, "important") + (d.important ? importantTime(d) : "")}</div>
       ${d.self ? "" : `<button class="link danger" type="button" data-act="clear-device">Clear this device's history</button>`}
     </section>`;
   } else if (d.note) {
@@ -99,6 +101,12 @@ function detailHTML(d) {
     <section class="card ${pair}" ${at()}><h4>Identity</h4>${identity}</section>
     <section class="card ${pair}" ${at()}><h4>Activity</h4>${activity}</section>
     ${settings}${presence}${trend}</div>`;
+}
+
+/* An important device: how long it may be offline before an alert (5, 15 or 60 minutes). */
+function importantTime(d) {
+  return `<div class="imp-time"><span>Alert if offline for</span><div class="seg" role="group" aria-label="Alert if offline for">${[5, 15, 60].map(m =>
+    `<button type="button" data-act="important-time" data-min="${m}" aria-pressed="${d.important === m}">${m} min</button>`).join("")}</div></div>`;
 }
 
 /* When the device was connected: the last 24 hours as a strip, and the last 7 days as bars. */

@@ -75,7 +75,7 @@ def describe(device, rec=None):
                 link=link_user or link_auto, link_auto=link_auto, link_user=link_user,
                 name=name, named=bool(label or host), known=known, new=bool(rec.get("new")) and not known,
                 joined=bool(device.get("joined")), away=bool(device.get("away")), missing=bool(device.get("missing")),
-                note=rec.get("note", ""), watch=bool(rec.get("watch")), group=rec.get("group", ""),
+                note=rec.get("note", ""), watch=bool(rec.get("watch")), important=rec.get("important", 0), group=rec.get("group", ""),
                 sessions=rec.get("sessions", []),
                 first_seen=rec.get("first_seen"), last_seen=rec.get("last_seen"), history=rec.get("history", []),
                 system=rec.get("os") or system_guess(device.get("ttl", 0)), system_said=bool(rec.get("os")),
