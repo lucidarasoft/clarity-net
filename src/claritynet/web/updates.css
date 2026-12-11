@@ -4,6 +4,7 @@
 .u-row{display:grid;grid-template-columns:32px minmax(0,1fr);align-items:center;gap:8px 12px;padding:11px 12px 12px 14px;border-top:1px solid color-mix(in srgb,var(--line) 80%,transparent)}
 .u-row.side{grid-template-columns:32px minmax(0,1fr) auto}           /* one small button at the end of the row */
 .u-row.side .u-acts{grid-column:3;grid-row:1}
+.u-row:has(.u-cmd) .u-ico{align-self:start}          /* a command or two below: the icon stays by the title */
 /* the automatic updates switch: the last row of the card */
 .ab-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:9px 12px 10px 14px;border-top:1px solid color-mix(in srgb,var(--line) 80%,transparent)}
 .ab-row b{display:flex;align-items:center;font-weight:500;font-size:14px}
@@ -41,6 +42,7 @@
 .u-cmd{display:flex;align-items:center;gap:6px;margin-top:8px;padding:4px 4px 4px 10px;border-radius:8px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line)}
 .u-cmd code{flex:1;min-width:0;font:500 12.5px/1.5 ui-monospace,"Cascadia Mono",Consolas,monospace;overflow-wrap:anywhere}
 .u-cmd .copy{width:30px;height:30px;opacity:1}
+.u-txt .u-also{margin-top:10px}                         /* Docker: the line before the docker run command */
 /* the notice on the main page (the "Keep watching" place): the buttons go under the words */
 .watch-offer.u-note{display:grid;grid-template-columns:36px minmax(0,1fr);row-gap:8px;padding:12px}
 .watch-offer.u-note .u-acts,.watch-offer.u-note .drop,.watch-offer.u-note .menu{flex:none}

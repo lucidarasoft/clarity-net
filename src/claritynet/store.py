@@ -34,7 +34,8 @@ UPDATE_FIELDS = {"update_checked": 0,             # what the updater remembers (
                  "update_tries": None,            # automatic installs tried {"version", "count"},
                  "update_slot": None,             # this copy's place in a staged rollout (seconds, see update.policy),
                  "updated_to": "",                # the version just installed, until the page has shown it,
-                 "update_alerted": ""}            # and the newest version an alert was considered for (once each)
+                 "update_alerted": "",            # the newest version an alert was considered for (once each),
+                 "update_result": 0}              # and the Linux service's helper result already shown (its time)
 ALERT_FIELDS = ("places",                         # alert places (alerts.py), without their secrets (secrets.json),
                 "alert_link")                     # and the dashboard address alerts link to ("": the first one it prints)
 RULES = {"new": True,                             # what sends an alert, and whether it starts on: a new device joins,
@@ -375,7 +376,7 @@ class Store:
         except ValueError:                        # a hand-edited file: the check stays off
             self.settings["internet"] = ""
         for name, kind in (("update_later", dict), ("update_tries", dict), ("updated_to", str), ("update_alerted", str),
-                           ("update_checked", (int, float)), ("update_slot", int)):
+                           ("update_checked", (int, float)), ("update_slot", int), ("update_result", (int, float))):
             if not isinstance(self.settings[name], kind):                 # a hand-edited file: forget it
                 self.settings[name] = UPDATE_FIELDS[name]
         self.settings["updates"] = self.settings["updates"] is not False

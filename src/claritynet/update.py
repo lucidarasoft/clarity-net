@@ -6,8 +6,9 @@ the install, with the person's data kept.
 
 Every release carries claritynet-update.json (version, notes, level, and each file's size and SHA-256) and its
 Ed25519 signature (tools/sign_update.py). Nothing is trusted before the signature checks with a key in KEYS.
-Installers, the one file (.pyz) and pip installs update themselves; Docker, pipx with uv, uv tools and system
-Pythons only show the command that updates them; a source checkout never checks."""
+Installers, the one file (.pyz) and pip installs update themselves; the Linux service asks a root helper
+(service_update); Docker, pipx with uv, uv tools and system Pythons only show the command that updates them; Home
+Assistant updates its add-on itself; a source checkout never checks. Server mode installs at night (policy)."""
 
 import base64
 import binascii
@@ -20,6 +21,7 @@ import shutil
 import site
 import socket
 import ssl
+import stat
 import subprocess
 import sys
 import sysconfig
@@ -33,7 +35,7 @@ from importlib import util
 from pathlib import Path
 
 from . import __version__
-from .actions import desktop_notify, program, start_command
+from .actions import SERVICE_CACHE, SERVICE_DATA, UPDATE_REQUEST, desktop_notify, program, start_command
 from .ed25519 import verify
 from .log import say
 from .system import NO_WINDOW, SYSTEM, ScanError, limited, run
@@ -43,6 +45,10 @@ try:
     from importlib import metadata
 except ImportError:                               # not before Python 3.8
     metadata = None
+try:
+    import fcntl                                  # the service's update helper takes a lock (Linux)
+except ImportError:                               # Windows
+    fcntl = None
 
 SOURCE = "https://github.com/lucidarasoft/clarity-net/releases"
 KEYS = {                                          # key id (first 16 hex of the key's SHA-256) -> public key
@@ -68,6 +74,13 @@ LEVELS = ("normal", "important", "critical")
 LATER = {"1h": HOUR, "tomorrow": DAY, "skip": 0}
 LATER_FOR = {"normal": ("1h", "tomorrow", "skip"), "important": ("1h", "tomorrow"), "critical": ("1h",)}
 FILE_FOR = {"installer-user": "installer", "installer-all": "installer", "pyz": "pyz", "pip": "wheel"}
+NIGHT = (2, 5)                                    # server mode installs from 2 to 5 am, server time (critical: any time)
+SYSTEM_WAIT = 15 * 60                             # the service's update helper answers within this, or the page says so
+STARTED = 20                                      # seconds after a restart: a new version that can't start has failed by then
+RESULT = Path(SERVICE_CACHE) / "result.json"      # what the service's update helper did last (it writes, the service reads)
+MAX_STORE = 32 * 1024 * 1024                      # the service's devices.json is read up to this (it stays far smaller)
+DOCKER = ("docker compose pull && docker compose up -d", "docker pull ghcr.io/lucidarasoft/claritynet:1")
+DOCKER_RUN = "Using docker run? Pull the image, then start the container again."
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{7C5B2A3E-1D4F-4B8A-9E61-3F2C8D0A5B17}_is1"
 VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 FILE_NAME = re.compile(r"[\w.+-]{1,120}")
@@ -208,10 +221,12 @@ def level_for(manifest, version):
     return max(found, key=lambda pair: LEVELS.index(pair[0]))
 
 
-def policy(*, auto, can, level, age, downloaded, limited_now, admin, busy, view_age, ready_age, later_until, now, tries, slot=0):
+def policy(*, auto, can, level, age, downloaded, limited_now, admin, busy, view_age, ready_age, later_until, now, tries,
+           slot=0, night=False, hour=0):
     """What automatic updates do now: "idle", "download", "wait" (for a calm moment), "install" or "countdown".
     age: seconds since the newest release; view_age: since a page last asked for the state; ready_age: since the
-    download; slot: this copy's own extra wait (0 to a day, see Updater.slot).
+    download; slot: this copy's own extra wait (0 to a day, see Updater.slot); night: server mode, which installs only
+    from 2 to 5 am (`hour`, server time), when nobody watches, except a critical release.
     A normal release waits a day, then this copy's slot: installs spread over the second day (a staged rollout, like
     browsers and app stores do), so a bad release can be pulled before most copies get it. A fix released meanwhile
     is the newest release, so the wait starts again for it and the bad one is skipped; never an older version.
@@ -224,11 +239,22 @@ def policy(*, auto, can, level, age, downloaded, limited_now, admin, busy, view_
         return "idle" if limited_now else "download"
     if admin:                                    # Windows asks for administrator approval: the person clicks
         return "idle"
-    if busy:
+    if busy or night and level != "critical" and not NIGHT[0] <= hour < NIGHT[1]:
         return "wait"
     if view_age >= CALM:
         return "install"
     return "countdown" if ready_age >= WAIT[level] else "wait"
+
+
+def later_until(later, latest):
+    """Until when a "Later" choice (settings "update_later") quiets the newest release `latest` (0 when none; a skipped
+    normal version: forever)."""
+    if not latest or not isinstance(later, dict) or later.get("version") != latest["version"]:
+        return 0
+    if later.get("skip") and latest["level"] == "normal":
+        return float("inf")
+    until = later.get("until", 0)
+    return until if isinstance(until, (int, float)) else 0
 
 
 def installed_for(folder):
@@ -261,21 +287,25 @@ def _editable():
         return False
 
 
-def _way(name, command="", tool=""):
-    return {"how": name, "command": command, "tool": tool}
+def _way(name, command="", tool="", also=""):
+    return {"how": name, "command": command, "tool": tool, "also": also}
 
 
 def how():
-    """How this copy was installed, so how it updates: {"how", "command", "tool"}. "how" is installer-user,
-    installer-all, pyz or pip (it updates itself), folder (download it again), managed (run `command`, from
-    `tool`), docker, home-assistant, or source (no checks)."""
+    """How this copy was installed, so how it updates: {"how", "command", "tool", "also"}. "how" is installer-user,
+    installer-all, pyz or pip (it updates itself), systemd (the Linux service: its root helper installs), folder
+    (download it again), managed (run `command`, from `tool`), docker (`command`, or `also` with docker run),
+    home-assistant (no checks: it updates the add-on), or source (no checks). CLARITYNET_INSTALL is set by the
+    Docker image, the Home Assistant add-on and the service's unit."""
     env = os.environ.get("CLARITYNET_INSTALL", "").strip().lower()
     if env == "docker":
-        return _way("docker", "docker compose pull && docker compose up -d", "Docker")
+        return _way("docker", DOCKER[0], "Docker", DOCKER[1])
     if env == "home-assistant":
         return _way("home-assistant", "", "Home Assistant")
     if not version_tuple(__version__):
         return _way("source")
+    if env == "systemd":
+        return _way("systemd", "", "systemd")
     kind, path = program()
     if kind == "frozen":
         mode = installed_for(path.parent)
@@ -296,6 +326,25 @@ def how():
     if not has_pip or not os.access(path.parent, os.W_OK):
         return _way("managed", "pip install -U claritynet", "Python")
     return _way("pip")
+
+
+def file_kind(way):
+    """The file of a release this way installs: installer, pyz or wheel ("" for none). The Linux service takes the
+    one it was set up with: the .pyz in /opt/claritynet/, else the wheel (pipx --global)."""
+    if way == "systemd":
+        return "pyz" if program()[0] == "pyz" else "wheel"
+    return FILE_FOR.get(way, "")
+
+
+def read_result():
+    """What the service's update helper did last (RESULT): {"time", "from", "to", "ok", "text", "request"}, or {}."""
+    try:
+        if RESULT.stat().st_size > MAX_MANIFEST:
+            return {}
+        result = json.loads(RESULT.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return result if isinstance(result, dict) and isinstance(result.get("time"), (int, float)) else {}
 
 
 def self_test():
@@ -408,14 +457,140 @@ def switch_plan(way, file, argv, here=None, restart=True):
     return plan
 
 
+def service_settings(path=None):
+    """The service's own choices a night run needs (automatic updates, rollout slot, Later), read only: the file
+    belongs to the service's user, so no link is followed, nothing waits on a pipe, and nothing is written."""
+    path = path or os.path.join(SERVICE_DATA, "devices.json")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        with os.fdopen(os.open(path, flags), "rb") as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                return {}
+            settings = json.loads(file.read(MAX_STORE).decode("utf-8")).get("settings")
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return {}
+    return settings if isinstance(settings, dict) else {}
+
+
+def write_result(**fields):
+    """Note what the helper did (RESULT) for the service to read: a temp file in the helper's own folder, then a rename."""
+    temp = RESULT.with_name(RESULT.name + ".tmp")
+    temp.write_text(json.dumps({"time": round(time.time()), "from": __version__, **fields}), encoding="utf-8")
+    os.chmod(temp, 0o644)
+    os.replace(temp, RESULT)
+
+
+def service_update(asked=False):
+    """claritynet --update --service-update: the Linux service's update helper, run as root by systemd when the
+    service writes UPDATE_REQUEST (claritynet-update.path) and every night (the timer), with SERVICE_CACHE as its data
+    folder. It trusts nothing the service wrote: it checks and downloads into its own folder, verifies the signature
+    and SHA-256, tests the new version, swaps it in (the .pyz, or pipx --global) and restarts the service. A night run
+    with no new request installs only when automatic updates are on and the release is due (policy). `asked`:
+    sudo claritynet --update, an install now. Writes RESULT. Exit code."""
+    if fcntl is None:
+        return 1
+    cache_dir().chmod(0o755)                      # the service reads RESULT here
+    with open(cache_dir() / "lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:                           # a request while an update runs: that one checks anyway
+            say("Update: another update runs.")
+            return 0
+        return _service_update(asked)
+
+
+def _service_update(asked):
+    from .store import Store, store_file
+    try:
+        request = os.lstat(UPDATE_REQUEST).st_mtime
+    except OSError:
+        request = 0
+    handled = read_result().get("request")      # the request the helper answered last
+    asked = asked or request > (handled if isinstance(handled, (int, float)) else 0)
+    store = Store(store_file()).load()            # the helper's own, in SERVICE_CACHE: never the service's file
+    updater, (kind, path) = Updater(store, server=True), program()
+    updater.way, updater.kind = _way("pyz" if kind == "pyz" else "pip"), file_kind("systemd")
+    if not updater.check(manual=True):
+        write_result(ok=False, request=request, to="", text=updater.problem["text"] if updater.problem else "Couldn't check for updates.")
+        return 1
+    latest = updater.latest()
+    if not latest or not updater.entry():
+        say(f"Update: ClarityNet {__version__} is the latest version." if not latest else "Update: this release has no file for this install.")
+        write_result(ok=latest is None, request=request, to=__version__, text="" if not latest else "This release has no file for this install.")
+        return 0 if not latest else 1
+    if not asked:
+        settings, now, tries = service_settings(), time.time(), store.settings.get("update_tries") or {}
+        slot = settings.get("update_slot")
+        decision = policy(auto=settings.get("updates") is not False, can=True, level=latest["level"], age=now - latest["published"],
+                          downloaded=True, limited_now=False, admin=False, busy=False, view_age=CALM, ready_age=0,
+                          later_until=later_until(settings.get("update_later"), latest), now=now,
+                          tries=tries.get("count", 0) if tries.get("version") == latest["version"] else 0,
+                          slot=slot if isinstance(slot, int) else DAY, night=True, hour=time.localtime(now).tm_hour)
+        if decision != "install":
+            say(f"Update: ClarityNet {latest['version']} is available; it installs when it's due (automatic updates on, at night).")
+            return 0
+    backup = cache_dir() / "claritynet-before.pyz"
+    try:
+        updater.install(updater.download(), automatic=not asked)      # the start-up test, before anything changes
+        if kind == "pyz":
+            shutil.copyfile(path, backup)
+            new = path.with_name(path.name + ".new")
+            shutil.copyfile(updater.file, new)
+            os.chmod(new, 0o644)
+            os.replace(new, path)
+        else:
+            pipx = shutil.which("pipx")
+            if not pipx:
+                raise UpdateError("failed", "pipx isn't installed, so the update can't be installed. Install pipx, or use "
+                                  "claritynet.pyz in /opt/claritynet/.")
+            code, output = run([pipx, "install", "--global", "--force", str(updater.file)], timeout=600)
+            if code != 0:
+                raise UpdateError("failed", "pipx couldn't install the update. Nothing was changed.", output[-2000:])
+    except UpdateError as problem:
+        say(f"Update failed: {problem.text} {problem.details}".strip(), "WARN")
+        write_result(ok=False, request=request, to=latest["version"], text=problem.text)
+        return 1
+    except OSError as problem:
+        say(f"Update failed: {problem}", "WARN")
+        write_result(ok=False, request=request, to=latest["version"], text="The new version couldn't be put in place. Nothing was changed.")
+        return 1
+    write_result(ok=True, request=request, to=latest["version"], text="")      # before the restart: the new version reads it
+    ok, text = restart_service(backup if kind == "pyz" else None, latest["version"])
+    if not ok:
+        write_result(ok=False, request=request, to=latest["version"], text=text)
+    say(f"Update: {text}" if text else f"Update: now ClarityNet {latest['version']}.", "INFO" if ok else "WARN")
+    return 0 if ok else 1
+
+
+def restart_service(backup, version):
+    """Start the service on the new version, and check that it stays up (STARTED seconds, no automatic restart). If it
+    doesn't, the .pyz from before goes back. (ok, text for the page)."""
+    run(["systemctl", "restart", "claritynet"], timeout=90)
+    time.sleep(STARTED)                           # one wait, not a polling loop: a crash shows by then
+    _, shown = run(["systemctl", "show", "claritynet", "-p", "ActiveState", "-p", "NRestarts"])
+    facts = dict(line.split("=", 1) for line in shown.splitlines() if "=" in line)
+    if facts.get("ActiveState") == "active" and facts.get("NRestarts", "0") == "0":
+        return True, ""
+    if backup:
+        path = program()[1]
+        shutil.copyfile(backup, path.with_name(path.name + ".new"))      # next to it, so the swap is one rename
+        os.replace(path.with_name(path.name + ".new"), path)
+        run(["systemctl", "restart", "claritynet"], timeout=90)
+        return False, f"ClarityNet {version} didn't start, so the version from before is back."
+    return False, (f"ClarityNet {version} didn't start. Install the version from before with: "
+                   f"sudo pipx install --global --force claritynet=={__version__}")
+
+
 class Updater:
     """Checks, downloads and installs updates for this copy. The page reads state() and acts through act(); the
     thread from start() checks once a day and, with automatic updates on, installs at a calm moment.
-    `checks`: False with --no-update-check; `locked`: True/False when CLARITYNET_UPDATES decided for this run."""
+    `checks`: False with --no-update-check; `locked`: True/False when CLARITYNET_UPDATES decided for this run;
+    `server`: server mode (installs at night)."""
 
-    def __init__(self, store, checks=True, locked=None, demo=False):
-        self.store, self.checks, self.locked, self.demo = store, checks, locked, demo
+    def __init__(self, store, checks=True, locked=None, demo=False, server=False):
+        self.store, self.checks, self.locked, self.demo, self.server = store, checks, locked, demo, server
         self.way = _way("demo") if demo else how()
+        self.kind = "pyz" if demo else file_kind(self.way["how"])      # the release file this copy needs
         self.lock, self._checking = threading.RLock(), threading.Lock()
         self.status, self.problem, self.progress = "idle", None, None    # problem: {"kind", "text", "details"}
         self.manifest, self.file, self.ready_at = None, None, None
@@ -425,6 +600,7 @@ class Updater:
         self.on_install = None                    # set by cli: stops the program cleanly (the server, then main)
         self.on_new = None                        # set by cli: told of each new version once (Scanner.new_version)
         self.switch_ready, self.shown_version = False, __version__
+        self.asked_at = None                      # the Linux service: when it asked the system's helper to install
         self._wake, self._cancel = threading.Event(), threading.Event()
         self._install_after, self._automatic, self._told, self._alerted = False, False, "", 0.0
         if demo:
@@ -441,8 +617,7 @@ class Updater:
     def entry(self):
         """The file this copy needs from the newest release, or None."""
         m = self.manifest
-        kind = "pyz" if self.demo else FILE_FOR.get(self.way["how"], "")
-        return m["files"].get(kind) if m else None
+        return m["files"].get(self.kind) if m else None
 
     def latest(self):
         """The newest release when it is newer than this copy (with its level for this copy), else None."""
@@ -470,19 +645,19 @@ class Updater:
         return choice if choice is not None else self.system_limited[0] is True
 
     def can(self):
-        return self.way["how"] in (*FILE_FOR, "demo") and self.entry() is not None
+        """This copy can install the newest release itself (or, the Linux service, have the system do it). Not an
+        all-users Windows install in server mode: it may run with nobody signed in to approve the installer."""
+        if self.server and self.way["how"] == "installer-all":
+            return False
+        return self.way["how"] in (*FILE_FOR, "systemd", "demo") and self.entry() is not None
 
     def downloaded(self):
+        if self.way["how"] == "systemd":          # nothing to download here: the system's helper does it
+            return True
         return self.file is not None and self.file.is_file() if not self.demo else self.file is not None
 
     def later_until(self, latest):
-        """Until when a "Later" choice quiets this version (0 when none; skipped normal versions: forever)."""
-        later = self.store.settings.get("update_later") or {}
-        if not latest or later.get("version") != latest["version"]:
-            return 0
-        if later.get("skip") and latest["level"] == "normal":
-            return float("inf")
-        return later.get("until", 0)
+        return later_until(self.store.settings.get("update_later"), latest)
 
     def notice(self, latest):
         """The one notice the main page shows about updates, or None."""
@@ -506,9 +681,10 @@ class Updater:
         with self.lock:
             latest, settings = self.latest(), self.store.settings
             notes = self.manifest["notes"] if self.manifest and settings.get("updated_to") == self.manifest["version"] else []
-            return {"how": self.way["how"], "command": self.way["command"], "tool": self.way["tool"], "can": self.can(),
-                    "admin": self.way["how"] == "installer-all", "auto": self.auto(), "locked": self.locked is not None,
-                    "checks": self.checks, "checked": settings.get("update_checked", 0), "status": self.status,
+            return {"how": self.way["how"], "command": self.way["command"], "tool": self.way["tool"], "also": self.way["also"],
+                    "can": self.can(), "admin": self.way["how"] == "installer-all", "auto": self.auto(), "locked": self.locked is not None,
+                    "server": self.server, "checks": self.checks and self.way["how"] != "home-assistant",
+                    "checked": settings.get("update_checked", 0), "status": self.status,
                     "problem": self.problem, "progress": self.progress, "latest": latest, "ready": self.downloaded(),
                     "limited": self.limited_now(), "system_limited": list(self.system_limited), "later": settings.get("update_later"), "notice": self.notice(latest),
                     "countdown": self.countdown_at, "updated": settings.get("updated_to", ""), "notes": notes}
@@ -552,6 +728,8 @@ class Updater:
         """Ask GitHub for the newest release. True when it answered (or has no update file yet)."""
         if self.demo:
             time.sleep(0.8)
+            return True
+        if self.way["how"] == "home-assistant":   # Home Assistant updates the add-on
             return True
         with self._checking:
             try:
@@ -615,6 +793,10 @@ class Updater:
         with self.lock:
             self._install_after = self._install_after or install
             if self.status in ("downloading", "verifying", "installing"):
+                return
+            if self.way["how"] == "systemd":      # the service downloads nothing: the system's helper does it all
+                self.status, self.problem, self._install_after = "verifying", None, False
+                threading.Thread(target=self._install_now, args=(False,), daemon=True).start()
                 return
             self.status, self.problem, self._automatic = "downloading", None, False
             self._cancel.clear()
@@ -697,6 +879,8 @@ class Updater:
             tries = self.store.settings.get("update_tries") or {}
             count = tries.get("count", 0) + 1 if tries.get("version") == self.manifest["version"] else 1
             self.store.set_update(update_tries={"version": self.manifest["version"], "count": count})
+        if self.way["how"] == "systemd" and not self.demo:
+            return self._ask_system()
         with self.lock:
             self.status, self.switch_ready, self.countdown_at = "installing", True, None
         say(f"Update: installing ClarityNet {self.manifest['version']}, back in a few seconds.")
@@ -736,6 +920,54 @@ class Updater:
         subprocess.Popen([sys.executable, "-I", "-c", HELPER, json.dumps(plan)], creationflags=NO_WINDOW | 0x00000200, close_fds=True)
         return True
 
+    def _ask_system(self):
+        """The Linux service can't change its own program files: write the request file, which starts the root
+        helper (claritynet-update.path). The file only means "please check now": the helper reads nothing from it,
+        checks and verifies the release itself, installs it and restarts the service."""
+        request = updates_dir() / "request"
+        try:
+            request.parent.mkdir(parents=True, exist_ok=True)
+            request.write_text(f"{round(time.time())}\n", encoding="utf-8")
+        except OSError as problem:
+            raise UpdateError("failed", "ClarityNet couldn't ask the system to install the update.", str(problem)) from None
+        with self.lock:
+            self.status, self.asked_at, self.countdown_at = "installing", time.time(), None
+        say(f"Update: asked the system to install ClarityNet {self.manifest['version']}. The service starts again when it's done.")
+
+    def _system_answer(self, now):
+        """While the service waits for its helper: a failure it wrote, or no answer for SYSTEM_WAIT, ends the wait
+        with the reason (the page shows it). Success needs nothing: the helper restarts the service."""
+        result = read_result()
+        if result.get("time", 0) >= self.asked_at - 1 and not result.get("ok"):
+            text, details = str(result.get("text") or "The update didn't finish.")[:300], "See why with: journalctl -u claritynet-update"
+        elif result.get("time", 0) >= self.asked_at - 1 and not newer(str(result.get("to")), __version__):
+            text = details = ""                   # the helper found nothing newer to install
+        elif now - self.asked_at > SYSTEM_WAIT:
+            text = "The system didn't install the update. ClarityNet still runs and your data is safe."
+            details = "See why with: journalctl -u claritynet-update (no helper? add it with: sudo claritynet --service on)"
+        else:
+            return
+        with self.lock:
+            self.status, self.asked_at = "idle", None
+            if text:
+                self.problem = {"kind": "failed", "text": text, "details": details}
+        if text:
+            say(f"Update failed: {text}", "WARN")
+
+    def _system_result(self):
+        """At start, the Linux service: what its helper did while it was stopped, once (update_result): "updated"
+        on the new version, the reason on the old one when the helper couldn't finish."""
+        result = read_result()
+        if not result or result["time"] == self.store.settings.get("update_result") or time.time() - result["time"] > DAY:
+            return
+        self.store.set_update(update_result=result["time"])
+        if result.get("ok") and result.get("to") == __version__ and result.get("from") != __version__:
+            self.store.set_update(updated_to=__version__, update_tries=None, update_later=None)
+            say(f"Update: now ClarityNet {__version__}.")
+        elif not result.get("ok") and result.get("from") == __version__ and result.get("to"):
+            self.problem = {"kind": "failed", "text": str(result.get("text") or "The update didn't finish.")[:300],
+                            "details": "See why with: journalctl -u claritynet-update"}
+
     @property
     def log(self):
         return str(updates_dir() / "install.log")
@@ -751,6 +983,8 @@ class Updater:
 
     def _pending(self):
         """What the last update did, read once at start: "updated" on the new version, a problem on the old one."""
+        if self.way["how"] == "systemd":
+            return self._system_result()
         path = updates_dir() / "pending.json"
         try:
             note = json.loads(path.read_text(encoding="utf-8"))
@@ -774,7 +1008,7 @@ class Updater:
     # ---- the daily check and automatic updates ----
 
     def start(self):
-        if self.way["how"] != "source" and not self.demo:
+        if self.way["how"] not in ("source", "home-assistant") and not self.demo:
             threading.Thread(target=self._loop, daemon=True).start()
 
     def wake(self):
@@ -799,6 +1033,8 @@ class Updater:
         """One look at what automatic updates should do now (every minute, and after changes)."""
         now, mono = now or time.time(), mono or time.monotonic()
         self.system_limited = limited()           # asked at most every 10 minutes (system.limited keeps the answer)
+        if self.asked_at:
+            self._system_answer(now)
         latest = self.latest()
         if not latest or self.status != "idle":
             self.countdown_at = None
@@ -810,7 +1046,8 @@ class Updater:
                           downloaded=downloaded, limited_now=self.limited_now(), admin=self.way["how"] == "installer-all",
                           busy=bool(self.busy and self.busy()), view_age=mono - self.last_view,
                           ready_age=mono - (self.ready_at or mono), later_until=self.later_until(latest), now=now,
-                          tries=tries.get("count", 0) if tries.get("version") == latest["version"] else 0, slot=self.slot())
+                          tries=tries.get("count", 0) if tries.get("version") == latest["version"] else 0, slot=self.slot(),
+                          night=self.server, hour=time.localtime(now).tm_hour)
         if decision == "download":
             self.begin(install=False)
         elif decision == "install" or (decision == "countdown" and self.countdown_at
@@ -828,9 +1065,9 @@ class Updater:
             self.status = "verifying"
         threading.Thread(target=self._install_now, daemon=True).start()
 
-    def _install_now(self):
+    def _install_now(self, automatic=True):
         try:
-            self.install(self.file, automatic=True)
+            self.install(self.file, automatic=automatic)
         except UpdateError as problem:
             with self.lock:
                 self.status = "idle"
@@ -843,10 +1080,14 @@ class Updater:
         say(f"Update failed: {problem.text}", "WARN")
 
     def _tell(self, latest, now):
-        """Once per version in the terminal; for a security fix with automatic updates off, once a day on the desktop."""
+        """Once per version in the terminal or log (with the command, where one updates this copy); for a security fix
+        with automatic updates off, once a day on the desktop."""
         if self._told != latest["version"]:
             self._told = latest["version"]
-            say(f"Update: ClarityNet {latest['version']} is available (Settings, About and updates).")
+            command = self.way["command"] if not self.can() else ""
+            how_to = (f" {DOCKER_RUN} With Docker Compose: {command}" if self.way["how"] == "docker"   # the command last: easy to copy
+                      else f" Update with: {command}" if command else " (Settings, About and updates)")
+            say(f"Update: ClarityNet {latest['version']} is available.{how_to}")
         if self.on_new and self.store.settings.get("update_alerted") != latest["version"]:
             self.store.set_update(update_alerted=latest["version"])     # once per version, across restarts too
             self.on_new(latest)
@@ -859,10 +1100,11 @@ class Updater:
 
     def _demo_seed(self):
         level = os.environ.get("CLARITYNET_DEMO_UPDATE", "normal")
-        if level in ("current", "source"):
-            self.way = _way("source") if level == "source" else self.way
+        if level in ("current", "source", "home-assistant"):
+            self.way = {"source": _way("source"), "home-assistant": _way("home-assistant", "", "Home Assistant")}.get(level, self.way)
             return
-        self.way = _way("managed", "pipx upgrade claritynet", "pipx") if level == "command" else _way("demo")
+        self.way = {"command": _way("managed", "pipx upgrade claritynet", "pipx"), "docker": _way("docker", DOCKER[0], "Docker", DOCKER[1]),
+                    "systemd": _way("systemd", "", "systemd")}.get(level, _way("demo"))
         reasons = {"important": "Fixes wrong online times after a restart.", "critical": "Fixes a security problem in the dashboard."}
         self.manifest = {"version": "1.2.0", "build": "", "url": "https://github.com/lucidarasoft/clarity-net/releases",
                          "published": time.time() - 2 * DAY, "level": level if level in LEVELS else "normal",

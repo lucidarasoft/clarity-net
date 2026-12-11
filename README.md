@@ -150,7 +150,8 @@ full screen with its own icon.
 
 **Settings without editing files.** Every option can also be set with a variable, handy in Docker or a service:
 `CLARITYNET_SERVER=1`, `CLARITYNET_PORT`, `CLARITYNET_EVERY`, `CLARITYNET_SUBNET`, `CLARITYNET_INTERNET`,
-`CLARITYNET_DATA`, `CLARITYNET_UPDATES`, `CLARITYNET_UPDATE_CHECK=off`, `CLARITYNET_QUIET=1`, `CLARITYNET_PASSWORD_FILE`,
+`CLARITYNET_DATA`, `CLARITYNET_UPDATES`, `CLARITYNET_UPDATE_CHECK=off`, `CLARITYNET_INSTALL` (set by the Docker image, the
+Home Assistant add-on and `--service on`), `CLARITYNET_QUIET=1`, `CLARITYNET_PASSWORD_FILE`,
 `CLARITYNET_LISTEN`, `CLARITYNET_ALLOW_FROM`, `CLARITYNET_HOST_NAME`, `CLARITYNET_TLS_CERT`, `CLARITYNET_TLS_KEY` and
 `CLARITYNET_TRUSTED_PROXY`
 (`claritynet --help` names the variable next to each option). An option on the command line wins over its
@@ -159,7 +160,8 @@ settings came from variables (names only, never values). `--data DIR` (or `CLARI
 ClarityNet file in that folder; two copies with their own folders and ports can run side by side.
 
 **Health check and logs.** `http://<server>:8765/healthz` answers `{"ok": true}` while scans work, and 503 with a
-short reason when the last scan failed or no scan finished for 3 scan intervals (at least 15 minutes). It shares no
+short reason when the last scan failed or no scan finished for 3 scan intervals (at least 15 minutes). When a new
+version is out it adds `"update": "1.2.0"` (and `"update_level": "critical"` for a security fix). It shares no
 device data and needs no sign-in, so a monitor like Uptime Kuma or Docker's health check can use it. Log lines
 (`date time  LEVEL  message`, levels INFO, WARN and ERROR) go to standard output, where Docker and systemd keep them:
 start, each scan, settings changed (names only), alert places added or failing (kind and host only), updates and stop. `--quiet` keeps only warnings and errors.
@@ -245,8 +247,13 @@ can be stopped first; fixes for something important arrive at once.
 | The one file (`.pyz`) | By itself, in the same place |
 | `pip` in your own environment | By itself |
 | `pipx`, `uv tool`, or your system's Python | Settings shows the command to run (`pipx upgrade claritynet`, ...) |
+| The Linux service (`--service on`) | By itself at night: a small helper run by the system installs it and starts the service again |
 | Docker | Settings shows the command: `docker compose pull && docker compose up -d` (your data stays) |
+| The Home Assistant add-on | Home Assistant updates it |
 | A source checkout | `git pull` |
+
+In server mode (`--server`) a new version installs at night, from 2 to 5 am server time, when no page is open; a
+security fix doesn't wait for the night. Only the owner can start or postpone an update; access tokens can't.
 
 On mobile data or a phone hotspot (your system says the connection is limited, or you turned on **Limited data**
 for that network in Settings > Networks), updates wait until you choose **Download anyway**. To send nothing at
