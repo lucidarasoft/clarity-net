@@ -6,6 +6,9 @@ const SIGN_TIPS = {
   keepsigned: "Stays signed in on this device for 30 days after your last visit. Untick it on a shared computer: you are then signed out after 12 hours.",
   throttle: "ClarityNet waits a little after many wrong passwords, so nobody can guess yours. If you forgot it, see Forgot password.",
   throttlecode: "ClarityNet waits a little after many wrong codes, so nobody can guess the code. The code is in the server's log.",
+  throttletwo: "ClarityNet waits a little after many wrong codes, so nobody can guess them.",
+  otp: "The 6-digit code your authenticator app shows for ClarityNet. It changes every 30 seconds. Always wrong? Check the time on the server and on your phone.",
+  recoverycode: "One of the 10 codes you saved when you turned on two-step sign-in. Each works once. Lost them too? Run claritynet --set-password --reset-two-step on the server.",
   passphrase: "Four random words are easy to remember and hard to guess. Write them down or keep them in a password manager.",
   unencrypted: "Fine on your home Wi-Fi. For more safety, use HTTPS or Tailscale. See the server guide.",
 };
@@ -36,16 +39,32 @@ const authHead = (title, sub) => `<div class="a-brand">${AUTH_STAR}<span>Clarity
 /* `note`: why the card shows (a session that ended); `plain`: see authPlainLine. The hidden user name lets password
    managers save the password. */
 function signinHTML(note, plain) {
-  return `<form class="a-card" id="a-form" method="post" action="/api/login" novalidate aria-labelledby="a-title">
-    ${authHead("Sign in to ClarityNet", note)}
+  return `<form class="a-card" id="a-form" method="post" action="/api/login" novalidate aria-labelledby="a-title">${signinInner(note, plain)}</form>`;
+}
+function signinInner(note, plain) {
+  return `${authHead("Sign in to ClarityNet", note)}
     <input class="sr" type="text" name="username" value="owner" autocomplete="username" tabindex="-1" aria-hidden="true">
     ${authPassword("a-pass", "Password", "current-password")}
     <label class="a-check"><input type="checkbox" id="a-keep" checked><span>Keep me signed in on this device</span>${authInfo("keepsigned")}</label>
     <button class="btn solid a-go" type="submit">Sign in</button>
     <div class="a-foot"><button class="a-link" type="button" data-forgot aria-expanded="false" aria-controls="a-forgot">Forgot password?</button></div>
     <p class="a-help" id="a-forgot" hidden>${AUTH_FORGOT}</p>
-    ${authPlainLine(plain)}
-  </form>`;
+    ${authPlainLine(plain)}`;
+}
+
+/* Two-step sign-in, after a right password: a code from the app, or (`recovery`) one of the recovery codes. */
+function codeInner(recovery, plain) {
+  const field = recovery
+    ? `<label class="a-label" for="a-code">Recovery code${authInfo("recoverycode")}</label>
+      <div class="a-field"><input id="a-code" class="a-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="13" placeholder="XXXXX-XXXXX" aria-describedby="a-code-err"></div>`
+    : `<label class="a-label" for="a-code">Code from your app${authInfo("otp")}</label>
+      <div class="a-field"><input id="a-code" class="a-code" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="7" placeholder="123456" aria-describedby="a-code-err"></div>`;
+  return `${authHead("Two-step sign-in", recovery ? "Type one of your recovery codes." : "Open your authenticator app and type the code for ClarityNet.")}
+    ${field}<p class="a-err" id="a-code-err" aria-live="polite"></p>
+    <button class="btn solid a-go" type="submit">Sign in</button>
+    <div class="a-foot a-foot-two"><button class="a-link" type="button" data-recovery>${recovery ? "Use a code from your app" : "Use a recovery code"}</button>
+      <button class="a-link" type="button" data-back>Back</button></div>
+    ${authPlainLine(plain)}`;
 }
 
 /* "12 of 15 characters" under a new password while too short, then a quiet check. */
@@ -149,17 +168,45 @@ function authClicks(root) {
   });
 }
 
-/* Make the sign-in form work; `done` runs once signed in (the cookie is set by then). */
+/* Make the sign-in form work; `done` runs once signed in (the cookie is set by then). With two-step sign-in on, a
+   right password turns the card into the code step (the server keeps "keep me signed in" with the pending sign-in). */
 function wireSignin(form, done) {
   authClicks(form);
-  const pass = form.querySelector("#a-pass"), go = form.querySelector(".a-go");
-  pass.addEventListener("input", () => authSay(pass, ""));
+  const note = (form.querySelector(".a-sub") || {}).textContent || "", plain = !!form.querySelector(".a-plain");
+  let pending = "", recovery = false;
+  const draw = (html, focus) => {
+    form.innerHTML = html;
+    const first = form.querySelector(focus);
+    if (first && (matchMedia("(hover: hover)").matches || pending)) first.focus();
+  };
+  const toPassword = said => {
+    pending = "";
+    recovery = false;
+    draw(signinInner(note, plain), "#a-pass");
+    if (said) authSay(form.querySelector("#a-pass"), said);
+  };
+  form.addEventListener("input", event => {
+    if (event.target.id !== "a-pass" && event.target.id !== "a-code") return;
+    authSay(event.target, "");
+    if (event.target.id === "a-code" && !recovery && /^\d{6}$/.test(event.target.value.replace(/\s/g, "")) && !form.querySelector(".a-go").disabled) form.requestSubmit();
+  });
+  form.addEventListener("click", event => {
+    if (event.target.closest("[data-recovery]")) { recovery = !recovery; draw(codeInner(recovery, plain), "#a-code"); }
+    else if (event.target.closest("[data-back]")) toPassword("");
+  });
   form.addEventListener("submit", async event => {
     event.preventDefault();
+    const go = form.querySelector(".a-go");
     if (go.disabled) return;
+    if (pending) return sendCode(go);
+    const pass = form.querySelector("#a-pass");
     if (!pass.value) { authSay(pass, "Type your password."); return pass.focus(); }
     authBusy(go, "Signing in…");
     const answer = await authPost("/api/login", {password: pass.value, keep: form.querySelector("#a-keep").checked});
+    if (answer.ok && answer.body.need === "code") {
+      pending = answer.body.pending;
+      return draw(codeInner(false, plain), "#a-code");
+    }
     if (answer.ok) return done();
     authBusy(go);
     if (answer.wait) return authWait(pass, go, answer.wait, "throttle");
@@ -167,4 +214,18 @@ function wireSignin(form, done) {
     pass.focus();
     pass.select();
   });
+  async function sendCode(go) {
+    const field = form.querySelector("#a-code"), typed = field.value.trim();
+    if (!recovery && !/^\d{6}$/.test(typed.replace(/\s/g, ""))) { authSay(field, "Type the 6 digits your app shows."); return field.focus(); }
+    if (recovery && typed.replace(/[\s-]/g, "").length !== 10) { authSay(field, "Type the 10 letters and numbers of a recovery code."); return field.focus(); }
+    authBusy(go, "Checking…");
+    const answer = await authPost("/api/login/code", recovery ? {pending, recovery: typed} : {pending, code: typed});
+    if (answer.ok) return done();
+    authBusy(go);
+    if (answer.field === "pending") return toPassword(answer.error);      // too slow or too many tries: the password again
+    if (answer.wait) return authWait(field, go, answer.wait, "throttletwo");
+    authSay(field, answer.error);
+    field.focus();
+    field.select();
+  }
 }

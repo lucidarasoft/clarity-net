@@ -2,7 +2,7 @@
 /* Everything else about one device, in cards, plus the things you can change or do. */
 const pings = new Map();               // key -> {busy: true} or {results, at} from "Ping now"
 function detailHTML(d) {
-  const ro = !!SNAPSHOT || viewingPast();
+  const ro = readOnly() || viewingPast(), canPing = !SNAPSHOT && !viewingPast();     // family view: look and ping
   let n = 0;
   const at = () => `style="--i:${n++}"`;
   const maker = d.vendor || (d.private ? "Hidden" : !d.mac ? "Unknown" : S.vendors ? "Not listed" : "Not looked up");
@@ -23,7 +23,7 @@ function detailHTML(d) {
   const p = pings.get(d.key);
   const ports = new Set(d.self || d.away ? [] : (d.services || []).map(svc => svc.port));   // what a scan found it listening on
   const acts = [
-    !ro && !d.self && d.ip && !d.away ? `<button class="btn sm" type="button" data-act="ping"${p && p.busy ? " disabled" : ""}>${I.pulse} Ping now</button>` : "",
+    canPing && !d.self && d.ip && !d.away ? `<button class="btn sm" type="button" data-act="ping"${p && p.busy ? " disabled" : ""}>${I.pulse} Ping now</button>` : "",
     d.web && !d.away ? `<a class="btn sm" href="${esc(d.web)}" target="_blank" rel="noopener noreferrer">${I.ext} Web page</a>` : "",
     !ro && !S.server && ports.has(445) ? `<button class="btn sm" type="button" data-act="open-files">${I.ext} Files</button>` : "",   // a server's own screen
     !ro && !S.server && ports.has(3389) && S.platform === "Windows" ? `<button class="btn sm" type="button" data-act="open-rdp">${I.ext} Remote desktop</button>` : "",
@@ -155,7 +155,7 @@ function toggle(row, want) {
   if (detail) { detail.classList.add("anim"); setTimeout(() => detail.classList.remove("anim"), 1600); }
   if (show) open.add(row.dataset.key); else open.delete(row.dataset.key);
   /* Opening a new device counts as having seen it: it leaves the "new" notice but stays unknown. */
-  if (show && d && d.new && !SNAPSHOT && !viewingPast()) change("/api/device", {key: d.key, seen: true});
+  if (show && d && d.new && !readOnly() && !viewingPast()) change("/api/device", {key: d.key, seen: true});
 }
 
 /* A toast for devices that just joined (the program itself sends the desktop alerts). */

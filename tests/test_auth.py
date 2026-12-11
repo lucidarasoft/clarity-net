@@ -229,6 +229,7 @@ class Setup(unittest.TestCase):
             self.owner.login("not the password at all", True, HOME)
         self.assertEqual((wrong.exception.status, str(wrong.exception)), (401, "That password is not right."))
         first, second = self.owner.login(GOOD, True, HOME), self.owner.login(GOOD, True, HOME)
+        self.assertEqual((first[0], second[0]), ("owner", "owner"))
         self.assertNotEqual(first, second)                                       # a new ID every time
         with self.assertRaisesRegex(Refused, "Set up first"):
             Auth(None).login(GOOD, True, HOME)
@@ -518,7 +519,7 @@ class SessionManagement(unittest.TestCase):
         self.assertIsNone(self.owner.check(token))
         again = Sessions(self.folder / "sessions.json")
         self.assertEqual(again.items, {})
-        newer = self.owner.login("a brand new pass phrase", True, HOME)
+        newer = self.owner.login("a brand new pass phrase", True, HOME)[1]
         self.assertIsNotNone(Auth(self.folder).check(newer))                    # a restart keeps sessions after the reset
 
     def test_a_server_that_was_stopped_drops_old_sessions_at_start(self):
@@ -750,6 +751,264 @@ class Tokens(unittest.TestCase):
             with self.assertRaises(Refused) as waiting:
                 owner.token(token, HOME)
         self.assertEqual((waiting.exception.status, waiting.exception.wait), (429, 30))
+
+
+FAMILY = "kettle-meadow-lantern-pebble"
+RFC_SECRET = b"12345678901234567890"              # RFC 6238 appendix B, SHA-1
+
+
+def code_at(secret, now):
+    """What the authenticator app shows at this time."""
+    return auth.totp(base64.b32decode(secret), int(now // auth.TOTP_STEP))
+
+
+class FamilyView(unittest.TestCase):
+    """#38: a family (viewer) password signs in to look only; the owner's is checked first and the two never match."""
+
+    def setUp(self):
+        fast(self)
+        self.clock = Clock(self)
+        self.folder = folder_for(self)
+        self.owner = Auth(self.folder)
+        self.owner.set(GOOD)
+        quiet = mock.patch.object(auth, "log")
+        quiet.start()
+        self.addCleanup(quiet.stop)
+
+    def test_off_by_default_then_family_signs_in_as_viewer(self):
+        self.assertEqual(self.owner.status()["family"], False)
+        with self.assertRaises(Refused):
+            self.owner.login(FAMILY, True, HOME)
+        self.owner.set_viewer(FAMILY, HOME, "Edge on Windows")
+        self.assertEqual(self.owner.status()["family"], True)
+        role, token = self.owner.login(FAMILY, True, HOME, "Safari on iPhone")
+        self.assertEqual((role, self.owner.check(token)["role"]), ("viewer", "viewer"))
+        role, token = self.owner.login(GOOD, True, HOME)
+        self.assertEqual((role, self.owner.check(token)["role"]), ("owner", "owner"))
+        stored = (self.folder / "auth.json").read_text(encoding="utf-8")
+        self.assertNotIn("kettle", stored)
+        self.assertTrue(json.loads(stored)["viewer"].startswith("scrypt$"))
+        again = Auth(self.folder)                                                # kept over a restart
+        self.assertEqual(again.login(FAMILY, True, HOME)[0], "viewer")
+        events = [(e["event"], e["who"]) for e in self.owner.security.page()[0]]
+        self.assertIn(("viewer_on", "owner"), events)
+        self.assertIn(("signin", "family"), events)
+
+    def test_rules_and_never_the_owners(self):
+        with self.assertRaises(Refused) as short:
+            self.owner.set_viewer("too short", HOME)
+        self.assertEqual((short.exception.status, short.exception.field), (400, "password"))
+        with self.assertRaises(Refused) as same:
+            self.owner.set_viewer(GOOD, HOME)
+        self.assertEqual(str(same.exception), "Pick a different password from yours.")
+        self.owner.set_viewer(FAMILY, HOME)
+        token = self.owner.login(GOOD, True, HOME)[1]
+        with self.assertRaises(Refused) as taken:                               # nor the other way round
+            self.owner.change(GOOD, FAMILY, token, HOME)
+        self.assertEqual((str(taken.exception), taken.exception.field), ("Pick a different password from the family one.", "new"))
+
+    def test_new_family_password_or_off_ends_family_sessions_only(self):
+        self.owner.set_viewer(FAMILY, HOME)
+        owner = self.owner.login(GOOD, True, HOME)[1]
+        family = self.owner.login(FAMILY, True, HOME)[1]
+        self.owner.set_viewer("another family pass phrase", HOME)
+        self.assertIsNone(self.owner.check(family))
+        self.assertIsNotNone(self.owner.check(owner))
+        with self.assertRaises(Refused):
+            self.owner.login(FAMILY, True, HOME)
+        family = self.owner.login("another family pass phrase", True, HOME)[1]
+        self.owner.set_viewer(None, HOME)
+        self.assertIsNone(self.owner.check(family))
+        self.assertIsNotNone(self.owner.check(owner))
+        self.assertEqual(self.owner.status()["family"], False)
+        with self.assertRaises(Refused):
+            self.owner.login("another family pass phrase", True, HOME)
+        self.assertEqual([e["event"] for e in self.owner.security.page()[0] if e["event"].startswith("viewer")],
+                         ["viewer_off", "viewer_changed", "viewer_on"])
+
+    def test_a_wrong_password_is_one_wrong_try(self):
+        self.owner.set_viewer(FAMILY, HOME)
+        for _ in range(4):
+            with self.assertRaises(Refused):
+                self.owner.login("not the password at all", True, HOME)
+        self.assertEqual(self.owner.throttle.check(HOME), 0)                    # two hashes checked, one try counted
+
+    def test_old_sessions_are_the_owners(self):
+        token = self.owner.sessions.start(True)
+        data = json.loads((self.folder / "sessions.json").read_text(encoding="utf-8"))
+        for item in data["sessions"].values():
+            del item["role"]
+        (self.folder / "sessions.json").write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(Sessions(self.folder / "sessions.json").check(token)["role"], "owner")
+
+
+class TwoStep(unittest.TestCase):
+    """#39: TOTP codes (RFC 6238) after the password, recovery codes, and the window and replay rules."""
+
+    def setUp(self):
+        fast(self)
+        self.clock = Clock(self)
+        self.folder = folder_for(self)
+        self.owner = Auth(self.folder)
+        self.owner.set(GOOD)
+        quiet = mock.patch.object(auth, "log")
+        quiet.start()
+        self.addCleanup(quiet.stop)
+
+    def turn_on(self):
+        secret = self.owner.two_step_begin()
+        codes = self.owner.two_step_confirm(code_at(secret, self.clock.now), HOME)
+        self.clock.move(auth.TOTP_STEP)                                         # the confirming code is used up
+        return secret, codes
+
+    def test_rfc_6238_values(self):
+        for at, eight in ((59, "94287082"), (1111111109, "07081804"), (1111111111, "14050471"), (1234567890, "89005924"),
+                          (2000000000, "69279037"), (20000000000, "65353130")):
+            self.assertEqual(auth.totp(RFC_SECRET, at // 30), eight[-6:], at)     # 6 digits: the last 6 of RFC's 8
+
+    def test_window_one_step_either_side_and_once_only(self):
+        now = 1111111111
+        for move, right in ((-60, False), (-30, True), (0, True), (30, True), (60, False)):
+            code = auth.totp(RFC_SECRET, int((now + move) // 30))
+            self.assertEqual(auth.check_totp(RFC_SECRET, code, now) is not None, right, move)
+        step = auth.check_totp(RFC_SECRET, "050 471", now)                     # spaces don't matter
+        self.assertEqual(step, now // 30)
+        self.assertIsNone(auth.check_totp(RFC_SECRET, "050471", now, last=step))    # used: never again
+        for bad in ("", "12345", "1234567", "abcdef", None):
+            self.assertIsNone(auth.check_totp(RFC_SECRET, bad, now))
+
+    def test_set_up_shows_a_secret_and_turns_on_only_with_a_right_code(self):
+        secret = self.owner.two_step_begin()
+        self.assertRegex(secret, r"^[A-Z2-7]{32}$")
+        self.assertEqual(self.owner.status()["two_step"], {"on": False, "left": 0})
+        with self.assertRaises(Refused) as wrong:
+            self.owner.two_step_confirm("000000" if code_at(secret, self.clock.now) != "000000" else "111111", HOME)
+        self.assertEqual((wrong.exception.status, str(wrong.exception)), (400, "That code is not right."))
+        self.assertEqual(self.owner.status()["two_step"]["on"], False)
+        codes = self.owner.two_step_confirm(code_at(secret, self.clock.now), HOME)
+        self.assertEqual(len(codes), 10)
+        for code in codes:
+            self.assertRegex(code, r"^[2-9A-HJ-NP-Z]{5}-[2-9A-HJ-NP-Z]{5}$")
+        self.assertEqual(self.owner.status()["two_step"], {"on": True, "left": 10})
+        stored = json.loads((self.folder / "auth.json").read_text(encoding="utf-8"))
+        self.assertEqual(stored["two_step"]["secret"], secret)
+        self.assertFalse(any(code.replace("-", "") in json.dumps(stored) for code in codes))     # hashes only
+        with self.assertRaises(Refused):
+            self.owner.two_step_begin()                                         # on already
+        self.assertEqual(Auth(self.folder).status()["two_step"]["on"], True)    # kept over a restart
+
+    def test_set_up_ends_after_15_minutes(self):
+        secret = self.owner.two_step_begin()
+        self.clock.move(auth.TWO_STEP_SETUP + 1)
+        with self.assertRaisesRegex(Refused, "took too long"):
+            self.owner.two_step_confirm(code_at(secret, self.clock.now), HOME)
+
+    def test_password_alone_gives_no_session(self):
+        secret, _ = self.turn_on()
+        what, pending = self.owner.login(GOOD, True, HOME, "Chrome on Android")
+        self.assertEqual(what, "code")
+        self.assertEqual(self.owner.sessions.items, {})                          # no session from the password alone
+        self.assertIsNone(self.owner.check(pending))                            # the pending token is no session
+        with self.assertRaises(Refused) as wrong:
+            self.owner.login_code(pending, "000000" if code_at(secret, self.clock.now) != "000000" else "111111", "", HOME)
+        self.assertEqual((wrong.exception.status, wrong.exception.field), (401, "code"))
+        token, kept = self.owner.login_code(pending, code_at(secret, self.clock.now), "", HOME, "Chrome on Android")
+        self.assertEqual((self.owner.check(token)["role"], kept), ("owner", True))
+        with self.assertRaises(Refused) as used:                                # the pending token works once
+            self.owner.login_code(pending, code_at(secret, self.clock.now), "", HOME)
+        self.assertEqual(used.exception.field, "pending")
+        events = [e["event"] for e in self.owner.security.page()[0]]
+        self.assertEqual(events[:2], ["signin", "code_failed"])
+        self.assertEqual(events.count("signin"), 1)
+
+    def test_the_same_code_signs_in_once(self):
+        secret, _ = self.turn_on()
+        code = code_at(secret, self.clock.now)
+        self.owner.login_code(self.owner.login(GOOD, True, HOME)[1], code, "", HOME)
+        pending = self.owner.login(GOOD, True, HOME)[1]
+        with self.assertRaises(Refused) as again:
+            self.owner.login_code(pending, code, "", HOME)
+        self.assertEqual(again.exception.field, "code")
+        self.clock.move(auth.TOTP_STEP)
+        self.owner.login_code(pending, code_at(secret, self.clock.now), "", HOME)     # the next code works
+        self.assertEqual(Auth(self.folder).two["last"], int(self.clock.now // 30))    # remembered over a restart
+
+    def test_recovery_codes_work_once(self):
+        _, codes = self.turn_on()
+        token, _ = self.owner.login_code(self.owner.login(GOOD, False, HOME)[1], "", codes[3].lower().replace("-", " "), HOME)
+        self.assertIsNotNone(self.owner.check(token))
+        self.assertEqual(self.owner.status()["two_step"]["left"], 9)
+        with self.assertRaises(Refused) as used:
+            self.owner.login_code(self.owner.login(GOOD, False, HOME)[1], "", codes[3], HOME)
+        self.assertEqual((used.exception.status, used.exception.field), (401, "recovery"))
+        self.assertIn("recovery_used", [e["event"] for e in self.owner.security.page()[0]])
+
+    def test_a_pending_sign_in_ends(self):
+        secret, _ = self.turn_on()
+        pending = self.owner.login(GOOD, True, HOME)[1]
+        self.clock.move(auth.PENDING_LIFE)
+        with self.assertRaises(Refused) as late:
+            self.owner.login_code(pending, code_at(secret, self.clock.now), "", HOME)
+        self.assertEqual((late.exception.status, late.exception.field), (401, "pending"))
+        pending = self.owner.login(GOOD, True, HOME)[1]
+        with self.assertRaises(Refused) as elsewhere:                           # only where the password was typed
+            self.owner.login_code(pending, code_at(secret, self.clock.now), "", "192.168.1.99")
+        self.assertEqual(elsewhere.exception.field, "pending")
+
+    def test_wrong_codes_count_as_wrong_tries(self):
+        secret, _ = self.turn_on()
+        wrong = "000000" if code_at(secret, self.clock.now) != "000000" else "111111"
+        pending = self.owner.login(GOOD, True, HOME)[1]
+        fields = []
+        for _ in range(5):
+            with self.assertRaises(Refused) as no:
+                self.owner.login_code(pending, wrong, "", HOME)
+            fields.append(no.exception.field)
+        self.assertEqual(fields, ["code"] * 5)
+        with self.assertRaises(Refused) as waiting:                             # 5 wrong: the throttle waits
+            self.owner.login_code(pending, code_at(secret, self.clock.now), "", HOME)
+        self.assertEqual(waiting.exception.status, 429)
+        self.clock.move(auth.FIRST_WAIT)
+        with self.assertRaises(Refused) as gone:                                # and the password must be typed again
+            self.owner.login_code(pending, code_at(secret, self.clock.now), "", HOME)
+        self.assertEqual(gone.exception.field, "pending")
+
+    def test_turning_off_needs_the_password(self):
+        self.turn_on()
+        with self.assertRaises(Refused) as wrong:
+            self.owner.two_step_off("not the password at all", HOME)
+        self.assertEqual((wrong.exception.status, wrong.exception.field), (400, "password"))
+        self.owner.two_step_off(GOOD, HOME)
+        self.assertEqual(self.owner.status()["two_step"], {"on": False, "left": 0})
+        self.assertEqual(self.owner.login(GOOD, True, HOME)[0], "owner")
+        self.assertEqual([e["event"] for e in self.owner.security.page()[0] if e["event"].startswith("two_step")],
+                         ["two_step_off", "two_step_on"])
+
+    def test_family_view_stays_password_only(self):
+        self.turn_on()
+        self.owner.set_viewer(FAMILY, HOME)
+        self.assertEqual(self.owner.login(FAMILY, True, HOME)[0], "viewer")
+
+    def test_a_broken_two_step_part_stops_the_start(self):
+        self.turn_on()
+        data = json.loads((self.folder / "auth.json").read_text(encoding="utf-8"))
+        data["two_step"]["secret"] = "not base32!"
+        (self.folder / "auth.json").write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaises(AuthError):
+            Auth(self.folder)
+
+    def test_set_password_keeps_two_step_and_the_family_password(self):
+        self.turn_on()
+        self.owner.set_viewer(FAMILY, HOME)
+        auth.write_password(self.folder / "auth.json", "a brand new pass phrase", since=self.clock.now)
+        again = Auth(self.folder)
+        self.assertEqual(again.status(), {"family": True, "two_step": {"on": True, "left": 10}})
+        auth.write_password(self.folder / "auth.json", "a brand new pass phrase", since=self.clock.now, two_step=None)
+        self.assertEqual(Auth(self.folder).status()["two_step"]["on"], False)
+
+    def test_otp_address(self):
+        self.assertEqual(auth.otp_uri("JBSWY3DPEHPK3PXP", "my nas"),
+                         "otpauth://totp/ClarityNet:my%20nas?secret=JBSWY3DPEHPK3PXP&issuer=ClarityNet&algorithm=SHA1&digits=6&period=30")
 
 
 if __name__ == "__main__":

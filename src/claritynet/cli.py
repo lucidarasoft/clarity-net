@@ -25,7 +25,7 @@ from pathlib import Path
 from . import version_text
 from .actions import DEFAULT_PORT, SERVICE_CACHE, SERVICE_DATA, service_installed, service_status, set_service, set_startup
 from .alerts import Alerts, Invalid
-from .auth import Auth, AuthError, Refused, SecurityLog, private_write, write_password
+from .auth import Auth, AuthError, Refused, SecurityLog, private_write, read_auth, write_password
 from .log import log, set_mode
 from .scanner import Scanner
 from .server import DashboardServer, TlsError, page_for, port_answers, print_devices, scan_line
@@ -288,9 +288,9 @@ def remember_port(port, key, tls=False):
         pass
 
 
-def set_password():
+def set_password(reset_two_step=False):
     """--set-password: ask twice (hidden) and save, whether a server runs or not; a running one uses it at the next
-    sign-in. Exit code."""
+    sign-in. With --reset-two-step two-step sign-in goes off too (a lost phone and no recovery codes). Exit code."""
     if not sys.stdin.isatty():
         print("\n  This needs a terminal to type in. Docker: docker exec -it claritynet claritynet --set-password\n")
         return 1
@@ -303,16 +303,25 @@ def set_password():
     if first != again:
         print("\n  The two passwords are not the same. Nothing changed.\n")
         return 1
+    path = cache_dir() / "auth.json"
     try:
-        write_password(cache_dir() / "auth.json", first, since=time.time())    # every session from before ends
+        family = read_auth(path).get("viewer") or ""
+    except (OSError, ValueError):                 # a broken file is written again from the new password
+        family = ""
+    try:                                          # every session from before ends
+        write_password(path, first, since=time.time(), family=family, **({"two_step": None} if reset_two_step else {}))
     except Refused as problem:
         print(f"\n  {problem} Nothing changed.\n")
         return 1
     except OSError as problem:
         print(f"\n  Couldn't save it in {cache_dir()} ({problem.strerror}).\n")
         return 1
-    SecurityLog(cache_dir() / "security.json").add("password_reset", "command line")
-    print("\n  Password saved. Every device is signed out: sign in again with the new password.\n")
+    security = SecurityLog(cache_dir() / "security.json")
+    security.add("password_reset", "command line")
+    if reset_two_step:
+        security.add("two_step_off", "command line")
+    print("\n  Password saved." + (" Two-step sign-in is off." if reset_two_step else "")
+          + " Every device is signed out: sign in again with the new password.\n")
     return 0
 
 
@@ -534,6 +543,7 @@ def make_parser():
     add("--service-update", action="store_true", help=argparse.SUPPRESS)   # the Linux service's update helper (root)
     add("--quit", action="store_true", help="stop the ClarityNet that runs, after it saves its data")
     add("--set-password", action="store_true", help="server mode: set the owner password (asks twice), then exit")
+    add("--reset-two-step", action="store_true", help="with --set-password: also turn two-step sign-in off (a lost phone)")
     add("--password-file", metavar="FILE", env="PASSWORD_FILE",
         help="server mode: set the owner password from this file when none is set yet (for Docker secrets)")
     add("--self-test", action="store_true", help=argparse.SUPPRESS)   # the start-up test before an update
@@ -605,6 +615,8 @@ def main():
         sys.exit(update_service(args))
     if args.replace and not args.restore:
         parser.error("--replace goes with --restore FILE.")
+    if args.reset_two_step and not args.set_password:
+        parser.error("--reset-two-step goes with --set-password.")
     if (args.set_password or args.restore) and not args.data and service_installed() and as_root():
         args.data = SERVICE_DATA                  # sudo on a computer with the Linux service: its data
         print(f"\n  For the ClarityNet service ({SERVICE_DATA}).")
@@ -613,7 +625,7 @@ def main():
     if args.self_test:
         sys.exit(self_test())
     if args.set_password:
-        sys.exit(set_password())
+        sys.exit(set_password(args.reset_two_step))
     if args.restore:
         sys.exit(restore(args.restore, args.replace, args.port))
     problem = server_problem(args) if args.server else ""

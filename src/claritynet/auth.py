@@ -1,10 +1,11 @@
 # ClarityNet by LucidaraSoft (https://lucidarasoft.com)
 # Author: Oshan Pitigala
 # SPDX-License-Identifier: Apache-2.0
-"""Server mode's sign-in: the owner password (hash, rules, auth.json), the one-time setup code, waits after wrong
-tries (Throttle), sessions (sessions.json), access tokens for other programs (tokens.json) and the security log
-(security.json). The files are in the data folder and only this user may read them. No password, session ID or token
-is ever stored: only a hash of it."""
+"""Server mode's sign-in: the owner password (hash, rules, auth.json), the family (viewer) password, two-step sign-in
+(TOTP codes from an app, recovery codes), the one-time setup code, waits after wrong tries (Throttle), sessions
+(sessions.json), access tokens for other programs (tokens.json) and the security log (security.json). The files are in
+the data folder and only this user may read them. No password, session ID, token or recovery code is ever stored: only
+a hash of it. The two-step secret is the one thing kept as it is (the app and the server must both know it)."""
 
 import base64
 import collections
@@ -18,9 +19,12 @@ import os
 import re
 import secrets
 import string
+import struct
 import threading
 import time
 import unicodedata
+
+from urllib.parse import quote
 
 from .log import log
 from .system import owned_like_folder
@@ -56,12 +60,21 @@ SECURE_COOKIE = "__Host-" + COOKIE                # under HTTPS: the browser sen
 LOG_MOST, LOG_DAYS = 500, 90                      # the security log keeps the newest 500 entries, 90 days at most
 LOG_PAGE = 20                                     # entries Settings > Security > Activity shows at a time
 FOLD_WITHIN = HOUR                                # wrong tries from one address this close together are one line
-FOLDED = ("failed", "code", "lockout", "token_failed")
+FOLDED = ("failed", "code", "lockout", "token_failed", "code_failed")
 TOKEN_RIGHTS = ("read", "change")
 TOKEN_DAYS = (30, 90, 365, 0)                     # how long a new token works; 0: until it is removed
 MOST_TOKENS = 25
 BASE62 = string.digits + string.ascii_letters
 WRONG = "That password is not right."
+WRONG_CODE = "That code is not right."
+SAME_AS_OWNER = "Pick a different password from yours."
+SAME_AS_FAMILY = "Pick a different password from the family one."
+ROLES = ("owner", "viewer")                       # what a session may do: everything, or look only (family view)
+TOTP_STEP, TOTP_DIGITS = 30, 6                    # RFC 6238 as authenticator apps use it: SHA-1, 6 digits, 30 s
+TOTP_CODE = re.compile(r"\d{6}")
+TWO_STEP_SETUP = 900                              # a secret shown in Settings must be confirmed within this (seconds)
+PENDING_LIFE, PENDING_TRIES, MOST_PENDING = 300, 5, 100   # a right password waiting for its code: 5 min, 5 codes
+RECOVERY_CODES, RECOVERY_LENGTH = 10, 10
 TOO_MANY = "Too many tries."
 UNKNOWN_DEVICE = "Browser on unknown system"
 BROWSERS = (("Edge", ("Edg/", "EdgA/", "EdgiOS/", "Edge/")), ("Opera", ("OPR/", "Opera")),     # first match wins:
@@ -162,21 +175,103 @@ def verify(password, stored, before=None):
     return right, right and (kind, params) != best()
 
 
-def write_password(path, password, since=0, field="password"):
-    """Check the rules, hash and save. Refused (400) with the reason, about `field`. Returns the stored hash.
-    `since`: see save_hash."""
+def write_password(path, password, since=0, field="password", family="", **more):
+    """Check the rules, hash and save. Refused (400) with the reason, about `field`; also when it is the family
+    password (`family`: its hash), which would sign the family in as the owner. Returns the stored hash.
+    `since` and `more`: see save_hash."""
     reason = check_rules(password)
     if reason:
         raise Refused(400, reason, field)
-    return save_hash(path, hash_password(password), since)
+    if family and verify(password, family)[0]:
+        raise Refused(400, SAME_AS_FAMILY, field)
+    return save_hash(path, hash_password(password), since, **more)
 
 
-def save_hash(path, stored, since=0):
-    """Write auth.json (path None: nothing to write). Returns `stored`. `since` (wall-clock seconds): sessions that
-    started before it are ended, also by a server that runs in another process (--set-password)."""
-    if path:
-        private_write(path, json.dumps({"version": 1, "password": stored, "since": since}))
+def save_hash(path, stored, since=0, **more):
+    """Write the owner password to auth.json (path None: nothing to write). Returns `stored`. `since` (wall-clock
+    seconds): sessions that started before it are ended, also by a server that runs in another process
+    (--set-password). `more`: other fields to change at the same time (see write_auth)."""
+    write_auth(path, password=stored, since=since, **more)
     return stored
+
+
+def read_auth(path):
+    """auth.json as a dict: {} when there is none. ValueError or OSError when it can't be read."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError(path.name)
+    return data
+
+
+def write_auth(path, **fields):
+    """Change these fields of auth.json and keep the others ("password", "since", "viewer": the family password's
+    hash, "two_step": {"secret", "last", "recovery"}); None removes a field. A file that can't be read is written
+    again from these fields (only the owner password is ever written to a file that is broken). Path None: nothing."""
+    if not path:
+        return
+    try:
+        data = read_auth(path)
+    except (OSError, ValueError):
+        data = {}
+    data.update(fields, version=1)
+    private_write(path, json.dumps({key: value for key, value in data.items() if value is not None}))
+
+
+# ---- two-step sign-in: codes from an authenticator app (TOTP, RFC 6238) and recovery codes ----
+
+def totp(secret, step):
+    """The 6-digit code for one 30-second step: HMAC-SHA-1 of the step number, cut as RFC 4226 says."""
+    mac = hmac.new(secret, struct.pack(">Q", step), hashlib.sha1).digest()
+    at = mac[-1] & 0x0F
+    return str((struct.unpack(">I", mac[at:at + 4])[0] & 0x7FFFFFFF) % 10 ** TOTP_DIGITS).zfill(TOTP_DIGITS)
+
+
+def check_totp(secret, code, now, last=-1):
+    """The step of a right code (this 30 seconds, the one before or the one after, for clocks a little apart), or
+    None. A step at or before `last` (a code already used) never passes, so a code works once."""
+    typed = re.sub(r"\s", "", code or "")
+    if not TOTP_CODE.fullmatch(typed):
+        return None
+    found, step = None, int(now // TOTP_STEP)
+    for at in (step - 1, step, step + 1):         # every one is compared, in constant time
+        if hmac.compare_digest(totp(secret, at), typed) and at > last:
+            found = at
+    return found
+
+
+def new_secret():
+    """A new two-step secret: 20 random bytes (160 bits, as RFC 4226 advises) in base32, as apps take it."""
+    return base64.b32encode(secrets.token_bytes(20)).decode("ascii")
+
+
+def otp_uri(secret, account):
+    """The otpauth:// address the QR code holds: the app shows "ClarityNet" and `account` (the server's name)."""
+    return (f"otpauth://totp/ClarityNet:{quote(account, safe='')}?secret={secret}&issuer=ClarityNet"
+            f"&algorithm=SHA1&digits={TOTP_DIGITS}&period={TOTP_STEP}")
+
+
+def recovery_key(code):
+    """What a recovery code is known by: SHA-256 of its letters (dashes, spaces and case don't matter)."""
+    return digest(re.sub(r"[\s-]", "", code or "").upper())
+
+
+def new_recovery_codes():
+    """RECOVERY_CODES codes of RECOVERY_LENGTH letters (50 bits each), shown as XXXXX-XXXXX."""
+    codes = ["".join(secrets.choice(CODE_LETTERS) for _ in range(RECOVERY_LENGTH)) for _ in range(RECOVERY_CODES)]
+    return [f"{code[:5]}-{code[5:]}" for code in codes]
+
+
+def two_step_ok(value):
+    """True when auth.json's "two_step" can be used."""
+    try:
+        secret_ok = isinstance(value["secret"], str) and len(base64.b32decode(value["secret"])) >= 10
+    except (KeyError, TypeError, ValueError):     # binascii.Error is a ValueError
+        return False
+    return (secret_ok and type(value.get("last")) is int and isinstance(value.get("recovery"), list)
+            and all(isinstance(key, str) for key in value["recovery"]))
 
 
 # ---- the setup code ----
@@ -315,8 +410,9 @@ def device_name(agent):
 
 
 class Sessions:
-    """Who is signed in: SHA-256 of each session ID -> {"keep", "start", "used", "sent"} (wall-clock seconds), plus
-    what Settings > Security shows: "id" (a random public id, never the session ID), "device" and "address" at sign-in.
+    """Who is signed in: SHA-256 of each session ID -> {"keep", "start", "used", "sent"} (wall-clock seconds), "role"
+    ("owner", or "viewer": family view), plus what Settings > Security shows: "id" (a random public id, never the
+    session ID), "device" and "address" at sign-in.
     `path` None: in memory only (the demo). New and ended sessions are written at once; last-used times at most
     every SAVE_EVERY and at stop (flush), so idle polls never write the file."""
 
@@ -344,13 +440,15 @@ class Sessions:
                 item = dict(item, id=item.get("id") or secrets.token_urlsafe(9))   # sign-ins from before Settings > Security
                 for name, empty in (("device", UNKNOWN_DEVICE), ("address", "")):
                     item[name] = str(item.get(name) or empty)[:64]
+                if item.get("role") not in ROLES:  # sign-ins from before family view were the owner's
+                    item["role"] = "owner"
                 self.items[str(key)] = item
 
-    def start(self, keep, device="", address=""):
+    def start(self, keep, device="", address="", role="owner"):
         """A new session; returns its ID (the cookie value), which is never stored."""
         token, now = secrets.token_urlsafe(32), time.time()
         with self.lock:
-            self.items[digest(token)] = {"keep": bool(keep), "start": now, "used": now, "sent": now,
+            self.items[digest(token)] = {"keep": bool(keep), "start": now, "used": now, "sent": now, "role": role,
                                          "id": secrets.token_urlsafe(9), "device": device or UNKNOWN_DEVICE, "address": address}
             for key in sorted(self.items, key=lambda k: self.items[k]["used"])[:-MOST_SESSIONS]:
                 del self.items[key]
@@ -359,11 +457,11 @@ class Sessions:
 
     def public(self, token):
         """Every live session for Settings > Security, this one first, then the most recently used: public id,
-        device, address, last use and whether it is this browser's. Never a session ID or its hash."""
+        device, address, last use, role and whether it is this browser's. Never a session ID or its hash."""
         mine, now = digest(token or ""), time.time()
         with self.lock:
             rows = [{"id": item["id"], "device": item["device"], "address": item["address"], "last": item["used"],
-                     "current": key == mine} for key, item in self.items.items() if not ended(item, now)]
+                     "role": item["role"], "current": key == mine} for key, item in self.items.items() if not ended(item, now)]
         return sorted(rows, key=lambda row: (not row["current"], -row["last"]))
 
     def _drop(self, keys):
@@ -387,6 +485,11 @@ class Sessions:
         with self.lock:
             self._drop([key for key in self.items if key != mine])
 
+    def end_role(self, role):
+        """A new family password, or family view turned off: every family (viewer) session ends."""
+        with self.lock:
+            self._drop([key for key, item in self.items.items() if item["role"] == role])
+
     def end_before(self, since):
         """A new password from the command line: sessions that started before it end."""
         with self.lock:
@@ -396,9 +499,9 @@ class Sessions:
         """A new password from the page: every session ends, and this browser gets a new one like the one it had
         (kept or not, same device). Returns (its ID, kept)."""
         with self.lock:
-            item = self.items.get(digest(token or "")) or {"keep": True, "device": "", "address": ""}
+            item = self.items.get(digest(token or "")) or {"keep": True, "device": "", "address": "", "role": "owner"}
             self.items.clear()
-        return self.start(item["keep"], item["device"], item["address"]), item["keep"]
+        return self.start(item["keep"], item["device"], item["address"], item["role"]), item["keep"]
 
     def check(self, token):
         """The session for this cookie value, or None. A kept session also says when to send its cookie again
@@ -643,12 +746,15 @@ class Tokens:
 # ---- the owner ----
 
 class Auth:
-    """The owner password, sessions, access tokens and security log for one data folder (`folder` None: in memory,
-    for the demo). Raises AuthError when auth.json exists but can't be used."""
+    """The owner password, the family password, two-step sign-in, sessions, access tokens and security log for one
+    data folder (`folder` None: in memory, for the demo). Raises AuthError when auth.json exists but can't be used."""
 
     def __init__(self, folder):
         self.path = folder / "auth.json" if folder else None
         self.lock, self.stored, self.since, self.code, self._seen = threading.Lock(), "", 0, None, None
+        self.viewer, self.two = "", None          # the family password's hash; two-step: {"secret", "last", "recovery"}
+        self.new_two = None                       # a two-step secret shown in Settings, not confirmed yet: (secret, when)
+        self.pending = {}                         # SHA-256 of a pending sign-in token -> a right password waiting for its code
         self._looked = time.monotonic()
         self.throttle = Throttle()
         self.sessions = Sessions(folder / "sessions.json" if folder else None)
@@ -659,16 +765,21 @@ class Auth:
     def _read(self, strict=False):
         """Holding the lock (or at start): read auth.json when it changed (--set-password from another process).
         A missing file keeps the password from before (none at a first start); a broken one stops the start
-        (strict) or is skipped with a warning."""
+        (strict) or is skipped with a warning. A broken family password or two-step part counts as broken: two-step
+        never turns itself off."""
         if not self.path:
             return
         try:
             stat = self.path.stat()
             if (stat.st_mtime_ns, stat.st_size) == self._seen:
                 return
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            stored, since = data["password"], float(data.get("since") or 0)
+            data = read_auth(self.path)
+            stored, since, viewer, two = data["password"], float(data.get("since") or 0), data.get("viewer") or "", data.get("two_step")
             parse(stored)
+            if viewer:
+                parse(viewer)
+            if two is not None and not two_step_ok(two):
+                raise ValueError("two_step")
         except FileNotFoundError:
             return
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -681,7 +792,8 @@ class Auth:
             self.throttle.clear()
         if since > self.since:                     # and every device signs in again
             self.sessions.end_before(since)
-        self.stored, self.since, self._seen = stored, since, (stat.st_mtime_ns, stat.st_size)
+        self.stored, self.since, self.viewer, self.two = stored, since, viewer, two
+        self._seen = (stat.st_mtime_ns, stat.st_size)
 
     def reload_if_changed(self):
         """Look at auth.json again (at most every RELOAD_EVERY seconds), so a password set on the command line
@@ -703,6 +815,12 @@ class Auth:
             self._read()
             return not self.stored
 
+    def status(self):
+        """What Settings > Security shows about family view and two-step sign-in (never a hash or the secret)."""
+        with self.lock:
+            self._read()
+            return {"family": bool(self.viewer), "two_step": {"on": bool(self.two), "left": len(self.two["recovery"]) if self.two else 0}}
+
     def new_code(self):
         """Start setup: a new setup code (printed in the log by cli.main)."""
         self.code = SetupCode()
@@ -711,11 +829,25 @@ class Auth:
     def set(self, password):
         """Set the password (setup, --password-file). Refused (400) with the reason."""
         with self.lock:
-            self._keep(write_password(self.path, password, self.since))
+            self._keep(write_password(self.path, password, self.since, family=self.viewer))
 
     def _keep(self, stored):
         """Holding the lock: use this hash from now on (already in auth.json)."""
         self.stored = stored
+        self._seen_now()
+
+    def _change(self, **fields):
+        """Holding the lock: change these fields of auth.json ("viewer", "two_step"; None turns one off) and use them
+        from now on."""
+        write_auth(self.path, **fields)
+        if "viewer" in fields:
+            self.viewer = fields["viewer"] or ""
+        if "two_step" in fields:
+            self.two = fields["two_step"]
+        self._seen_now()
+
+    def _seen_now(self):
+        """Holding the lock: auth.json as it is now is what this process wrote (no need to read it again)."""
         if self.path:
             stat = self.path.stat()
             self._seen = (stat.st_mtime_ns, stat.st_size)
@@ -750,36 +882,162 @@ class Auth:
         if wait:
             self.security.add("lockout", "", addr, device)
 
-    def _verify(self, password, addr, field, device=""):
-        """The password against the stored hash, behind the throttle: (right, redo, the hash it was checked
-        against), or Refused (429) while `addr` must wait after wrong tries; no hash is made then. A wrong password
-        counts as a wrong try."""
+    def _verify(self, password, addr, field, device="", family=False):
+        """The password against the owner's hash (and with `family` then the family one), behind the throttle:
+        (role "owner" or "viewer", or None when wrong; redo; the hash it matched), or Refused (429) while `addr` must
+        wait after wrong tries; no hash is made then. A wrong password counts as one wrong try."""
         with self.lock:
             self._read()
-            stored = self.stored
+            stored, viewer = self.stored, self.viewer if family else ""
         if not stored:
             raise Refused(400, "Set up first.")
         gate = functools.partial(self.throttle.gate, addr, field)
         gate()                                    # checked again once a hashing slot is free
-        right, redo = verify(password, stored, gate)
+        role, (right, redo) = "owner", verify(password, stored, gate)
+        if not right and viewer:                  # the owner first: the two can never be the same (SAME_AS_*)
+            role, stored, (right, redo) = "viewer", viewer, verify(password, viewer, gate)
         if right:
             self.throttle.passed(addr)
         else:
             self._failed(addr, device, "failed")
-        return right, redo, stored
+        return role if right else None, redo, stored
 
     def login(self, password, keep, addr, device=""):
-        """The sign-in page: a new session's ID for the right password, else Refused (401), or (429) while `addr`
-        must wait. A hash made with old values is made again now."""
-        right, redo, stored = self._verify(password, addr, "password", device)
-        if not right:
+        """The sign-in page: ("owner" or "viewer", a new session's ID) for the right password; ("code", a pending
+        token) when the owner has two-step sign-in on (login_code then takes the code); else Refused (401), or (429)
+        while `addr` must wait. A hash made with old values is made again now."""
+        role, redo, stored = self._verify(password, addr, "password", device, family=True)
+        if not role:
             raise Refused(401, WRONG, "password")
         if redo:
+            fresh = hash_password(password)
             with self.lock:
-                if self.stored == stored:
-                    self._keep(save_hash(self.path, hash_password(password), self.since))
+                if role == "owner" and self.stored == stored:
+                    self._keep(save_hash(self.path, fresh, self.since))
+                elif role == "viewer" and self.viewer == stored:
+                    self._change(viewer=fresh)
+        if role == "owner" and self.two:
+            return "code", self._pend(keep, device, addr)
+        self.security.add("signin", "owner" if role == "owner" else "family", addr, device)
+        return role, self.sessions.start(keep, device, addr, role)
+
+    def _pend(self, keep, device, addr):
+        """A right owner password that waits for its code: a token for the page to send with the code (never stored)."""
+        token, now = secrets.token_urlsafe(32), time.monotonic()
+        with self.lock:
+            self.pending = {key: item for key, item in self.pending.items() if now - item["made"] < PENDING_LIFE}
+            while len(self.pending) >= MOST_PENDING:
+                del self.pending[next(iter(self.pending))]    # the oldest
+            self.pending[digest(token)] = {"keep": keep, "device": device, "place": place(addr), "made": now, "tries": 0}
+        return token
+
+    def login_code(self, pending, code, recovery, addr, device=""):
+        """The second step of signing in: the pending token from login and a code from the app, or a recovery code
+        (used once). Returns (a new owner session's ID, kept). Refused (401) for a wrong code (field "code" or
+        "recovery"), or with field "pending" when the password must be typed again (5 minutes passed, 5 wrong codes,
+        or two-step was turned off meanwhile); (429) while `addr` must wait. Wrong codes count as wrong tries."""
+        field = "recovery" if recovery else "code"
+        self.throttle.gate(addr, field)
+        key, now = digest(pending or ""), time.monotonic()
+        with self.lock:
+            self._read()
+            found = next((k for k in self.pending if hmac.compare_digest(k, key)), None)
+            item = self.pending.get(found)
+            if not item or now - item["made"] >= PENDING_LIFE or item["place"] != place(addr) or not self.two:
+                self.pending.pop(found, None)
+                raise Refused(401, "Sign in again. That took too long.", "pending")
+            if recovery:
+                given = recovery_key(recovery)
+                left = [kept for kept in self.two["recovery"] if not hmac.compare_digest(kept, given)]
+                right = len(left) < len(self.two["recovery"])
+                change = dict(self.two, recovery=left)
+            else:
+                step = check_totp(base64.b32decode(self.two["secret"]), code, time.time(), self.two["last"])
+                right = step is not None
+                change = dict(self.two, last=step)
+            if right:
+                del self.pending[found]
+                self._change(two_step=change)
+            else:
+                item["tries"] += 1
+                if item["tries"] >= PENDING_TRIES:
+                    del self.pending[found]
+        if not right:
+            self._failed(addr, device, "code_failed")
+            raise Refused(401, WRONG_CODE, field)
+        self.throttle.passed(addr)
+        if recovery:
+            self.security.add("recovery_used", "owner", addr, device)
         self.security.add("signin", "owner", addr, device)
-        return self.sessions.start(keep, device, addr)
+        return self.sessions.start(item["keep"], device, addr), item["keep"]
+
+    def two_step_begin(self):
+        """Settings > Security > Two-step sign-in > Turn on: a new secret for the app (in memory until a code
+        confirms it). Refused (409) when it is on already."""
+        with self.lock:
+            self._read()
+            if self.two:
+                raise Refused(409, "Two-step sign-in is on already.")
+            self.new_two = (new_secret(), time.monotonic())
+            return self.new_two[0]
+
+    def two_step_confirm(self, code, addr, device=""):
+        """The first code from the app turns two-step on. Returns the recovery codes, shown this one time (only
+        their hashes are kept). A wrong code is Refused (400) and counts as a wrong try."""
+        self.throttle.gate(addr, "code")
+        with self.lock:
+            secret, made = self.new_two or ("", 0.0)
+            if not secret or time.monotonic() - made > TWO_STEP_SETUP:
+                self.new_two = None
+                raise Refused(400, "That took too long. Press Cancel and start again.", "code")
+            step = check_totp(base64.b32decode(secret), code, time.time())
+            codes = new_recovery_codes() if step is not None else []
+            if codes:
+                self._change(two_step={"secret": secret, "last": step, "recovery": [recovery_key(c) for c in codes]})
+                self.new_two = None
+        if not codes:
+            self._failed(addr, device, "code_failed")
+            raise Refused(400, WRONG_CODE, "code")
+        self.throttle.passed(addr)
+        log("INFO", "Two-step sign-in turned on.")
+        self.security.add("two_step_on", "owner", addr, device)
+        return codes
+
+    def two_step_off(self, password, addr, device=""):
+        """Turn two-step off: the owner password first (a wrong one counts like a wrong sign-in, 400)."""
+        if not self._verify(password, addr, "password", device)[0]:
+            raise Refused(400, "Your password is not right.", "password")
+        with self.lock:
+            self._change(two_step=None)
+            self.new_two = None
+            self.pending.clear()
+        log("INFO", "Two-step sign-in turned off.")
+        self.security.add("two_step_off", "owner", addr, device)
+
+    def set_viewer(self, password, addr, device=""):
+        """Family view: a family (viewer) password, or None to turn it off. Refused (400) when it breaks the rules or
+        is the owner's. Every family session ends either way, so a new password or "off" takes effect at once."""
+        if password is None:
+            with self.lock:
+                self._change(viewer=None)
+            event = "viewer_off"
+        else:
+            reason = check_rules(password)
+            if reason:
+                raise Refused(400, reason, "password")
+            with self.lock:
+                self._read()
+                stored = self.stored
+            if verify(password, stored)[0]:
+                raise Refused(400, SAME_AS_OWNER, "password")
+            fresh = hash_password(password)
+            with self.lock:
+                event = "viewer_changed" if self.viewer else "viewer_on"
+                self._change(viewer=fresh)
+        self.sessions.end_role("viewer")
+        log("INFO", {"viewer_on": "Family view turned on.", "viewer_changed": "Family password changed. Family devices are signed out.",
+                     "viewer_off": "Family view turned off. Family devices are signed out."}[event])
+        self.security.add(event, "owner", addr, device)
 
     def change(self, current, new, token, addr, device=""):
         """Settings > Security: the current password (a wrong one counts like a wrong sign-in, 400 so the page
@@ -791,7 +1049,7 @@ class Auth:
         if not self._verify(current, addr, "current", device)[0]:
             raise Refused(400, "Your current password is not right.", "current")
         with self.lock:
-            self._keep(write_password(self.path, new, self.since, "new"))
+            self._keep(write_password(self.path, new, self.since, "new", self.viewer))
         log("INFO", "Password changed in Settings. Every other device is signed out.")
         self.security.add("password", "owner", addr, device)
         return self.sessions.restart(token)

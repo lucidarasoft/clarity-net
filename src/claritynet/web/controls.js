@@ -82,6 +82,7 @@ $("known-all").addEventListener("click", () => {
 });
 
 $("scan").innerHTML = I.refresh;
+$("ro-tag").innerHTML = `${I.eye}<span>Viewing only</span>${info("viewer")}`;
 $("scan").addEventListener("click", scan);
 /* A button that asks once more before doing something that can't be undone. */
 function sure(button, text) {

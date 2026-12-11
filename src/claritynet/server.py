@@ -38,9 +38,12 @@ CSS_FILES = ("base.css", "hero.css", "list.css", "views.css", "settings.css", "u
 JS_FILES = ("signin.js", "core.js", "bar.js", "list.js", "views.js", "detail.js", "radar.js", "qr.js", "settings.js", "updates.js", "who.js", "controls.js")    # one scope, in this order
 AUTH_CSS, AUTH_JS = ("base.css", "auth.css"), ("signin.js", "auth.js")         # the setup and sign-in page (server mode)
 PAGES = ("/", "/index.html")
-OPEN = ("/api/setup", "/api/login", "/api/logout")  # server mode: the only routes that need no session
+OPEN = ("/api/setup", "/api/login", "/api/login/code", "/api/logout")  # server mode: the only routes that need no session
 SESSION_ONLY = ("/api/password", "/api/passphrase", "/api/sessions", "/api/sessions/end",    # the owner's own, never a token
-                "/api/security-log", "/api/tokens", "/api/tokens/new", "/api/tokens/remove")
+                "/api/security-log", "/api/tokens", "/api/tokens/new", "/api/tokens/remove", "/api/viewer", "/api/two-step")
+VIEWER_OK = ("/api/ping",)                        # all a family (viewer) session may change: every other route is 403
+VIEWER_HIDDEN = ("alerts", "update", "env", "data", "startup")   # state a family session never gets (alert places, files)
+VIEWING_ONLY = "Viewing only."
 OWNER = OPEN + SESSION_ONLY                       # server mode only
 NO_TOKEN = SESSION_ONLY + ("/api/restore", "/api/update")   # never with an access token, whatever it may do (desktop mode too)
 V1 = ("/api/v1/devices", "/api/v1/events")       # the stable read API for other programs (docs/api.md)
@@ -224,7 +227,8 @@ class Handler(BaseHTTPRequestHandler):
     nonce = None                                  # the script nonce of the page in this answer
     too_big = False                               # the request body was over MAX_BODY
     seen = None                                   # this request's (address, https, host): see client()
-    who, rights = "owner", "owner"                # who made this request (security log) and what a token may do
+    who, rights = "owner", "owner"                # who made this request (security log) and what it may do: "owner",
+                                                  # "viewer" (family view) or a token's "read" or "change"
     refusal = None                                # a token check that must wait (signed_in): answered 429
 
     def log_message(self, *args):                 # keep the terminal for the device list
@@ -262,13 +266,25 @@ class Handler(BaseHTTPRequestHandler):
         X-ClarityNet-Net names the network the page shows (another one than this computer is on)."""
         if self.scanner.updater:                  # someone is looking: automatic updates wait for a calm moment
             self.scanner.updater.viewed()
-        data = json.dumps(self.scanner.snapshot(self.shown())).encode("utf-8")
+        data = json.dumps(self.state()).encode("utf-8")
         tag = hashlib.blake2b(data, digest_size=8).hexdigest()
         if self.headers.get("X-ClarityNet-Have") == tag:
             self.send_response(204)
             self.end_headers()
         else:
             self.reply(200, data, headers=[("X-ClarityNet-Tag", tag)])
+
+    def state(self):
+        """The snapshot for this request. Server mode adds "role"; a family session gets no alert places, update
+        offers or file paths (VIEWER_HIDDEN), and the owner also gets family view and two-step status."""
+        shot = self.scanner.snapshot(self.shown())
+        auth = self.server.auth
+        if auth and self.rights == "viewer":
+            shot = {key: value for key, value in shot.items() if key not in VIEWER_HIDDEN}
+            shot["role"] = "viewer"
+        elif auth and self.rights == "owner":
+            shot.update(role="owner", **auth.status())
+        return shot
 
     def shown(self):
         net = self.headers.get("X-ClarityNet-Net") or ""
@@ -440,6 +456,8 @@ class Handler(BaseHTTPRequestHandler):
         session = auth.check(token)
         if session and session["renew"]:
             self.send_cookie(token, session["max_age"])
+        if session and session["role"] == "viewer":
+            self.who, self.rights = "family", "viewer"
         return bool(session)
 
     def token(self):
@@ -533,8 +551,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.not_signed_in()
             else:
                 self.auth_page()
-        elif self.rights != "owner" and not v1:  # a token reads the v1 API only, never the page or its private state
+        elif self.rights in signin.TOKEN_RIGHTS and not v1:   # a token reads the v1 API only, never the page or its private state
             self.send_json(403, {"error": "Access tokens can read /api/v1 only."})
+        elif self.rights == "viewer" and self.path == "/api/backup":
+            self.send_json(403, {"error": VIEWING_ONLY})
         elif v1:
             try:
                 self.send_json(200, self.V1_GET[path](self))
@@ -548,8 +568,11 @@ class Handler(BaseHTTPRequestHandler):
             self.note("backup")
             self.reply(200, self.scanner.store.export(), headers=[
                 ("Content-Disposition", f'attachment; filename="claritynet-backup-{time.strftime("%Y-%m-%d")}.json"')])
-        else:
-            self.reply(200, page_for(self.scanner.snapshot(self.shown())), "text/html")     # same file as --save
+        else:                                     # same file as --save
+            shot = self.scanner.snapshot(self.shown())
+            if self.rights == "viewer":
+                shot = {key: value for key, value in shot.items() if key not in VIEWER_HIDDEN}
+            self.reply(200, page_for(shot), "text/html")
 
     def do_POST(self):
         """Run the action for the path. It returns the answer, or None to answer with the new state.
@@ -571,6 +594,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.rights == "read" or self.rights == "change" and self.path in NO_TOKEN:
             self.send_json(403, {"error": "This access token can't do that." if self.rights == "change" else "This access token can only read."})
+            return
+        if self.rights == "viewer" and self.path not in VIEWER_OK:     # family view: look, ping, nothing else
+            self.send_json(403, {"error": VIEWING_ONLY})
             return
         if self.path == "/api/quit":
             if self.scanner.server and not self.from_command_line():     # nobody stops a server from a phone by mistake
@@ -757,15 +783,33 @@ class Handler(BaseHTTPRequestHandler):
             self.server.auth.security.add(event, self.who, str(self.client_ip()), self.device(), what)
 
     def sign_in(self):
-        """{"password", "keep"}: a new session (a new ID every time; the one this browser had ends). A device and
-        address that never signed in before (in the security log's 90 days) may send an alert."""
+        """{"password", "keep"}: a new session (a new ID every time; the one this browser had ends), or with two-step
+        sign-in on {"need": "code", "pending"}: no session until /api/login/code gets the code."""
         data, auth = self.body(), self.server.auth
         keep, address, device = data.get("keep", True) is not False, str(self.client_ip()), self.device()
         known = auth.security.known(device, address)
-        token = auth.login(self.password_in(data), keep, address, device)
-        auth.sessions.end(self.token())
+        what, value = auth.login(self.password_in(data), keep, address, device)
+        if what == "code":
+            return {"need": "code", "pending": value}
+        return self.signed_in_now(value, keep, known)
+
+    def sign_in_code(self):
+        """{"pending", "code"} or {"pending", "recovery"}: the second step of signing in (two-step sign-in)."""
+        data, auth = self.body(), self.server.auth
+        pending, code, recovery = data.get("pending"), data.get("code", ""), data.get("recovery", "")
+        if not (isinstance(pending, str) and isinstance(code, str) and isinstance(recovery, str) and (code or recovery)):
+            raise ValueError
+        address, device = str(self.client_ip()), self.device()
+        known = auth.security.known(device, address)
+        token, keep = auth.login_code(pending, code, recovery, address, device)
+        return self.signed_in_now(token, keep, known)
+
+    def signed_in_now(self, token, keep, known):
+        """A sign-in passed: the session this browser had ends and the new cookie goes out. A device and address that
+        never signed in before (`known`: in the security log's 90 days) may send an alert."""
+        self.server.auth.sessions.end(self.token())
         self.send_cookie(token, signin.KEEP_IDLE if keep else None)
-        alerts = self.scanner.alerts
+        alerts, address, device = self.scanner.alerts, str(self.client_ip()), self.device()
         if not known and alerts and self.scanner.store.rule("signin", self.scanner.server):
             alerts.send([{"event": "signin", "time": time.time(), "device": None, "signin": {"device": device, "address": address},
                           "link": self.scanner.link_base(), "rule": "signin", "level": "normal"}], self.scanner.link_base())
@@ -774,7 +818,9 @@ class Handler(BaseHTTPRequestHandler):
     def sign_out(self):
         """This browser only: its session ends and its cookie is deleted."""
         auth = self.server.auth
-        if auth.check(self.token()):
+        session = auth.check(self.token())
+        if session:
+            self.who = "family" if session["role"] == "viewer" else "owner"
             self.note("signout")
             auth.sessions.end(self.token())
         self.send_cookie("", 0)
@@ -833,6 +879,28 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError
         entries, more = self.server.auth.security.page(before)
         return {"entries": entries, "more": more}
+
+    def family_view(self):
+        """Settings > Security > Family view: {"password"} turns it on (or sets a new family password), {"off": true}
+        turns it off. Either way every family device is signed out."""
+        data = self.body()
+        password = None if data.get("off") is True else self.password_in(data)
+        self.server.auth.set_viewer(password, str(self.client_ip()), self.device())
+
+    def two_step(self):
+        """Settings > Security > Two-step sign-in: {"action": "begin"} -> the secret and its otpauth:// address (the
+        page draws the QR code); {"action": "confirm", "code"} -> the recovery codes, shown once; {"action": "off",
+        "password"}."""
+        data, auth = self.body(), self.server.auth
+        action, address, device = data.get("action"), str(self.client_ip()), self.device()
+        if action == "begin":
+            secret = auth.two_step_begin()
+            return {"secret": secret, "uri": signin.otp_uri(secret, socket.gethostname().split(".")[0])}
+        if action == "confirm" and isinstance(data.get("code"), str):
+            return {"recovery": auth.two_step_confirm(data["code"], address, device)}
+        if action != "off":
+            raise ValueError
+        auth.two_step_off(self.password_in(data), address, device)
 
     def tokens(self):
         """Settings > Security > Access tokens: the list (never a token or its hash)."""
@@ -899,6 +967,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/places": (places, "That alert place could not be read."),
         "/api/setup": (owner_setup, UNREADABLE),
         "/api/login": (sign_in, "Type your password."),
+        "/api/login/code": (sign_in_code, "Type the code from your app."),
         "/api/logout": (sign_out, UNREADABLE),
         "/api/password": (change_password, "Type your current password and a new one."),
         "/api/passphrase": (passphrase, UNREADABLE),
@@ -908,6 +977,8 @@ class Handler(BaseHTTPRequestHandler):
         "/api/tokens": (tokens, UNREADABLE),
         "/api/tokens/new": (new_token, "Choose a name, what it may do and when it ends."),
         "/api/tokens/remove": (remove_token, "That token is gone already."),
+        "/api/viewer": (family_view, "Type a password for your family."),
+        "/api/two-step": (two_step, "Type the 6-digit code from your app."),
     }
 
 

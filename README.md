@@ -133,7 +133,14 @@ service: `sudo claritynet --set-password`); every device is then signed out, als
 (`auth.json` in the data folder, scrypt), and the command line on the server (`--quit`, a second start) keeps working
 without a password. The desktop version never asks for one. After 5 wrong passwords (or setup codes) in 15 minutes,
 a device waits 30 seconds before the next try, then longer each time (up to 15 minutes); `--set-password` ends
-every wait. Every answer carries strict browser security headers, so other websites can't read or change your data
+every wait.
+
+**Family view and two-step sign-in.** Settings > Security > Family view gives your family a password of their own:
+they see every device, its history and Insights, and can use "Ping now", with "Viewing only" in the bar, but can't
+rename, forget, scan or change settings. A new family password, or turning it off, signs them out. Two-step sign-in
+adds a code from an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Bitwarden, Aegis)
+after your password: scan the QR code (drawn in the page), type one code, and save the 10 recovery codes. Lost your
+phone and the codes? `claritynet --set-password --reset-two-step` on the server turns it off. Every answer carries strict browser security headers, so other websites can't read or change your data
 and a device that names itself with code shows as plain text.
 
 **HTTPS, activity and apps.** `--tls-cert FILE --tls-key FILE` turns on HTTPS with your own certificate (TLS 1.2 or

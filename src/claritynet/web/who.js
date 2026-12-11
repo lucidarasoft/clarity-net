@@ -58,7 +58,7 @@ function clues(d) {
 
 /* ---------- open, close, move ---------- */
 function openWho(mode) {
-  if (SNAPSHOT || !S || shownAt === null || viewingPast()) return;
+  if (readOnly() || !S || shownAt === null || viewingPast()) return;
   closeSettings();
   if (!whoOpen) whoBefore = document.activeElement;
   whoOpen = true;
