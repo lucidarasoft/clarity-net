@@ -5,6 +5,10 @@ let settingsOpen = false, beforeSettings = null;
    log (all fetched when Settings opens). tokenForm: the "New token" form is open; tokenMade: {name, token} just made. */
 let sessionRows = null, sessionsAll = false, pwOpen = false, securityFrozen = "";
 let tokenRows = null, tokenForm = false, tokenMade = null, activity = null, activityMore = false;
+/* Family view and two-step sign-in (security.js part below): famForm: the family password form is open ("on" or "change");
+   famMade: the password just set, shown once to share; twoSetup: {secret, uri} while the QR code shows; twoCodes: the
+   recovery codes, shown once; twoOff: the "Turn off" form (it asks for the password). */
+let famForm = "", famMade = "", twoSetup = null, twoCodes = null, twoOff = false;
 const SESSIONS_SHOWN = 5;
 
 /* `nets`: open straight on Settings > Networks (from the network menu), searching for `query`. */
@@ -13,7 +17,7 @@ function openSettings(nets, query) {
   beforeSettings = document.activeElement;
   if (nets) { netQuery = query || ""; netFilter = "all"; }
   showNetsPage(!!nets, true);
-  if (S && S.server && !SNAPSHOT) loadSecurity();
+  if (S && S.server && !readOnly()) loadSecurity();
   if (!calm && !nets) {                    // sections rise in once, on opening; refreshes don't replay it
     $("settings").classList.add("anim");
     setTimeout(() => $("settings").classList.remove("anim"), 1200);
@@ -31,6 +35,9 @@ function closeSettings() {
   pwOpen = false;                          // a half-typed password doesn't wait in the closed panel
   tokenForm = false;                       // nor a token form, nor a token shown once
   tokenMade = null;
+  famForm = famMade = "";                  // nor a family password, nor the recovery codes shown once
+  twoSetup = twoCodes = null;
+  twoOff = false;
   securityFrozen = "";
   placeForm = null;                        // nor a half-filled alert place
   placeAdding = false;
@@ -84,22 +91,24 @@ function renderSettings() {
   const clear = (what, label, danger) => `<button class="btn sm${danger ? " warn" : ""}" type="button" data-clear="${what}">${label}</button>`;
   const sections = [      // the page's own look first (one short row), then what the program does, which belongs together
     ["Appearance", setRow("Theme", "", choice("theme", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], theme))],
-    !SNAPSHOT && ["Scanning",
+    !readOnly() && ["Scanning",
       setRow("Background scan", "background", choice("every", [...(S.server ? [] : [[0, "Off"]]), [60, "1 min"], [300, "5 min"], [900, "15 min"]], c.every))   // a server always scans
       + setRow("Gone after", "gone", choice("gone", [[5, "5 min"], [10, "10 min"], [20, "20 min"], [30, "30 min"]], goneMin()), goneNote(c))],
-    !SNAPSHOT && ["Alerts", alertRows(c)],
-    !SNAPSHOT && ["Networks",
+    !readOnly() && ["Alerts", alertRows(c)],
+    !readOnly() && ["Networks",
       setRow("Your networks", "netmanage", `<button class="btn sm" type="button" data-set="nets">Manage${I.next}</button>`, `${nets.length} ${plural(nets.length, "network", "networks")}`)],
-    !SNAPSHOT && ["Internet", setRow("Internet check", "internet", choice("internet", internetChoices(c.internet || ""), c.internet || ""), internetNote())],
-    !SNAPSHOT && ["System",
+    !readOnly() && ["Internet", setRow("Internet check", "internet", choice("internet", internetChoices(c.internet || ""), c.internet || ""), internetNote())],
+    !readOnly() && ["System",
       (S.startup == null ? "" : setRow("Start at sign-in", "startup", setSwitch("startup", S.startup)))
       + setRow("ClarityNet program", S.server ? "serverstop" : "quit", S.server ? "" : '<button class="btn sm warn" type="button" data-set="quit">Quit</button>',
                `Running since ${day(S.started)}, ${clock(S.started)}`)
       + setRow("Maker names", "makers", S.vendors ? `<span class="ok">${I.check}Installed</span>` : '<button class="btn sm" type="button" data-set="makers">Download</button>',
                S.vendors ? "" : "About 1.4 MB, one time")],
-    !SNAPSHOT && S.server && ["Security", securityBody()],
-    !SNAPSHOT && S.server && ["Integrations", integrationsBody()],
-    !SNAPSHOT && ["Data", dataFrozen(backupRows()
+    !readOnly() && S.server && ["Security", securityBody()],
+    !readOnly() && S.server && ["Integrations", integrationsBody()],
+    viewer() && ["Family view", setRow("Viewing only", "viewer", '<button class="btn sm" type="button" data-end="me" data-me="1">Sign out</button>',
+                                       "You can look, not change")],
+    !readOnly() && ["Data", dataFrozen(backupRows()
       + setRow("Answer times", "trend", clear("history", "Clear"), `${data.answers || 0} saved`)
       + setRow("Online history and activity", "presence", clear("sessions", "Clear"), `${data.stays || 0} ${plural(data.stays || 0, "time", "times")} online, last ${Math.max(8, keepDays())} days`)
       + setRow("Keep away devices", "keep", choice("keep", [[1, "1 day"], [7, "7 days"], [30, "30 days"]], keepDays()))
@@ -225,13 +234,14 @@ function goneNote(c) {
 /* Security: the password (Change opens a form in place), every signed-in device (this one first), access tokens and
    the activity log. While a form is open (or a new token shows) the section is not redrawn, so what is typed, shown and
    said in it stays. */
-const securityBusy = () => pwOpen || tokenForm || !!tokenMade;
+const securityBusy = () => pwOpen || tokenForm || !!tokenMade || !!famForm || !!famMade || !!twoSetup || !!twoCodes || twoOff;
 function securityBody() {
   if (securityBusy() && securityFrozen) return securityFrozen;
   const rows = sessionRows || [], shown = sessionsAll ? rows : rows.slice(0, SESSIONS_SHOWN), more = rows.length - shown.length;
   const html = setRow("Password", "security", pwOpen ? "" : '<button class="btn sm" type="button" data-sec="change">Change</button>',
                       pwOpen ? "Type your current password, then the new one" : "Changing it signs out other devices")
     + (pwOpen ? passwordForm() : "")
+    + twoStepBlock() + familyBlock()
     + setRow("Signed in", "sessions", "", sessionRows ? `${rows.length} ${plural(rows.length, "device", "devices")}` : "Looking…", "ss-head")
     + (shown.length ? `<ul class="ss-list">${shown.map(sessionRow).join("")}</ul>` : "")
     + (more > 0 ? `<button class="btn sm ss-more" type="button" data-sec="more">Show ${more} more</button>` : "")
@@ -383,15 +393,22 @@ async function metricsAction(button) {
 }
 
 /* ---------- activity: sign-ins and security changes, 20 at a time ---------- */
-const WHO_DID = e => e.who && e.who.startsWith("token ") ? "Token " + e.who.slice(6) : e.who === "command line" ? "On the server" : "";
+const WHO_DID = e => e.who && e.who.startsWith("token ") ? "Token " + e.who.slice(6) : e.who === "command line" ? "On the server" : e.who === "family" ? "Family" : "";
 const SEC_SAY = {
   setup: e => e.who === "command line" ? "Password set from a file at start" : `Set up the password on ${e.device}`,
-  signin: e => `Signed in on ${e.device}`,
+  signin: e => `${e.who === "family" ? "Family signed in" : "Signed in"} on ${e.device}`,
   failed: () => "Wrong password",
   code: () => "Wrong setup code",
   lockout: () => "Too many wrong tries: sign-in paused",
   token_failed: () => "Wrong access token",
-  signout: e => `Signed out on ${e.device}`,
+  code_failed: () => "Wrong two-step code",
+  recovery_used: () => "Used a recovery code",
+  two_step_on: () => "Turned on two-step sign-in",
+  two_step_off: e => e.who === "command line" ? "Two-step sign-in turned off on the server" : "Turned off two-step sign-in",
+  viewer_on: () => "Turned on family view",
+  viewer_changed: () => "Changed the family password",
+  viewer_off: () => "Turned off family view",
+  signout: e => `${e.who === "family" ? "Family signed out" : "Signed out"} on ${e.device}`,
   ended: e => `Signed out ${e.what || "a device"}`,
   others: () => "Signed out every other device",
   password: () => "Changed the password",
@@ -404,10 +421,11 @@ const SEC_SAY = {
   backup: () => "Downloaded a backup",
   restore: e => e.what === "replace" ? "Restored a backup in place of everything" : "Restored a backup, added to what was here",
 };
-const BAD_EVENTS = ["failed", "code", "lockout", "token_failed"];
+const BAD_EVENTS = ["failed", "code", "lockout", "token_failed", "code_failed"];
 function secIcon(e) {
   if (BAD_EVENTS.includes(e.event)) return I.alert;
   if (e.event.startsWith("token")) return I.code;
+  if (e.event.startsWith("viewer")) return I.eye;
   if (e.event.startsWith("place")) return I.bellSm;
   if (e.event === "backup" || e.event === "restore") return I.download;
   if (["signin", "signout", "setup"].includes(e.event) && e.device) return sessionIcon(e.device);
@@ -443,7 +461,7 @@ async function loadActivity(older) {
 const sessionIcon = device => glyph(KINDS[/Android|iPhone|iPad/.test(device) ? "phone" : "computer"][1], 18);
 function sessionRow(r) {
   return `<li class="ss-row${r.current ? " me" : ""}"><span class="ss-ico">${sessionIcon(r.device)}</span>
-    <div><b><span>${esc(r.device)}</span>${r.current ? '<em class="ss-this">This device</em>' : ""}</b>
+    <div><b><span>${esc(r.device)}</span>${r.current ? '<em class="ss-this">This device</em>' : r.role === "viewer" ? '<em class="ss-this ss-fam">Family</em>' : ""}</b>
       <small>${esc(r.address || "Address unknown")} · ${r.current ? "Now" : "Last used " + ago(r.last)}</small></div>
     <button class="btn sm" type="button" data-end="${esc(r.id)}"${r.current ? ' data-me="1"' : ""} aria-label="Sign out ${esc(r.device)}${r.current ? " (this device)" : ""}">Sign out</button></li>`;
 }
@@ -459,6 +477,214 @@ function passwordForm() {
     <p class="a-note" id="pw-written" hidden aria-live="polite">Write it down or save it in your password manager before you save.</p>
     <div class="pw-acts"><button class="btn sm" type="button" data-sec="cancel">Cancel</button><button class="btn sm solid pw-go" type="submit">Save password</button></div>
   </form>`;
+}
+
+/* ---------- two-step sign-in: a code from an authenticator app after the password ---------- */
+const groupKey = key => key.replace(/(.{4})/g, "$1 ").trim();     // JBSW Y3DP ...: easier to type by hand
+function twoStepBlock() {
+  const t = S.two_step || {on: false, left: 0}, busy = twoSetup || twoCodes || twoOff;
+  const left = t.left <= 2 ? `<b class="ts-low">${t.left} recovery ${plural(t.left, "code", "codes")} left</b>` : `${t.left} recovery codes left`;
+  const note = twoCodes ? "On" : t.on ? `On · ${left}${info("recovery")}` : twoSetup ? "Scan the code, then type what your app shows" : "A code from an app after your password";
+  const button = busy ? "" : t.on ? '<button class="btn sm" type="button" data-two="off">Turn off</button>' : '<button class="btn sm" type="button" data-two="begin">Turn on</button>';
+  return setRow("Two-step sign-in", "twostep", button, note, "ts-head")
+    + (twoCodes ? recoveryHTML() : twoSetup ? twoSetupHTML() : twoOff ? twoOffHTML() : "");
+}
+
+function twoSetupHTML() {
+  return `<form class="pl-form ts-form" id="ts-form" novalidate aria-label="Turn on two-step sign-in">
+    <div class="ts-scan"><div class="pl-qr">${qrSVG(twoSetup.uri, "QR code for your authenticator app")}</div>
+      <div class="pl-how"><b>1. Scan it with your app</b><small>Google Authenticator, Microsoft Authenticator, 1Password, Bitwarden or Aegis.</small></div></div>
+    <p class="a-label ts-or">Or type this key${info("twokey")}</p>
+    <div class="tk-code ts-key"><code>${esc(groupKey(twoSetup.secret))}</code>
+      <button class="btn sm" type="button" data-copy="${esc(twoSetup.secret)}" data-said="the key" aria-label="Copy the key">${I.copy}Copy</button></div>
+    <label class="a-label" for="ts-code">2. Type the 6-digit code it shows</label>
+    <div class="a-field"><input id="ts-code" class="a-code ts-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" spellcheck="false" aria-describedby="ts-code-err"></div>
+    <p class="a-err" id="ts-code-err" aria-live="polite"></p>
+    <div class="pw-acts"><button class="btn sm" type="button" data-two="cancel">Cancel</button><button class="btn sm solid ts-go" type="submit">Turn on</button></div>
+  </form>`;
+}
+
+/* The recovery codes, this one time: Copy, Download as text, then Done. */
+function recoveryHTML() {
+  return `<div class="pl-form tk-made rc-made" role="group" aria-label="Recovery codes">
+    <div class="pl-head"><span class="pl-ico">${I.check}</span><b>Two-step sign-in is on</b></div>
+    <p class="tk-warn">${I.alert}<span>Save these recovery codes now. You won't see them again.</span>${info("recovery")}</p>
+    <ol class="rc-list">${twoCodes.map(code => `<li><code>${esc(code)}</code></li>`).join("")}</ol>
+    <div class="pw-acts rc-acts"><button class="btn sm" type="button" data-copy="${esc(twoCodes.join("\n"))}" data-said="the recovery codes">${I.copy}Copy</button>
+      <button class="btn sm" type="button" data-two="download">${I.download}Download as text</button><span class="rc-gap"></span>
+      <button class="btn sm solid" type="button" data-two="done">Done</button></div>
+  </div>`;
+}
+
+function twoOffHTML() {
+  return `<form class="pw-form ts-off" id="ts-off" novalidate aria-label="Turn off two-step sign-in">
+    <input class="sr" type="text" name="username" value="owner" autocomplete="username" tabindex="-1" aria-hidden="true">
+    ${authPassword("ts-pass", "Your password", "current-password")}
+    <div class="pw-acts"><button class="btn sm" type="button" data-two="cancel">Cancel</button><button class="btn sm warn ts-go" type="submit">Turn off</button></div>
+  </form>`;
+}
+
+/* Open or close one of the cards; `to` gets the focus afterwards. */
+function twoShow(changes, to) {
+  if ("setup" in changes) twoSetup = changes.setup;
+  if ("codes" in changes) twoCodes = changes.codes;
+  if ("off" in changes) twoOff = changes.off;
+  securityFrozen = "";
+  renderSettings();
+  const el = to && $("set-body").querySelector(to);
+  if (el) { el.closest(".pl-form, .pw-form, .set-row").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"}); el.focus({preventScroll: true}); }
+}
+
+async function twoAction(button) {
+  const what = button.dataset.two;
+  if (what === "begin") {
+    if (button.disabled) return;
+    authBusy(button, "Starting…");
+    const answer = await authPost("/api/two-step", {action: "begin"});
+    authBusy(button);
+    if (answer.status === 401) return signedOut();
+    if (!answer.ok) return toast(answer.error);
+    return twoShow({setup: answer.body}, "#ts-code");
+  }
+  if (what === "off") return twoShow({off: true}, "#ts-pass");
+  if (what === "cancel") return twoShow({setup: null, off: false}, '[data-two="begin"], [data-two="off"]');
+  if (what === "download") {
+    const text = ["ClarityNet recovery codes", `For ${homeAddress()}`, `Made ${new Date().toLocaleString()}`, "",
+      "Each code signs you in once, in place of a code from your app.", "", ...twoCodes.map((code, i) => `${i + 1}. ${code}`), ""].join("\r\n");
+    return saveFile(new Blob([text], {type: "text/plain"}), "recovery-codes", "txt", true);
+  }
+  if (what === "done") return twoShow({codes: null}, '[data-two="off"]');
+}
+
+async function confirmTwoStep(form) {
+  const field = $("ts-code"), go = form.querySelector(".ts-go"), code = field.value.replace(/\s/g, "");
+  if (go.disabled) return;
+  if (!/^\d{6}$/.test(code)) { authSay(field, "Type the 6 digits your app shows."); return field.focus(); }
+  authBusy(go, "Checking…");
+  const answer = await authPost("/api/two-step", {action: "confirm", code});
+  authBusy(go);
+  if (answer.status === 401) return signedOut();
+  if (!answer.ok) {
+    if (answer.wait) return authWait(field, go, answer.wait, "throttle");
+    authSay(field, answer.error);
+    field.focus();
+    return field.select();
+  }
+  S.two_step = {on: true, left: answer.body.recovery.length};      // the next state says the same
+  twoShow({setup: null, codes: answer.body.recovery}, '.rc-made [data-copy]');
+  toast("Two-step sign-in is on", I.check);
+  loadActivity();
+}
+
+async function turnOffTwoStep(form) {
+  const pass = $("ts-pass"), go = form.querySelector(".ts-go");
+  if (go.disabled) return;
+  if (!pass.value) { authSay(pass, "Type your password."); return pass.focus(); }
+  authBusy(go, "Turning off…");
+  const answer = await authPost("/api/two-step", {action: "off", password: pass.value});
+  authBusy(go);
+  if (answer.status === 401) return signedOut();
+  if (!answer.ok) {
+    if (answer.wait) return authWait(pass, go, answer.wait, "throttle");
+    authSay(pass, answer.error);
+    return pass.focus();
+  }
+  S.two_step = {on: false, left: 0};
+  twoShow({off: false}, '[data-two="begin"]');
+  toast("Two-step sign-in is off", I.check);
+  loadActivity();
+}
+
+/* ---------- family view: a second password that can look, not change ---------- */
+/* Where family members open the dashboard: this page's address, or the server's own on the network when this page
+   runs on the server itself. */
+function homeAddress() {
+  const local = /^(localhost|127\.|\[::1\])/.test(location.host), there = (S.addresses || [])[0];
+  return (local && there ? there : location.origin).replace(/\/+$/, "");
+}
+
+function familyBlock() {
+  const on = !!S.family, busy = famForm || famMade, signed = (sessionRows || []).filter(r => r.role === "viewer").length;
+  const note = famMade ? "On" : famForm ? (on ? "A new one signs your family out" : "Your family signs in with this password")
+    : on ? (sessionRows ? `On · ${signed ? `${signed} family ${plural(signed, "device", "devices")} signed in` : "Nobody signed in yet"}` : "On") : "Off";
+  const buttons = busy ? "" : on ? '<span class="fv-acts"><button class="btn sm" type="button" data-fam="change">New password</button>'
+    + '<button class="btn sm" type="button" data-fam="off">Turn off</button></span>' : '<button class="btn sm" type="button" data-fam="on">Turn on</button>';
+  return setRow("Family view", "family", buttons, note, "fv-head") + (famMade ? familyShareHTML() : famForm ? familyFormHTML() : "");
+}
+
+function familyFormHTML() {
+  return `<form class="pw-form fv-form" id="fv-form" novalidate aria-label="${famForm === "on" ? "Turn on family view" : "New family password"}">
+    <input class="sr" type="text" name="username" value="family" autocomplete="username" tabindex="-1" aria-hidden="true">
+    ${authPassword("fv-pass", "Family password", "new-password", true)}
+    ${authPassword("fv-again", "Family password again", "new-password")}
+    <div class="a-suggest"><button class="a-link" type="button" data-fam="suggest">Suggest a passphrase</button>${info("passphrase")}</div>
+    <p class="a-note" id="fv-written" hidden aria-live="polite">You can copy it to share on the next step.</p>
+    <div class="pw-acts"><button class="btn sm" type="button" data-fam="cancel">Cancel</button><button class="btn sm solid fv-go" type="submit">${famForm === "on" ? "Turn on" : "Save password"}</button></div>
+  </form>`;
+}
+
+/* "Share this with family": the address and the password, each with Copy, this one time. */
+function familyShareHTML() {
+  const url = homeAddress();
+  return `<div class="pl-form tk-made fv-made" role="group" aria-label="Share with family">
+    <div class="pl-head"><span class="pl-ico">${I.check}</span><b>Share this with family</b>${info("familyshare")}</div>
+    <p class="a-label">Address</p>
+    <div class="tk-code"><code>${esc(url)}</code><button class="btn sm" type="button" data-copy="${esc(url)}" data-said="the address" aria-label="Copy the address">${I.copy}Copy</button></div>
+    <p class="a-label">Family password</p>
+    <div class="tk-code"><code>${esc(famMade)}</code><button class="btn sm" type="button" data-copy="${esc(famMade)}" data-said="the family password" aria-label="Copy the family password">${I.copy}Copy</button></div>
+    <small class="tk-how">They see everything and can use Ping now, but can't change anything.</small>
+    <div class="pw-acts"><button class="btn sm solid" type="button" data-fam="done">Done</button></div>
+  </div>`;
+}
+
+function famShow(form, made, to) {
+  famForm = form;
+  famMade = made;
+  securityFrozen = "";
+  renderSettings();
+  if (form) authLength($("fv-pass"));
+  const el = to && $("set-body").querySelector(to);
+  if (el) { el.closest(".pl-form, .pw-form, .set-row").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"}); el.focus({preventScroll: true}); }
+}
+
+async function familyAction(button) {
+  const what = button.dataset.fam;
+  if (what === "on" || what === "change") return famShow(what, "", "#fv-pass");
+  if (what === "cancel" || what === "done") return famShow("", "", S.family ? '[data-fam="change"]' : '[data-fam="on"]');
+  if (what === "suggest") {
+    try { authFill($("fv-pass"), $("fv-again"), (await api("/api/passphrase", "POST", {})).passphrase, $("fv-written")); }
+    catch (err) { toast(err.fromScanner ? err.message : "ClarityNet doesn't answer"); }
+    return;
+  }
+  if (what === "off") {
+    if (!button.dataset.sure) return sure(button, "Click again to turn off");
+    try {
+      S = await api("/api/viewer", "POST", {off: true});
+      render(true);
+      toast("Family view off. Family devices are signed out", I.check, 3600);
+      loadSecurity();
+      const on = $("set-body").querySelector('[data-fam="on"]');
+      if (on) on.focus({preventScroll: true});
+    } catch (err) { toast(err.fromScanner ? err.message : "ClarityNet doesn't answer"); }
+  }
+}
+
+async function saveFamily(form) {
+  const pass = $("fv-pass"), again = $("fv-again"), go = form.querySelector(".fv-go");
+  if (go.disabled) return;
+  const problem = authNewProblem(pass, again);
+  if (problem) { authSay(...problem); return problem[0].focus(); }
+  const changing = famForm === "change";
+  authBusy(go, "Saving…");
+  const answer = await authPost("/api/viewer", {password: pass.value});
+  authBusy(go);
+  if (answer.status === 401) return signedOut();
+  if (!answer.ok) { authSay(pass, answer.error); return pass.focus(); }
+  S = answer.body;
+  famShow("", pass.value, ".fv-made [data-copy]");
+  render(true);
+  toast(changing ? "New family password. Family devices are signed out" : "Family view on", I.check, 3600);
+  loadSecurity();
 }
 
 async function loadSecurity() {
@@ -542,9 +768,10 @@ async function savePassword(form) {
 
 $("settings").addEventListener("submit", event => {
   const id = event.target.id;
-  if (id !== "pw-form" && id !== "pl-form" && id !== "tk-form") return;
+  const send = {"pw-form": savePassword, "pl-form": savePlace, "tk-form": makeToken, "fv-form": saveFamily, "ts-form": confirmTwoStep, "ts-off": turnOffTwoStep}[id];
+  if (!send) return;
   event.preventDefault();
-  if (id === "pl-form") savePlace(event.target); else if (id === "tk-form") makeToken(event.target); else savePassword(event.target);
+  send(event.target);
 });
 $("settings").addEventListener("input", event => {
   const id = event.target.id;
@@ -554,7 +781,8 @@ $("settings").addEventListener("input", event => {
     if ($("pl-said")) { $("pl-said").className = "pl-said"; $("pl-said").textContent = ""; }   // a result says nothing about the new values
     return;
   }
-  if (id === "tk-name") return authSay(event.target, "");
+  if (id === "tk-name" || id === "fv-again" || id === "ts-code" || id === "ts-pass") return authSay(event.target, "");
+  if (id === "fv-pass") { authSay(event.target, ""); authLength(event.target); $("fv-written").hidden = true; return; }
   if (id !== "pw-cur" && id !== "pw-new" && id !== "pw-again") return;
   authSay(event.target, "");
   if (id === "pw-new") { authLength(event.target); $("pw-written").hidden = true; }
@@ -686,6 +914,10 @@ $("settings").addEventListener("click", event => {
   }
   const tok = event.target.closest("[data-tok]");
   if (tok) return tokenAction(tok);
+  const two = event.target.closest("[data-two]");
+  if (two) return twoAction(two);
+  const fam = event.target.closest("[data-fam]");
+  if (fam) return familyAction(fam);
   const mx = event.target.closest("[data-mx]");
   if (mx) return metricsAction(mx);
   const bk = event.target.closest("[data-bk]");

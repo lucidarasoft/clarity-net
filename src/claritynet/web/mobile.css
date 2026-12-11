@@ -12,6 +12,8 @@
   .net-menu{position:fixed;left:12px;right:12px;top:58px;width:auto}
   .actions{width:auto;gap:6px}
   #status{display:none}
+  .ro-tag{padding-left:8px}
+  .ro-tag>span{display:none}                /* the eye and its "i" say it on a phone */
   .icon-btn,.ghost{width:38px;height:38px}
 
   /* summary row: count and status on the left, a mini radar on the right */

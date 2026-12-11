@@ -217,3 +217,30 @@
 .bk-hint{min-height:2.8em;margin:8px 0 0;color:var(--muted);font-size:12.5px;line-height:1.4}
 .bk-card .a-check{margin-top:8px}
 .bk-card .a-err{overflow-wrap:anywhere}
+/* Settings > Security: two-step sign-in (QR code, key, first code; recovery codes shown once) and family view */
+.ts-scan{display:flex;align-items:center;gap:14px;margin-top:2px}
+.ts-scan .pl-how{flex:1}
+.ts-form .a-label{margin-top:14px}
+.ts-form .ts-or{display:flex;align-items:center;gap:4px}
+.ts-key{margin-top:6px}
+.ts-key code{letter-spacing:.04em}
+.ts-form input.ts-code{max-width:200px}
+.ts-low{color:var(--accent);font-weight:600}
+.rc-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;margin:12px 0 0;padding:12px 14px 12px 34px;border:1px solid var(--line);border-radius:10px;background:var(--panel);
+  font:500 13px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--muted)}
+.rc-list code{color:var(--ink);font:inherit;letter-spacing:.06em;user-select:all}
+.rc-acts{flex-wrap:wrap}
+.rc-acts .btn{gap:6px}
+.rc-acts .btn svg{width:14px;height:14px}
+.rc-gap{flex:1}
+.fv-acts{display:flex;flex:none;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.fv-made .pl-head{display:flex;align-items:center}
+.fv-made .a-label{margin-top:12px;font-size:13px}
+.fv-made .tk-code{margin-top:6px}
+.ss-fam{background:color-mix(in srgb,var(--c-dev) 14%,transparent);color:var(--c-dev)}
+@media (max-width:420px){
+  .ts-scan{flex-direction:column;align-items:stretch}
+  .ts-scan .pl-qr{align-self:center;width:156px;height:156px}
+  .rc-list{grid-template-columns:minmax(0,1fr)}
+  .rc-gap{display:none}
+}

@@ -121,8 +121,8 @@ function plotInternet() {
   const state = off ? " bad" : timed || net.online ? " on" : "";
   chip.className = "inet" + state;
   $("uplink").setAttribute("class", "uplink" + state);
-  chip.disabled = !!SNAPSHOT;
-  chip.title = net.target ? `Ping to ${net.target}` + (timed ? "" : ": no answer") : SNAPSHOT ? "" : "Measure how fast the internet answers";
+  chip.disabled = readOnly();                    // it opens Settings > Internet
+  chip.title = net.target ? `Ping to ${net.target}` + (timed ? "" : ": no answer") : readOnly() ? "" : "Measure how fast the internet answers";
   setHTML(chip, I.globe + `<span>${timed ? took(net.ms) : off ? "Offline" : net.online ? "Online" : net.target ? "No answer" : "Internet"}</span>`);
 }
 

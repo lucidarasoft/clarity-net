@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """server.py: the page, every API route and its checks, unchanged-state polling and the terminal list."""
 
+import base64
 import contextlib
 import http.client
 import io
@@ -861,7 +862,7 @@ class SignIn(Signed):
         rows = self.listed(laptop)
         self.assertEqual([(r["device"], r["address"], r["current"]) for r in rows],
                          [("Browser on unknown system", "127.0.0.1", True), ("Chrome on Android", "127.0.0.1", False)])
-        self.assertEqual(set(rows[0]), {"id", "device", "address", "last", "current"})
+        self.assertEqual(set(rows[0]), {"id", "device", "address", "last", "role", "current"})
         raw = self.client.call("POST", "/api/sessions", {}, headers=laptop)[2].decode()
         for cookie in (laptop, phone):
             token = cookie["Cookie"].split("=", 1)[1]
@@ -1192,6 +1193,122 @@ class HomeScreen(Signed):
         self.assertEqual(status, 200)
         self.assertIn(b'rel="manifest"', page)
         self.assertNotIn(b"serviceWorker", page)                                      # no service worker
+
+
+FAMILY = "kettle-meadow-lantern-pebble"
+
+
+class FamilyView(Signed):
+    """#38: a family session can look and ping, nothing else; its state leaves out alert places and files."""
+
+    def family(self, owner):
+        status, answer = self.call_json("POST", "/api/viewer", {"password": FAMILY}, owner)
+        self.assertEqual(status, 200, answer)
+        status, headers, raw = self.client.call("POST", "/api/login", {"password": FAMILY})
+        self.assertEqual((status, json.loads(raw)), (200, {"ok": True}))
+        return {"Cookie": headers["Set-Cookie"].split(";")[0]}
+
+    def call_json(self, method, path, body, headers):
+        status, _, raw = self.client.call(method, path, body, headers=headers)
+        return status, json.loads(raw) if raw else None
+
+    def test_family_can_only_look_and_ping(self):
+        family = self.family(self.signed_in())
+        for path in [*server.Handler.POST, "/api/quit"]:              # walks every route: a new one is denied by default
+            if path in server.OPEN:
+                continue
+            with mock.patch.object(self.scanner, "start"), mock.patch.object(server, "download_vendors"):
+                status, answer = self.call_json("POST", path, {"key": NAS}, family)
+            if path in server.VIEWER_OK:
+                self.assertNotEqual(status, 403, path)
+            else:
+                self.assertEqual((status, answer), (403, {"error": "Viewing only."}), path)
+        self.assertEqual(server.VIEWER_OK, ("/api/ping",))
+        self.assertEqual(self.client.call("GET", "/api/backup", headers=family)[0], 403)
+        for path in ("/", "/api/export", "/api/v1/devices"):
+            self.assertEqual(self.client.call("GET", path, api=path != "/", headers=family)[0], 200, path)
+        self.assertEqual(self.client.call("POST", "/api/logout", {}, headers=family)[0], 200)
+        self.assertEqual(self.client.call("GET", "/api/state", headers=family)[0], 401)
+
+    def test_state_says_the_role_and_hides_secrets_from_family(self):
+        owner = self.signed_in()
+        family = self.family(owner)
+        state = self.call_json("GET", "/api/state", None, family)[1]
+        self.assertEqual(state["role"], "viewer")
+        for key in server.VIEWER_HIDDEN:
+            self.assertNotIn(key, state)
+        self.assertNotIn("family", state)
+        self.assertNotIn("two_step", state)
+        self.assertEqual(state["devices"][0]["name"], "Living-Room-TV")
+        mine = self.call_json("GET", "/api/state", None, owner)[1]
+        self.assertEqual((mine["role"], mine["family"], mine["two_step"]), ("owner", True, {"on": False, "left": 0}))
+        self.assertIn("alerts", mine)
+        self.assertNotIn(b'"role"', server.page_for(self.scanner.snapshot()).encode("utf-8"))   # a saved report has none
+
+    def test_family_password_rules_and_off(self):
+        owner = self.signed_in()
+        self.assertEqual(self.call_json("POST", "/api/viewer", {"password": GOOD}, owner),
+                         (400, {"error": "Pick a different password from yours.", "field": "password"}))
+        self.assertEqual(self.call_json("POST", "/api/viewer", {}, owner)[0], 400)
+        family = self.family(owner)
+        sessions = self.call_json("POST", "/api/sessions", {}, owner)[1]["sessions"]
+        self.assertEqual(sorted(row["role"] for row in sessions), ["owner", "viewer"])
+        self.assertEqual(self.call_json("POST", "/api/viewer", {"off": True}, owner)[0], 200)
+        self.assertEqual(self.client.call("GET", "/api/state", headers=family)[0], 401)       # signed out at once
+        self.assertEqual(self.client.call("GET", "/api/state", headers=owner)[0], 200)
+        self.assertEqual(self.client.call("POST", "/api/login", {"password": FAMILY})[0], 401)
+        token, _ = self.auth.tokens.make("Script", "change", 30)
+        self.assertEqual(self.client.call("POST", "/api/viewer", {"off": True}, headers={"Authorization": "Bearer " + token})[0], 403)
+
+
+class TwoStepSignIn(Signed):
+    """#39: with two-step sign-in on, the password alone gives no session."""
+
+    def call_json(self, path, body, headers=None):
+        status, answer_headers, raw = self.client.call("POST", path, body, headers=headers)
+        return status, answer_headers, json.loads(raw)
+
+    def code(self, secret):
+        return auth.totp(base64.b32decode(secret), int(time.time() // auth.TOTP_STEP))
+
+    def turn_on(self, owner):
+        status, _, begun = self.call_json("/api/two-step", {"action": "begin"}, owner)
+        self.assertEqual(status, 200)
+        self.assertRegex(begun["uri"], r"^otpauth://totp/ClarityNet:[^?]+\?secret=" + begun["secret"] + "&issuer=ClarityNet&algorithm=SHA1&digits=6&period=30$")
+        status, _, wrong = self.call_json("/api/two-step", {"action": "confirm", "code": "abc"}, owner)
+        self.assertEqual((status, wrong), (400, {"error": "That code is not right.", "field": "code"}))
+        status, _, done = self.call_json("/api/two-step", {"action": "confirm", "code": self.code(begun["secret"])}, owner)
+        self.assertEqual((status, len(done["recovery"])), (200, 10))
+        return begun["secret"], done["recovery"]
+
+    def test_password_then_code(self):
+        secret, codes = self.turn_on(self.signed_in())
+        status, headers, answer = self.call_json("/api/login", {"password": GOOD})
+        self.assertEqual((status, answer["need"]), (200, "code"))
+        self.assertNotIn("Set-Cookie", headers)                                  # a right password alone: no session
+        status, headers, answer = self.call_json("/api/login/code", {"pending": answer["pending"], "code": "12x"})
+        self.assertEqual((status, answer["field"]), (401, "code"))
+        self.assertNotIn("Set-Cookie", headers)
+        self.assertEqual(self.call_json("/api/login/code", {"pending": "made-up", "code": "123456"})[2]["field"], "pending")
+        self.assertEqual(self.client.call("POST", "/api/login/code", {"pending": "x"})[0], 400)
+        pending = self.call_json("/api/login", {"password": GOOD})[2]["pending"]
+        status, headers, answer = self.call_json("/api/login/code", {"pending": pending, "recovery": codes[0]})
+        self.assertEqual((status, answer), (200, {"ok": True}))
+        cookie = {"Cookie": headers["Set-Cookie"].split(";")[0]}
+        state = json.loads(self.client.call("GET", "/api/state", headers=cookie)[2])
+        self.assertEqual(state["two_step"], {"on": True, "left": 9})
+        self.assertEqual(self.call_json("/api/two-step", {"action": "off", "password": "wrong password here"}, cookie)[0], 400)
+        self.assertEqual(self.call_json("/api/two-step", {"action": "off", "password": GOOD}, cookie)[0], 200)
+        self.assertEqual(self.call_json("/api/login", {"password": GOOD})[2], {"ok": True})
+
+    def test_codes_never_reach_the_log(self):
+        with mock.patch.object(server, "log") as server_log:
+            secret, codes = self.turn_on(self.signed_in())
+            pending = self.call_json("/api/login", {"password": GOOD})[2]["pending"]
+            self.call_json("/api/login/code", {"pending": pending, "code": "000000"})
+        written = repr(auth.log.call_args_list) + repr(server_log.call_args_list) + (support.SANDBOX / f"signin-{self.id()}" / "security.json").read_text(encoding="utf-8")
+        for secret_text in (secret, pending, *codes, *(c.replace("-", "") for c in codes)):
+            self.assertNotIn(secret_text, written)
 
 
 TLS_FILES = Path(__file__).with_name("tls")

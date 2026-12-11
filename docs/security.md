@@ -54,7 +54,8 @@ Result: **Pass**, **Partial** (works, with a known gap) or **Later** (a planned 
 | Safe recovery of a forgotten password | Pass | Only on the server: `claritynet --set-password`; no e-mail or questions |
 | Passwords stored with a slow, salted hash | Pass | scrypt, see above |
 | Tell the owner about changes to sign-in details | Pass | Settings > Security > Activity (#35); an optional alert for a sign-in from a new device |
-| Multi-factor authentication | Later | #39 (two-step sign-in with an authenticator app) |
+| Multi-factor authentication | Pass | Two-step sign-in (#39): TOTP (RFC 6238, SHA-1, 6 digits, 30 s, one step either side), a code works once, 10 recovery codes stored as hashes; wrong codes count as wrong tries; owner only |
+| Least privilege for other users | Pass | Family view (#38): a read-only role; every change route answers 403 except Ping now (an allow-list), and its state holds no alert places or file paths |
 
 ### V7 Session management
 
@@ -67,7 +68,7 @@ Result: **Pass**, **Partial** (works, with a known gap) or **Later** (a planned 
 | Sign-out ends the session on the server | Pass | |
 | Other sessions end after a password change | Pass | Also after `--set-password` |
 | See and end active sessions | Pass | Settings > Security |
-| Ask for the password again before sensitive changes | Partial | Asked for a password change; not for alert places or ending sessions |
+| Ask for the password again before sensitive changes | Partial | Asked for a password change and turning two-step off; not for alert places, family view or ending sessions |
 
 ### V3 Web front end
 

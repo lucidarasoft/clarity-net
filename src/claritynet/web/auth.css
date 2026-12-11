@@ -59,3 +59,4 @@ body.locked .wrap>:not(.pop){visibility:hidden;opacity:0}     /* opacity too: an
   .a-title{font-size:20px}
 }
 @media (prefers-reduced-motion:reduce){.a-card,.a-help,.auth-layer{animation:none}}
+.a-foot-two{justify-content:space-between}

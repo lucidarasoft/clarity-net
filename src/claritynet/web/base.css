@@ -98,6 +98,9 @@ svg.i{display:block;flex:none}
 .nm-txt small .dot{display:inline-block;margin-right:5px;vertical-align:1px}
 
 .actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-left:auto}
+/* family view: a quiet chip that says nothing here can be changed */
+.ro-tag{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 4px 0 10px;border:1px solid var(--line);border-radius:99px;background:var(--card);color:var(--muted);font-size:12.5px;font-weight:500;white-space:nowrap}
+.ro-tag svg{width:15px;height:15px}
 #status{min-width:7ch;margin-right:4px;color:var(--muted);font-size:13px;text-align:right;font-variant-numeric:tabular-nums}
 /* the scanner has stopped: a red chip, so nobody thinks it is still watching */
 #status.stopped,.m-status.stopped{padding:4px 11px 5px 10px;border-radius:99px;background:color-mix(in srgb,var(--bad) 13%,transparent);color:var(--bad);font-weight:500;white-space:nowrap}

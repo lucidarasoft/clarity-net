@@ -9,6 +9,8 @@ function bar() {
   }
   const busy = S ? !!S.scanning : !stopped;      // before the first answer arrives, a scan is under way
   const every = cfg().every, auto = every > 0;
+  $("scan").hidden = viewer();                   // family view: the scans run on their own; "Viewing only" says why
+  $("ro-tag").hidden = !viewer();
   $("scan").disabled = busy || stopped;
   $("scan").classList.toggle("busy", busy && !stopped);
   $("export").disabled = shownAt === null || !S || !!S.error;
@@ -61,19 +63,19 @@ function netLimited(n) {
 }
 
 function networkRow(n, inMenu) {
-  const id = esc(n.id), name = esc(n.name), lim = S.update && !inMenu ? netLimited(n) : null;
+  const id = esc(n.id), name = esc(n.name), lim = S.update && !inMenu ? netLimited(n) : null, ro = readOnly();   // family view: open one, nothing else
   const status = (n.connected ? '<i class="dot on"></i>Connected' : "Last seen " + esc(ago(n.last_seen))) + ` · ${n.devices} ${plural(n.devices, "device", "devices")}`
     + (lim && lim.on ? " · Limited data" + (lim.from ? ` (from ${esc(lim.from)})` : "") : "");
   return `<${inMenu ? "div" : "li"} class="nm-row${n.id === S.viewing ? " on" : ""}" data-row="${id}" data-key="${id}">
     <button class="nm-pick" type="button"${inMenu ? ` role="menuitemradio" aria-checked="${n.id === S.viewing}"` : ""} data-net="${id}" title="${name}${n.cidr ? " · " + esc(n.cidr) : ""}">
       <span class="nm-ico">${kindIcon("router")}</span><span class="nm-txt"><b>${name}</b><small>${status}</small></span></button>
-    <button class="nm-act" type="button" data-rename="${id}" aria-label="Rename ${name}" title="Rename">${I.edit}</button>
-    ${n.connected ? "" : `<button class="nm-act nm-forget" type="button" data-forget="${id}" aria-label="Forget ${name}" title="Forget this network">${I.trash}</button>`}
+    ${ro ? "" : `<button class="nm-act" type="button" data-rename="${id}" aria-label="Rename ${name}" title="Rename">${I.edit}</button>`}
+    ${n.connected || ro ? "" : `<button class="nm-act nm-forget" type="button" data-forget="${id}" aria-label="Forget ${name}" title="Forget this network">${I.trash}</button>`}
     ${lim ? `<button class="bell gauge${lim.on ? " on" : ""}" type="button" data-limited="${id}" aria-pressed="${lim.on}" aria-label="Limited data on ${name}"
       title="${lim.on ? "Limited data on. Click to turn off" : "Limited data off. Click to turn on"}">${I.gauge}</button>` : ""}
     ${inMenu ? "" : `<button class="bell door${n.ports ? " on" : ""}" type="button" data-ports="${id}" aria-pressed="${n.ports}" aria-label="Port checks on ${name}"
       title="${n.ports ? "Port checks on. Click to turn off" : "Port checks off. Click to turn on"}">${n.ports ? I.door : I.dooroff}</button>`}
-    ${hasBells() ? `<button class="bell${n.alerts ? " on" : ""}" type="button" data-bell="${id}" aria-pressed="${n.alerts}" aria-label="Desktop alerts from ${name}"
+    ${hasBells() && !ro ? `<button class="bell${n.alerts ? " on" : ""}" type="button" data-bell="${id}" aria-pressed="${n.alerts}" aria-label="Desktop alerts from ${name}"
       title="${n.alerts ? "Alerts on. Click to turn off" : "Alerts off. Click to turn on"}">${n.alerts ? I.bellSm : I.bellOffSm}</button>` : ""}</${inMenu ? "div" : "li"}>`;
 }
 
@@ -90,6 +92,7 @@ function networkMenu() {
   const viewing = found.find(n => n.id === S.viewing);
   if (viewing && !rows.includes(viewing)) rows = [...rows.slice(0, -1), viewing];
   morphHTML(menu.querySelector(".nm-list"), rows.length ? rows.map(n => networkRow(n, true)).join("") : '<p class="nm-none">No networks match</p>');
+  menu.querySelector(".nm-manage").hidden = viewer();      // Settings > Networks changes things
   setHTML(menu.querySelector(".nm-manage"), `${I.sliders}<span>Manage networks</span><small>${q && found.length > rows.length ? `${found.length - rows.length} more` : S.networks.length}</small>`);
 }
 
@@ -97,7 +100,7 @@ function networkMenu() {
    says why, with "Turn on" (desktop alerts) or "Set up" (a server: Settings > Alerts). Only with two or more networks,
    where there would be bells. */
 function alertsNote(note) {
-  const off = !alertsAny() && S.networks.length > 1;
+  const off = !readOnly() && !alertsAny() && S.networks.length > 1;
   note.hidden = !off;
   if (off) setHTML(note, `<span class="an-ico">${I.bellOffSm}</span><p><b>${S.server ? "Alerts are not set up" : "Desktop alerts are off"}</b><small>Turn them on to choose which networks alert.</small></p>
     <button class="btn sm" type="button" data-notify>${S.server ? "Set up" : "Turn on"}</button>`);

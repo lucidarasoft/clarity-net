@@ -174,6 +174,15 @@ const TIPS = {
   server: "ClarityNet runs on this computer all day and you open it from other devices. Programs that act on this computer's own screen are hidden.",
   addresses: "Open one of these on any phone or computer at home. They work only on your home network.",
   security: "Who can open this dashboard, and how. A new password signs out every other device.",
+  viewer: "You can look, but not change anything. Ask the owner for changes.",
+  family: "A second password for your family. With it they see every device, its history and Insights, and can use Ping now. "
+    + "They can't rename, forget, scan or change settings. Your own password still gives full access.",
+  familyshare: "Family members open this address on their phone or computer at home and sign in with the family password. A new family password signs them out.",
+  twostep: "After your password, type a code from an app like Google Authenticator or Bitwarden. A leaked password alone is then not enough. "
+    + "Keep the time on the server and on your phone correct, or the codes won't match. Family view stays password only.",
+  twokey: "Can't scan the code? In your app choose to enter a key, type this one and pick Time based. Spaces don't matter.",
+  recovery: "Each recovery code signs you in once, in place of a code from your app. Keep them safe, like in a password manager. "
+    + "Running out? Turn two-step sign-in off and on again for 10 new ones.",
   sessions: "Each phone or browser that is signed in. Sign out any you don't know.",
   securitylog: "Sign-ins and security changes from the last 90 days. If you see one you don't know, change your password.",
   tokens: "Let other programs like Home Assistant read ClarityNet without your password. Remove a token to stop that program.",
@@ -188,7 +197,7 @@ const TIPS = {
   homescreen: "Over plain HTTP your phone makes a shortcut. Over HTTPS it can install ClarityNet as an app.",
   restoresettings: "Also take the backup's settings: scan times, alert rules, quiet hours and the like. Alert places, passwords and sign-ins are never in a backup: set them again here.",
   keys: () => "<kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>Devices, Insights, Activity\n<kbd>/</kbd>Search\n"
-    + (SNAPSHOT ? "" : "<kbd>R</kbd>Scan now\n<kbd>N</kbd>Name devices\n<kbd>F</kbd>Find a device\n<kbd>,</kbd>Settings\n") + "<kbd>Esc</kbd>Close or clear",
+    + (readOnly() ? "" : "<kbd>R</kbd>Scan now\n<kbd>N</kbd>Name devices\n<kbd>F</kbd>Find a device\n") + (SNAPSHOT ? "" : "<kbd>,</kbd>Settings\n") + "<kbd>Esc</kbd>Close or clear",
   autoupdate: () => (S && S.update && S.update.server
     ? "On: ClarityNet installs a new version by itself at night, from 2 to 5 am server time, when no page has been open for 10 minutes "
       + "and no scan runs. A security fix doesn't wait for the night. "
@@ -224,6 +233,10 @@ let polling = false, wasScanning = false, stopped = false, starting = false, wat
 let deferred = false;                  // a redraw waits while someone types in a row
 let locked = false;                    // server mode: the session ended and the sign-in card covers the page
 const cfg = () => (S && S.settings) || {every: 0, notify: false};      // background scans and desktop alerts live on the scanner
+/* Family view (server mode): a family session can look and use "Ping now", nothing else (the server says 403 to the rest).
+   readOnly: nothing on the page changes anything, as in a saved report. SNAPSHOT alone still means "no server at all". */
+const viewer = () => !!(S && S.role === "viewer");
+const readOnly = () => !!SNAPSHOT || viewer();
 const alertsAny = () => (!!cfg().notify && !(S && S.server)) || !!(S && S.alerts && S.alerts.places.length);   // desktop notices or a place
 /* What a toast adds when an alert would reach nobody yet: there is nowhere to send it, or its rule (Tell me when) is off. */
 const alertHint = rule => !alertsAny() ? (S.server ? ". Add a place for alerts in Settings" : ". Turn on alerts in Settings")
@@ -274,7 +287,7 @@ async function poll() {
 }
 
 async function scan() {
-  if (SNAPSHOT || stopped || starting || (S && S.scanning)) return;
+  if (readOnly() || stopped || starting || (S && S.scanning)) return;
   starting = true;
   try { draw(await api("/api/scan", "POST")); poll(); } catch (err) { halted(); }
   starting = false;

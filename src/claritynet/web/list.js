@@ -1,6 +1,9 @@
 /* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
 /* ---------- drawing ---------- */
+let roleShown = null;                  // server mode: "owner" or "viewer", as the page was drawn
 function draw(state) {
+  if (roleShown && state.role !== roleShown) return location.reload();   // signed in again as someone else: draw it all anew
+  roleShown = state.role || null;
   S = state;
   if (stopped) { stopped = false; scope.classList.remove("off"); if (!updating) toast("Scanner is running again"); }
   watchUpdate();
@@ -96,7 +99,8 @@ function render(force) {
   }
 
   const router = present.find(d => d.gateway);
-  $("hero-acts").hidden = !!SNAPSHOT || past;
+  $("hero-acts").hidden = !!SNAPSHOT || past || (viewer() && !router);
+  $("find-btn").hidden = viewer();
   $("router").hidden = !router;
   if (router) {
     $("router").href = router.web || `http://${router.ip}/`;
@@ -107,9 +111,9 @@ function render(force) {
 
   const fresh = devs.filter(d => d.new), nameless = toReview().filter(d => !d.away && !d.new);
   const later = keep.get("later", "").split(","), askNames = nameless.some(d => !later.includes(d.key));
-  const ask = !past && !!shown && !shown.asked && !SNAPSHOT && alertsAny();    // a new network: may it send alerts? (only asked while alerts go somewhere)
+  const ask = !past && !!shown && !shown.asked && !readOnly() && alertsAny();    // a new network: may it send alerts? (only asked while alerts go somewhere)
   const mode = past ? "past" : ask ? "ask" : fresh.length ? "new" : askNames ? "names" : "";
-  $("notice").hidden = !mode || (!!SNAPSHOT && !past);
+  $("notice").hidden = !mode || (readOnly() && !past);         // family view: no naming or marking; only "Viewing <network>"
   $("notice").className = "notice " + mode;
   const here = connectedNetwork();
   $("notice-text").innerHTML = mode === "past" ? `Viewing ${esc(shown.name)}<span class="nt-sub">Last seen ${esc(when(shown.last_seen))}</span>${info("viewing")}`
@@ -126,7 +130,7 @@ function render(force) {
   document.title = past ? `${shown.name} · ClarityNet` : fresh.length ? `${fresh.length} new · ClarityNet` : "ClarityNet";   // say what the number is
 
   $("tools").hidden = false;
-  $("makers").hidden = !!SNAPSHOT || S.vendors;
+  $("makers").hidden = readOnly() || S.vendors;
   if (!counts[filter]) filter = "all";
   setHTML($("seg"), Object.entries(FILTERS).filter(([key]) => key === "all" || counts[key])
     .map(([key, [label]]) => `<button type="button" data-filter="${key}" aria-pressed="${key === filter}"${counts[key] >= 1000 ? ` title="${counts[key]}"` : ""}>${label}<i>${short(counts[key])}</i></button>`).join(""));

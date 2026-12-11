@@ -4,6 +4,7 @@
 """cli.py: options, --startup, --save, one copy at a time, ports, server mode, and a full start and stop."""
 
 import argparse
+import base64
 import contextlib
 import io
 import json
@@ -412,11 +413,47 @@ class Passwords(unittest.TestCase):
         self.data = support.SANDBOX / f"data-{self.id()}"
         vendors.set_data_dir(self.data)
 
-    def set_password(self, *typed):
-        with args_for("--set-password"), mock.patch.object(cli.getpass, "getpass", side_effect=typed), \
+    def set_password(self, *typed, flags=()):
+        with args_for("--set-password", *flags), mock.patch.object(cli.getpass, "getpass", side_effect=typed), \
                 contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as stop:
             cli.main()
         return stop.exception.code, out.getvalue()
+
+    def two_step_on(self):
+        """The owner with two-step sign-in on and a family password; returns a session that is signed in."""
+        owner = auth.Auth(self.data)
+        owner.set("plum-vivid-otter-canal")
+        with mock.patch.object(auth, "log"):
+            secret = owner.two_step_begin()
+            owner.two_step_confirm(auth.totp(base64.b32decode(secret), int(time.time() // 30)), "127.0.0.1")
+            owner.set_viewer("kettle-meadow-lantern-pebble", "127.0.0.1")
+        return owner.sessions.start(True)
+
+    def test_set_password_keeps_two_step_and_reset_two_step_turns_it_off(self):
+        token = self.two_step_on()
+        time.sleep(0.01)
+        self.assertEqual(self.set_password("a brand new pass phrase", "a brand new pass phrase")[0], 0)
+        self.assertEqual(auth.Auth(self.data).status(), {"family": True, "two_step": {"on": True, "left": 10}})
+        code, out = self.set_password("another new pass phrase", "another new pass phrase", flags=("--reset-two-step",))
+        self.assertEqual(code, 0)
+        self.assertIn("Two-step sign-in is off. Every device is signed out", out)
+        owner = auth.Auth(self.data)
+        self.assertEqual(owner.status(), {"family": True, "two_step": {"on": False, "left": 0}})
+        self.assertIsNone(owner.check(token))
+        self.assertEqual(owner.login("another new pass phrase", True, "127.0.0.1")[0], "owner")     # no code asked
+        self.assertEqual([e["event"] for e in owner.security.page()[0]][1:3], ["two_step_off", "password_reset"])
+
+    def test_set_password_refuses_the_family_password(self):
+        self.two_step_on()
+        code, out = self.set_password("kettle-meadow-lantern-pebble", "kettle-meadow-lantern-pebble")
+        self.assertEqual(code, 1)
+        self.assertIn("Pick a different password from the family one. Nothing changed.", out)
+
+    def test_reset_two_step_goes_with_set_password(self):
+        with args_for("--reset-two-step"), contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stop:
+            cli.main()
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("--reset-two-step goes with --set-password.", err.getvalue())
 
     def test_set_password_asks_twice_and_saves_a_hash(self):
         self.assertEqual(self.set_password("plum-vivid-otter-canal", "plum-vivid-otter-canal"), (0, mock.ANY))

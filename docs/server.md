@@ -343,6 +343,14 @@ docker exec -it claritynet claritynet --set-password
 
 Without Docker: `claritynet --set-password` (a Linux service: `sudo claritynet --set-password`).
 
+**Lost the phone with the authenticator app.** Sign in with one of your recovery codes ("Use a recovery code"), then
+turn two-step sign-in off and on again in Settings > Security with the new phone. No recovery codes either? On the
+server: `claritynet --set-password --reset-two-step` (Docker: `docker exec -it claritynet claritynet --set-password
+--reset-two-step`). It sets a new password, turns two-step off and signs every device out.
+
+**The two-step code is always wrong.** The server and the phone must agree on the time (within a minute). Check the
+server's clock (`timedatectl` on Linux) and the phone's automatic time.
+
 **"Too many tries. Try again in 0:30."** After 5 wrong passwords in 15 minutes, a device waits 30 seconds, then longer each time (up
 to 15 minutes). `--set-password` ends every wait.
 
