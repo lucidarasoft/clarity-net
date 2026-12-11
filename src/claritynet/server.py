@@ -36,7 +36,7 @@ from .vendors import download_vendors
 
 WEB = Path(__file__).with_name("web")
 CSS_FILES = ("base.css", "hero.css", "list.css", "views.css", "settings.css", "updates.css", "who.css", "auth.css", "extras.css", "mobile.css")
-JS_FILES = ("signin.js", "core.js", "bar.js", "list.js", "views.js", "detail.js", "radar.js", "qr.js", "settings.js", "updates.js", "who.js", "controls.js")    # one scope, in this order
+JS_FILES = ("signin.js", "core.js", "bar.js", "list.js", "views.js", "detail.js", "radar.js", "qr.js", "settings.js", "alerts.js", "security.js", "updates.js", "who.js", "controls.js")    # one scope, in this order
 AUTH_CSS, AUTH_JS = ("base.css", "auth.css"), ("signin.js", "auth.js")         # the setup and sign-in page (server mode)
 PAGES = ("/", "/index.html")
 OPEN = ("/api/setup", "/api/login", "/api/login/code", "/api/logout",  # server mode: the only routes that need no session
