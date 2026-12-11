@@ -1,72 +1,103 @@
 <!-- ClarityNet by LucidaraSoft (https://lucidarasoft.com) | Author: Oshan Pitigala | SPDX-License-Identifier: Apache-2.0 -->
 # Run ClarityNet all day
 
-This guide sets up ClarityNet on a computer that stays on, so you can open the dashboard from any phone or
-laptop at home and get alerts on your phone. It takes about 10 minutes.
+Run ClarityNet on a computer that stays on. Then open the dashboard from any phone or laptop at home, and get alerts
+on your phone. It takes about 10 minutes.
 
-Contents: [Pick a way](#pick-a-way) | [Docker in 3 steps](#docker-in-3-steps) |
-[Linux service](#linux-service) | [Windows or Mac at boot](#windows-or-mac-at-boot) | [Home Assistant](#home-assistant) | [First sign-in](#first-sign-in) | [Move your data](#move-your-data) | [Phone alerts](#phone-alerts) | [Away from home](#away-from-home) |
-[HTTPS](#https) | [NAS notes](#nas-notes) | [Problems and fixes](#problems-and-fixes) | [Updates](#updates) |
-[Security in short](#security-in-short)
+Contents: [Quick start](#quick-start) | [First sign-in](#first-sign-in) | [Docker](#docker) |
+[Linux service](#linux-service) | [Windows or Mac at boot](#windows-or-mac-at-boot) | [Home Assistant](#home-assistant) |
+[NAS notes](#nas-notes) | [Sign-in and family](#sign-in-and-family) | [Who can open it](#who-can-open-it) |
+[Away from home](#away-from-home) | [HTTPS](#https) | [Move your data](#move-your-data) |
+[Options as variables](#options-as-variables) | [Health check and logs](#health-check-and-logs) |
+[Problems and fixes](#problems-and-fixes) | [Updates](#updates) | [Security in short](#security-in-short)
 
-## Pick a way
+## Quick start
 
-| You have | Use |
-|---|---|
-| A Raspberry Pi, NAS or Linux server with Docker | [Docker](#docker-in-3-steps) (easiest) |
-| A Linux computer without Docker (Raspberry Pi OS, Debian, Ubuntu) | The [Linux service](#linux-service): one command |
-| A Windows PC or Mac that stays on | Install ClarityNet as usual, then [run it at boot](#windows-or-mac-at-boot): one command, or a tick in the Windows installer |
-| Home Assistant OS | The [Home Assistant add-on](#home-assistant): open it from Home Assistant's sidebar |
+Pick the line for your computer, run it, then go on with [First sign-in](#first-sign-in).
 
-Docker works on **Linux hosts only**. Docker Desktop on Windows and macOS runs containers inside a small virtual
-machine, so ClarityNet can't see your devices there. Use the normal install on those systems.
+**Raspberry Pi, NAS or Linux server with Docker** (easiest). In an empty folder, save
+[compose.yaml](https://github.com/lucidarasoft/clarity-net/blob/main/compose.yaml), set `TZ` in it to your time zone
+(for example `Asia/Colombo`), then:
 
-## Docker in 3 steps
+```
+docker compose up -d
+docker logs claritynet
+```
 
-1. Make a folder (for example `claritynet`) and save this as `compose.yaml` in it
-   (the same file is in the repository: [compose.yaml](../compose.yaml)). Set `TZ` to your time zone, for example
-   `Asia/Colombo` ([list of time zones](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)).
+**Linux without Docker** (Raspberry Pi OS, Debian, Ubuntu and others with systemd):
 
-   ```yaml
-   services:
-     claritynet:
-       image: ghcr.io/lucidarasoft/claritynet:1
-       container_name: claritynet
-       network_mode: host               # to see the devices on your network (Linux only)
-       restart: unless-stopped
-       environment:
-         TZ: Etc/UTC                    # your time zone, for log and alert times, e.g. Asia/Colombo
-       volumes:
-         - ./claritynet:/data           # your devices, names and settings
-       cap_drop: [ALL]
-       cap_add: [NET_RAW, NET_BIND_SERVICE]   # ping, and hearing the names phones give when they join
-       security_opt: [no-new-privileges:true]
-       read_only: true
-       tmpfs: [/tmp]
-   ```
+```
+sudo pipx install --global claritynet
+sudo claritynet --service on
+journalctl -u claritynet
+```
 
-2. Start it in that folder:
+**A Windows PC or Mac that stays on.** Windows: in the installer, tick **Run ClarityNet as a server all the time**
+(or, in a terminal opened as administrator: `claritynet --service on`). Mac: install with `pipx install claritynet`,
+then `sudo claritynet --service on`. Then open `http://127.0.0.1:8765` on that computer.
 
-   ```
-   docker compose up -d
-   ```
+**Home Assistant OS.** Settings > Add-ons > Add-on store > menu (three dots) > **Repositories**, add
+`https://github.com/lucidarasoft/clarity-net#home-assistant`, install **ClarityNet**, choose **Start** and turn on
+**Show in sidebar**.
 
-3. Read the address and the setup code:
+Docker works on **Linux hosts only**: Docker Desktop on Windows and macOS runs containers in a small virtual machine,
+where ClarityNet can't see your devices. Use the normal install there.
 
-   ```
-   docker logs claritynet
-   ```
+## First sign-in
 
-   Look for these lines (your address and code differ):
+The log shows lines like these (your address and code differ):
 
-   ```
-   2026-12-11 14:05:11  INFO  Dashboard: http://192.168.1.20:8765
-   2026-12-11 14:05:11  WARN  First start: open http://192.168.1.20:8765 and enter the setup code K7QD-3MZP
-   ```
+```
+2026-12-11 14:05:11  INFO  Dashboard: http://192.168.1.20:8765
+2026-12-11 14:05:11  WARN  First start: open http://192.168.1.20:8765 and enter the setup code K7QD-3MZP
+```
 
-Then go on with [First sign-in](#first-sign-in).
+![Setting up the owner password](server-setup.png)
 
-**Without compose**, one command does the same:
+1. On your phone or laptop, open the address. `http://<computer name>.local:8765` often works too.
+2. Type the setup code. It works for 60 minutes; restart ClarityNet for a new one. A browser on the server itself
+   doesn't need it.
+3. Choose a password of at least 15 characters. **Suggest a passphrase** gives four easy words. Save it in your
+   password manager, then choose **Save and open**.
+4. Other devices sign in with that password. **Keep me signed in** keeps a device signed in for 30 days from its
+   last visit.
+
+<img src="server-sign-in.png" alt="Signing in on a phone" width="300">
+
+**On the phone's home screen:** iPhone: Share > **Add to Home Screen**. Android: menu (three dots) > **Add to Home
+screen** (over HTTPS: **Install app**). ClarityNet then opens full screen with its own icon.
+
+Next: [phone alerts](alerts.md#phone-alerts-in-2-minutes), and for each phone you care about, turn on **Alert on
+come and go** in its details.
+
+In server mode ClarityNet scans every 5 minutes (1, 5 or 15), writes one log line per scan, and has no browser window,
+tray icon or desktop notices. Settings > General lists the addresses to open it, each with Copy. Stop it with
+Ctrl+C, `claritynet --quit`, or your system's normal stop; it saves your data first. Try it with made-up devices:
+`claritynet --server --demo`.
+
+## Docker
+
+The [compose.yaml](https://github.com/lucidarasoft/clarity-net/blob/main/compose.yaml) in the repository:
+
+```yaml
+services:
+  claritynet:
+    image: ghcr.io/lucidarasoft/claritynet:1
+    container_name: claritynet
+    network_mode: host               # to see the devices on your network (Linux only)
+    restart: unless-stopped
+    environment:
+      TZ: Etc/UTC                    # your time zone, for log and alert times, e.g. Asia/Colombo
+    volumes:
+      - ./claritynet:/data           # your devices, names and settings
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, NET_BIND_SERVICE]   # ping, and hearing the names phones give when they join
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp]
+```
+
+Without compose, one command does the same:
 
 ```
 docker run -d --name claritynet --network host --restart unless-stopped \
@@ -76,15 +107,12 @@ docker run -d --name claritynet --network host --restart unless-stopped \
   ghcr.io/lucidarasoft/claritynet:1
 ```
 
-**Good to know**
-
-- Your data stays in the `claritynet` folder next to `compose.yaml`. It survives restarts and new images.
-- The image runs with only two rights: `NET_RAW` (ping) and `NET_BIND_SERVICE` (hearing the names phones give when
-  they join, on port 67). Its files can't be changed while it runs.
-- A different port: add `CLARITYNET_PORT: "9000"` under `environment` (not `--port`, so the health check follows).
-- Every option has a variable, for example `CLARITYNET_EVERY: "15"`. `docker exec claritynet claritynet --help`
-  lists them.
-- `docker ps` shows `healthy` once ClarityNet works (it calls `/healthz` every minute).
+- Your data stays in the `claritynet` folder next to `compose.yaml`, through restarts and new images.
+- The image has only two rights: `NET_RAW` (ping) and `NET_BIND_SERVICE` (hearing the names phones give when they
+  join, on port 67). Its files can't change while it runs.
+- Another port: add `CLARITYNET_PORT: "9000"` under `environment` (not `--port`, so the health check follows).
+- Other options: see [Options as variables](#options-as-variables).
+- `docker ps` shows `healthy` once ClarityNet works.
 - Check that the image is ours (optional, needs [cosign](https://docs.sigstore.dev/cosign/system_config/installation/)):
 
   ```
@@ -95,35 +123,11 @@ docker run -d --name claritynet --network host --restart unless-stopped \
 
 ## Linux service
 
-Without Docker, ClarityNet can run as a system service on any Linux that uses systemd (Raspberry Pi OS, Debian,
-Ubuntu and most others). It starts at every boot, starts again after a crash, and runs as a user of its own with only
-two rights: ping, and hearing the names phones give when they join.
-
-1. Install ClarityNet so every user on the computer can read it (the service's own user too):
-
-   ```
-   sudo pipx install --global claritynet
-   ```
-
-   (pipx 1.5 or newer.) Or put the one file, `claritynet.pyz` from the
-   [releases](https://github.com/lucidarasoft/clarity-net/releases), in `/opt/claritynet/` and use
-   `sudo python3 /opt/claritynet/claritynet.pyz` in place of `sudo claritynet` below.
-
-2. Add the service:
-
-   ```
-   sudo claritynet --service on
-   ```
-
-   It prints the address to open, for example `Dashboard: http://192.168.1.20:8765`.
-
-3. Read the setup code, then go on with [First sign-in](#first-sign-in):
-
-   ```
-   journalctl -u claritynet
-   ```
-
-**Other commands**
+`--service on` adds a systemd service. It starts at every boot and after a crash, and runs as a user of its own
+with only two rights: ping, and hearing the names phones give when they join. Install with `sudo pipx install
+--global claritynet` (pipx 1.5 or newer), so the service's user can read the program. Or put `claritynet.pyz` from
+the [releases](https://github.com/lucidarasoft/clarity-net/releases/latest) in `/opt/claritynet/` and use
+`sudo python3 /opt/claritynet/claritynet.pyz` in place of `sudo claritynet`.
 
 | Command | What it does |
 |---|---|
@@ -131,60 +135,31 @@ two rights: ping, and hearing the names phones give when they join.
 | `sudo claritynet --service on --port 9000` | Another port (run it again any time; it updates the service) |
 | `sudo claritynet --service off` | Remove the service. Your data stays in `/var/lib/claritynet` |
 | `sudo systemctl restart claritynet` | Start it again |
-| `sudo claritynet --set-password` | A new owner password for the service (every device is signed out) |
-| `sudo claritynet --update` | Install a new version now (it also updates itself, see [Updates](#updates)) |
+| `sudo claritynet --set-password` | A new owner password (every device is signed out) |
+| `sudo claritynet --update` | Install a new version now |
 | `journalctl -u claritynet -f` | Follow its log |
 
-**Good to know**
-
-- Its data is in `/var/lib/claritynet`. After `--service off`, delete it with
-  `sudo rm -r /var/lib/claritynet /var/lib/private/claritynet /var/cache/claritynet-update` if you don't need it any more.
-- More options: every option has a `CLARITYNET_` variable. Run `sudo systemctl edit claritynet`, add for example
-
-  ```
-  [Service]
-  Environment=CLARITYNET_HOST_NAME=nas.home
-  Environment=CLARITYNET_EVERY=15
-  ```
-
-  then `sudo systemctl restart claritynet`.
-- A copy you started yourself (`claritynet --server` in a terminal) keeps its own data in your home folder. To take
-  its device names to the service, see [Move your data](#move-your-data).
-- **"The service can't read ClarityNet's program files"**: ClarityNet is installed in your home folder, which the
-  service's user can't open. Install it with `sudo pipx install --global claritynet`, or use the `.pyz` in
-  `/opt/claritynet/`.
-- **"This system doesn't use systemd"**: use [Docker](#docker-in-3-steps), or start `claritynet --server` with your
-  system's own start-up tool.
+- More options: `sudo systemctl edit claritynet`, add for example `[Service]` and
+  `Environment=CLARITYNET_HOST_NAME=nas.home` on the next line, then `sudo systemctl restart claritynet`.
+- To delete the data after `--service off`:
+  `sudo rm -r /var/lib/claritynet /var/lib/private/claritynet /var/cache/claritynet-update`.
+- A copy you started yourself keeps its own data in your home folder. To take its names to the service, see
+  [Move your data](#move-your-data).
+- **"The service can't read ClarityNet's program files"**: it is installed in your home folder. Use
+  `sudo pipx install --global claritynet`, or the `.pyz` in `/opt/claritynet/`.
+- **"This system doesn't use systemd"**: use [Docker](#docker), or start `claritynet --server` with your system's
+  own start-up tool.
 
 ## Windows or Mac at boot
 
-A family PC or a Mac mini that stays on can run ClarityNet from every start, even before anyone signs in. It runs
-as you, keeps your data in your normal ClarityNet folder, and has no tray icon: open it in a browser.
+ClarityNet runs from every start, even before anyone signs in. It runs as you, keeps your data in your normal
+ClarityNet folder, and has no tray icon: open it in a browser.
 
-**Windows installer:** on the **Select Additional Tasks** page, tick **Run ClarityNet as a server all the time**.
-Windows asks for administrator approval once. The last page says whether it worked.
-
-**Windows, from a terminal:** open Terminal as administrator (right-click it, then **Run as administrator**) and run:
-
-```
-claritynet --service on
-```
-
-(The installed app: `"%LOCALAPPDATA%\Programs\ClarityNet\ClarityNet.exe" --service on`; for an install for everyone,
-`"C:\Program Files\ClarityNet\ClarityNet.exe" --service on`.) It adds a scheduled task that starts ClarityNet a minute
-after Windows starts. Windows keeps no password for it, so changing your Windows password changes nothing.
-
-**Mac:**
-
-```
-sudo claritynet --service on
-```
-
-It adds a LaunchDaemon that starts ClarityNet at every boot, as you (never as root).
-
-Then, on that computer, open `http://127.0.0.1:8765` and choose the owner password (no setup code is needed on the
-computer itself). On your phone, open the address it printed (for example `http://192.168.1.20:8765`); Settings >
-General shows it too.
+- **Windows:** a scheduled task that starts a minute after Windows starts. Windows keeps no password for it, so
+  changing your Windows password changes nothing. The installed app, from an administrator terminal:
+  `"%LOCALAPPDATA%\Programs\ClarityNet\ClarityNet.exe" --service on` (an install for everyone:
+  `"C:\Program Files\ClarityNet\ClarityNet.exe" --service on`).
+- **Mac:** a LaunchDaemon that starts ClarityNet at every boot, as you (never as root).
 
 | Command | What it does |
 |---|---|
@@ -192,122 +167,85 @@ General shows it too.
 | `claritynet --service on --port 9000` | Another port (run it again any time) |
 | `claritynet --service off` | Remove it (as administrator, or with `sudo` on a Mac). Your data stays |
 
-**Good to know**
-
-- Server and sign-in start are one or the other: `--service on` turns off **Start at sign-in**, and turning sign-in
-  start on removes the server at boot.
-- The computer must not sleep: Windows Settings > System > Power > **Never** (when plugged in); on a Mac, System
+- `--service on` turns off **Start at sign-in**, and turning sign-in start on removes the server at boot.
+- The computer must not sleep: Windows Settings > System > Power > **Never** (when plugged in); Mac: System
   Settings > Energy > **Prevent automatic sleeping**.
-- Windows Firewall: the installer's rule (ticked during install) lets phones in. Running from Python (`pip`, `.pyz`)
-  instead? Allow that `python.exe` on private networks, or phones can't open the dashboard.
+- Windows Firewall: the installer's rule lets phones in. Running from Python (`pip`, `.pyz`) instead? Allow that
+  `python.exe` on private networks.
 - Updates: the Windows app installed **for me only** updates itself at night. An install **for everyone** needs an
-  administrator to approve each update, which nobody can do at night: Settings shows a download link instead. On a
-  Mac, the `.pyz` or `pip` copy updates itself at night.
-- The Windows task runs without your password, so it can't open shared folders on other computers. ClarityNet
-  doesn't need them.
+  administrator for each update, so Settings shows a download link instead. On a Mac, the `.pyz` or `pip` copy
+  updates itself at night.
 
 ## Home Assistant
 
-**The add-on** (Home Assistant OS, on amd64, arm64 and 32-bit ARM):
+**The add-on** (Home Assistant OS on amd64, arm64 and 32-bit ARM): see [Quick start](#quick-start). The sidebar
+panel needs no extra password: Home Assistant has signed you in. ClarityNet's own address (port 8765, for phones
+and other computers) still asks for one: set it in Settings > Security > **Password**, or with the setup code from
+the add-on's **Log** tab. The add-on's **Configuration** tab sets the scan interval, the network range and the
+internet check.
 
-1. In Home Assistant, open **Settings > Add-ons > Add-on store**, then the menu (three dots) > **Repositories**.
-2. Add `https://github.com/lucidarasoft/clarity-net#home-assistant`.
-3. Install **ClarityNet**, choose **Start**, and turn on **Show in sidebar**.
+**Home or away in Home Assistant** (MQTT; works with the add-on or any other way of running ClarityNet):
 
-The sidebar panel opens the dashboard with no extra password: Home Assistant has signed you in, and ClarityNet trusts
-the panel only from Home Assistant's own Supervisor. ClarityNet's own address (port 8765, for phones and other
-computers) still asks for a password: set it in **Settings > Security**, or with the setup code from the add-on's
-**Log** tab. The add-on's **Configuration** tab sets the scan interval, the network range and the internet check.
-
-**Home or away in Home Assistant** (MQTT, with the add-on or any other way of running ClarityNet):
-
-1. Install an MQTT broker (the **Mosquitto broker** add-on) and add the **MQTT** integration in Home Assistant.
-2. In ClarityNet: **Settings > Connected apps > Home Assistant (MQTT) > Set up**. Type the broker's address (in the
-   add-on: `localhost`), a Home Assistant user and its password, then **Test connection** and **Save and turn on**.
+1. Install an MQTT broker (the **Mosquitto broker** add-on) and add the **MQTT** integration.
+2. In ClarityNet: Settings > Connected apps > **Home Assistant (MQTT)**. Type the broker's address (in the add-on:
+   `localhost`), a Home Assistant user and its password, then **Test connection** and **Save and turn on**.
 3. Turn on **Alert on come and go** for the phones you care about.
 
 Each watched device appears as a device tracker (`home` or `not_home`), with sensors for devices online, new devices
-and, with the internet check on, the internet. A phone turns away after it is missing for **Gone after**. When
-ClarityNet stops, the entities show as unavailable; turning the integration off removes them. No YAML is needed.
-TLS (port 8883) checks the broker's certificate. The broker password is kept in `secrets.json`, never in a backup.
+and (with the internet check on) the internet. A phone turns away after it is missing for **Gone after**. No YAML is needed. TLS (port 8883)
+checks the broker's certificate. For your own sensors, see the [API](api.md#home-assistant-example).
 
-## First sign-in
+## NAS notes
 
-![Setting up the owner password](server-setup.png)
+ClarityNet needs the **host network** on every NAS. Without it, it sees only Docker's own network.
 
-1. On your phone or laptop, open the address from the log, for example `http://192.168.1.20:8765`.
-   `http://<computer name>.local:8765` often works too.
-2. Type the setup code from the log. It works for 60 minutes; restart ClarityNet for a new one.
-3. Choose a password of at least 15 characters. **Suggest a passphrase** gives four easy words. Save it in your
-   password manager, then choose **Save and open**.
-4. Other devices sign in with that password. **Keep me signed in** keeps a device signed in for 30 days from its
-   last visit.
+- **Synology (Container Manager):** Project > Create, choose a folder, paste the `compose.yaml` above.
+- **Unraid:** Docker > Add Container. Repository `ghcr.io/lucidarasoft/claritynet:1`, Network Type **Host**, a path
+  `/data` to a share folder, and in **Extra Parameters** (Advanced View):
+  `--cap-drop ALL --cap-add NET_RAW --cap-add NET_BIND_SERVICE --security-opt no-new-privileges:true --read-only --tmpfs /tmp`
+- **TrueNAS SCALE:** Apps > Discover Apps > Install via YAML, paste the `compose.yaml` with `/data` on a dataset.
 
-<img src="server-sign-in.png" alt="Signing in on a phone" width="300">
+## Sign-in and family
 
-**On the phone's home screen:** open the dashboard, then on iPhone choose Share > **Add to Home Screen**; on
-Android choose the menu (three dots) > **Add to Home screen** (over HTTPS: **Install app**). ClarityNet then opens
-full screen with its own icon. After the first sign-in on a phone, a tip shows these steps once; **Got it** hides it
-for good on that phone. Over plain HTTP the phone makes a shortcut that works the same; there is no offline mode.
+- **Password.** Only the owner can open the dashboard. Settings > Security > **Password** changes it; every other
+  device is then signed out. Settings > Security > **Signed in** lists every signed-in device with its address and
+  last use: sign out any you don't know. **Activity** lists sign-ins and security changes of the last 90 days.
+- **Wrong passwords.** After 5 in 15 minutes, a device waits 30 seconds, then longer each time (up to 15 minutes).
+- **Two-step verification (2FA).** Settings > Security > **Two-step verification (2FA)** adds a code from an
+  authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Bitwarden, Aegis) after your
+  password. Scan the QR code, type one code, and save the 10 recovery codes.
+- **Family view.** Settings > Family view gives your family a password of their own. They see every device, its
+  history and Insights, and can use **Ping now**, but can't rename, scan or change settings.
+- **Asked again.** A new access token, a family password and turning two-step on ask for your password again.
+- **Forgot the password?** On the server: `claritynet --set-password` (Docker: `docker exec -it claritynet
+  claritynet --set-password`). Every device is then signed out and every wait ends.
+- **Docker secrets.** `--password-file FILE` (or `CLARITYNET_PASSWORD_FILE`) sets the password when none is set yet.
 
-Settings > Security lists every signed-in device. Sign out any you don't know.
+The command line on the server (`--quit`, a second start) works without a password. The desktop version never asks
+for one.
 
-## Move your data
+## Who can open it
 
-Started on a laptop? Take your device names, groups, notes and history to the server:
-
-1. On the old copy: Settings (the gear) > Data > **Download backup**. It saves `claritynet-backup-<date>.json`.
-2. On the server: Settings > Data and backup > **Restore from backup** > **Choose file**.
-3. Check what is in it, then pick **Add to what's here** (names, groups and notes fill only empty ones; history is
-   joined) or **Replace everything**. Tick **Also restore settings** to take the scan times, alert rules and quiet
-   hours too.
-
-Passwords, sign-ins, access tokens and alert places are never in a backup: set them again on the server. Only the
-owner can download or restore a backup, never an access token. A file up to 5 MB is taken; a cafe week is far less.
-
-**From the command line** (with ClarityNet stopped): `claritynet --restore claritynet-backup-2026-12-02.json` (add
-`--replace` to replace). Docker: copy the file into the `claritynet` data folder, then
-`docker compose stop`, `docker compose run --rm claritynet --restore /data/claritynet-backup-2026-12-02.json`,
-`docker compose up -d`. Linux service: `sudo systemctl stop claritynet`,
-`sudo claritynet --restore claritynet-backup-2026-12-02.json`, `sudo systemctl start claritynet`.
-
-## Phone alerts
-
-ClarityNet can tell your phone when a new device joins, a device you watch comes or goes, an important device like
-your NAS goes offline, the internet stops answering, or scans keep failing (Settings > Alerts > **Tell me when**).
-Alerts can also go to Pushover, Gotify, Telegram, Discord, Slack, Microsoft Teams or email (each form says how to get
-what it needs). With [ntfy](https://ntfy.sh), a free app:
-
-1. Install the ntfy app on your phone (App Store or Google Play).
-2. In the dashboard, open Settings (the gear) > Alerts > **Send alerts to** > **Add** > **ntfy**.
-3. Scan the QR code with your phone (or open the link on it) to subscribe. Keep the long random topic name:
-   anyone who knows a topic on ntfy.sh can read it.
-4. Choose **Send a test**. Your phone shows the alert in a few seconds.
-
-For a NAS, camera or printer: open the device, turn on **Important** and pick 5, 15 or 60 minutes. A place set to
-**Only important** gets just those alerts, the internet and scan problems.
-
-Tapping an alert opens that device in the dashboard. In ntfy, an alert about one new device also has two buttons:
-**Open** shows the device, and **It's mine** marks it known without opening anything (each button works once, for
-24 hours, and Settings > Security > Activity notes it). When several devices join at once, **Open** shows all new
-devices, where **Mark as known** does them in one tap. **Dashboard address for links** must be an address your phone
-can open (at home, or over a VPN). Webhooks for Home Assistant and others: see the README,
-[Phone alerts](../README.md#phone-alerts).
+- Only devices on your home network get an answer: private ranges, link-local and the 100.64.0.0/10 range of VPNs
+  like Tailscale. Others get "Not allowed". `--allow-from 192.168.1.0/24` answers only that range (a comma between
+  several; the server itself always works).
+- The page opens only by a name ClarityNet knows (this blocks a web attack called DNS rebinding). Add your own:
+  `--host-name nas.home`.
+- `--listen 127.0.0.1` keeps it on the server only (behind a reverse proxy); `--listen ::` adds IPv6.
+- A busy port stops the start with a message (pick another with `--port`), so bookmarks keep working.
 
 ## Away from home
 
 Use a VPN: [Tailscale](https://tailscale.com) (easiest, free for home use) or WireGuard. Install it on the server
-and on your phone, then open the server's VPN address, for example `http://100.101.102.103:8765`. ClarityNet
-answers the Tailscale range (100.64.0.0/10) out of the box.
+and on your phone, then open the server's VPN address, for example `http://100.101.102.103:8765`.
 
-**Never forward the port on your router.** That puts the dashboard on the open internet, where people try
-passwords all day and look for new weak spots. A VPN lets only your own devices in.
+**Never forward the port on your router.** That puts the dashboard on the open internet, where people try passwords
+all day. A VPN lets only your own devices in.
 
 ## HTTPS
 
-At home and over Tailscale or WireGuard, traffic is already private: the VPN encrypts it. HTTPS adds safety on a
-shared network, and the browser shows a lock. Over plain HTTP from another device, the sign-in page says
-**Not encrypted**. Pick one way:
+At home and over a VPN, traffic is already private. HTTPS adds safety on a shared network, and the browser shows a
+lock. Over plain HTTP from another device, the sign-in page says **Not encrypted**. Pick one way:
 
 ### Your own certificate
 
@@ -318,9 +256,10 @@ Give ClarityNet a certificate and its key (PEM files, the key without a password
 claritynet --server --tls-cert /etc/ssl/pi.crt --tls-key /etc/ssl/pi.key --host-name pi.tail1234.ts.net
 ```
 
-In Docker, put the files in a `certs` folder next to `compose.yaml` and add under `environment` and `volumes`:
+In Docker, put the files in a `certs` folder next to `compose.yaml` and add:
 
 ```yaml
+    environment:
       CLARITYNET_TLS_CERT: /certs/pi.crt
       CLARITYNET_TLS_KEY: /certs/pi.key
       CLARITYNET_HOST_NAME: "pi.tail1234.ts.net"
@@ -329,25 +268,22 @@ In Docker, put the files in a `certs` folder next to `compose.yaml` and add unde
 ```
 
 Then open `https://pi.tail1234.ts.net:8765`. That port then speaks only HTTPS (TLS 1.2 or newer). A renewed
-certificate is loaded by itself within 5 minutes, or at once with `docker kill -s HUP claritynet` (without Docker:
+certificate loads by itself within 5 minutes, or at once with `docker kill -s HUP claritynet` (without Docker:
 `kill -HUP <process id>`). A self-signed certificate works, but browsers warn about it.
 
 ### Behind a reverse proxy (Caddy, Nginx, tailscale serve)
 
-The proxy speaks HTTPS and passes each visit to ClarityNet on the same computer. Start ClarityNet so it listens on
-that computer only and trusts the proxy to tell the visitor's real address:
+Start ClarityNet so it listens on that computer only and trusts the proxy to give the visitor's real address:
 
 ```
 claritynet --server --listen 127.0.0.1 --trusted-proxy 127.0.0.1 --host-name nas.home
 ```
 
-Docker: `CLARITYNET_LISTEN: "127.0.0.1"`, `CLARITYNET_TRUSTED_PROXY: "127.0.0.1"` and `CLARITYNET_HOST_NAME: "nas.home"`
-under `environment`. With `--trusted-proxy`, waits after wrong passwords and Settings > Security show each device's
-own address, and the sign-in cookie is the HTTPS kind. Headers like `X-Forwarded-For` from any other address change
-nothing. Behind a proxy every device needs the setup code at the first start, the server itself too (the code is
-in the log).
+Docker: `CLARITYNET_LISTEN: "127.0.0.1"`, `CLARITYNET_TRUSTED_PROXY: "127.0.0.1"` and
+`CLARITYNET_HOST_NAME: "nas.home"` under `environment`. Behind a proxy every device needs the setup code at the
+first start, the server itself too.
 
-**Caddy** (`Caddyfile`; Caddy sends the needed headers by itself):
+**Caddy** (`Caddyfile`):
 
 ```
 nas.home {
@@ -356,8 +292,8 @@ nas.home {
 }
 ```
 
-`tls internal` makes a certificate with Caddy's own authority: install its root on your devices (`caddy trust` on
-the server), or use a real domain name.
+`tls internal` makes a certificate with Caddy's own authority: install its root on your devices (`caddy trust`), or
+use a real domain name.
 
 **Nginx:**
 
@@ -378,138 +314,139 @@ server {
 }
 ```
 
-Keep all four `proxy_set_header` lines: without them ClarityNet sees every visit as the proxy, and the browser's
-own name can't be checked.
+Keep all four `proxy_set_header` lines: without them ClarityNet sees every visit as the proxy.
 
 **tailscale serve:** run `tailscale serve --bg 8765` on the server. It shows an address like
-`https://pi.tail1234.ts.net`; allow that name with `--host-name pi.tail1234.ts.net`. Only your own devices on the
-tailnet can open it.
+`https://pi.tail1234.ts.net`; allow that name with `--host-name pi.tail1234.ts.net`.
 
-If you start a proxy on the server but forget `--trusted-proxy`, the log says once: "A reverse proxy on this
-computer sends requests here. Start ClarityNet with --trusted-proxy 127.0.0.1 ...". ClarityNet never sends HSTS, so
-the dashboard still opens over HTTP if you stop using HTTPS later.
+Forgot `--trusted-proxy`? The log says so once. ClarityNet never sends HSTS, so the dashboard still opens over HTTP
+if you stop using HTTPS later.
 
-## NAS notes
+## Move your data
 
-ClarityNet needs the **host network** on every NAS. Without it, it sees only Docker's own network.
+Started on a laptop? Take your device names, groups, notes and history to the server:
 
-- **Synology (Container Manager):** Project > Create, choose a folder, and paste the `compose.yaml` above. The
-  line `network_mode: host` is the host network.
-- **Unraid:** Docker > Add Container. Repository `ghcr.io/lucidarasoft/claritynet:1`, Network Type **Host**, add a
-  path `/data` to a share folder, and put
-  `--cap-drop ALL --cap-add NET_RAW --cap-add NET_BIND_SERVICE --security-opt no-new-privileges:true --read-only --tmpfs /tmp`
-  in **Extra Parameters** (Advanced View).
-- **TrueNAS SCALE:** Apps > Discover Apps > Install via YAML (custom app), and paste the `compose.yaml` above with
-  the `/data` folder on one of your datasets.
+1. On the old copy: Settings > Data and backup > **Download backup**.
+2. On the server: Settings > Data and backup > **Restore from backup** > **Choose file**.
+3. Pick **Add to what's here** (names fill only empty ones; history is joined) or **Replace everything**. Tick
+   **Also restore settings** to take the scan times, alert rules and quiet hours too.
+
+Passwords, sign-ins, access tokens and alert places are never in a backup: set them again on the server.
+
+From the command line, with ClarityNet stopped: `claritynet --restore claritynet-backup-2026-12-02.json` (add
+`--replace` to replace). Docker: copy the file into the `claritynet` folder, then `docker compose stop`,
+`docker compose run --rm claritynet --restore /data/claritynet-backup-2026-12-02.json`, `docker compose up -d`.
+
+## Options as variables
+
+Every option can also be set with a variable, handy in Docker or a service. An option on the command line wins, and a
+wrong value stops ClarityNet at once with the reason. `claritynet --help` names the variable next to each option.
+
+| Variable | Option |
+|---|---|
+| `CLARITYNET_SERVER=1` | `--server` |
+| `CLARITYNET_PORT` | `--port` |
+| `CLARITYNET_EVERY` | `--every` (1, 5 or 15) |
+| `CLARITYNET_SUBNET` | `--subnet` |
+| `CLARITYNET_INTERNET` | `--internet` |
+| `CLARITYNET_DATA` | `--data` |
+| `CLARITYNET_LISTEN`, `CLARITYNET_ALLOW_FROM`, `CLARITYNET_HOST_NAME` | `--listen`, `--allow-from`, `--host-name` |
+| `CLARITYNET_TLS_CERT`, `CLARITYNET_TLS_KEY`, `CLARITYNET_TRUSTED_PROXY` | `--tls-cert`, `--tls-key`, `--trusted-proxy` |
+| `CLARITYNET_PASSWORD_FILE` | `--password-file` |
+| `CLARITYNET_UPDATES` | `--updates` (`on` or `off`) |
+| `CLARITYNET_UPDATE_CHECK=off` | `--no-update-check` |
+| `CLARITYNET_QUIET=1` | `--quiet` (only warnings and errors in the log) |
+
+`CLARITYNET_INSTALL` is set by the Docker image, the Home Assistant add-on and `--service on`, so updates work the
+right way. Settings > Data and backup shows which settings came from variables (names only, never values).
+
+## Health check and logs
+
+`http://<server>:8765/healthz` answers `{"ok": true}` while scans work, and 503 with a short reason when the last scan
+failed or no scan finished for 3 scan intervals (at least 15 minutes). When a new version is out it adds
+`"update": "1.2.0"` (and `"update_level": "critical"` for a security fix). It shares no device data and needs no
+sign-in, so Uptime Kuma or Docker's health check can use it.
+
+Log lines (`date time  LEVEL  message`; INFO, WARN, ERROR) go to standard output, where Docker and systemd keep
+them: start, each scan, settings changed (names only), alert places added or failing, updates and stop.
 
 ## Problems and fixes
 
-**No devices, and the page says "Scan failed":**
-"ClarityNet runs inside Docker's own network and can't see your devices. Start it with --network host (in
-compose.yaml: network_mode: host)."
-Add `network_mode: host` (or `--network host`), then `docker compose up -d`. On Docker Desktop (Windows, macOS)
-this can't work; install ClarityNet normally instead.
+**No devices, and "Scan failed: ClarityNet runs inside Docker's own network".** Add `network_mode: host` (or
+`--network host`), then `docker compose up -d`. Docker Desktop (Windows, macOS) can't do this: install ClarityNet
+normally.
 
-**Phones show no names.** In Find it, the status says "Watching" instead of "Listening and watching": ClarityNet
-can't hear the names phones give when they join. In Docker, keep `cap_add: [NET_RAW, NET_BIND_SERVICE]`. Without
-Docker on Linux, this needs administrator rights. A firewall on the server must let in UDP port 67.
+**Phones show no names.** In Find it, the status says "Watching" instead of "Listening and watching". In Docker, keep
+`cap_add: [NET_RAW, NET_BIND_SERVICE]`. Without Docker on Linux, this needs administrator rights. A firewall on the
+server must let in UDP port 67.
 
-**Locked out: "That password is not right."** Set a new password on the server. Every device is then signed out.
+**"That password is not right."** Set a new one on the server: `docker exec -it claritynet claritynet
+--set-password` (without Docker: `claritynet --set-password`; a Linux service: `sudo claritynet --set-password`).
 
-```
-docker exec -it claritynet claritynet --set-password
-```
-
-Without Docker: `claritynet --set-password` (a Linux service: `sudo claritynet --set-password`).
-
-**Lost the phone with the authenticator app.** Sign in with one of your recovery codes ("Use a recovery code"), then
-turn two-step verification (2FA) off and on again in Settings > Security with the new phone. No recovery codes either? On the
-server: `claritynet --set-password --reset-two-step` (Docker: `docker exec -it claritynet claritynet --set-password
---reset-two-step`). It sets a new password, turns two-step off and signs every device out.
+**Lost the phone with the authenticator app.** Sign in with a recovery code (**Use a recovery code**), then turn
+two-step verification (2FA) off and on again with the new phone. No recovery codes either? On the server:
+`claritynet --set-password --reset-two-step` (Docker: `docker exec -it claritynet claritynet --set-password
+--reset-two-step`).
 
 **The two-step code is always wrong.** The server and the phone must agree on the time (within a minute). Check the
 server's clock (`timedatectl` on Linux) and the phone's automatic time.
 
-**"Too many tries. Try again in 0:30."** After 5 wrong passwords in 15 minutes, a device waits 30 seconds, then longer each time (up
-to 15 minutes). `--set-password` ends every wait.
+**"Too many tries. Try again in 0:30."** Wait, or run `--set-password` on the server: it ends every wait.
 
 **Wrong times in the log or in alerts.** Set `TZ` to your time zone (for example `TZ: Asia/Colombo`), then
 `docker compose up -d`. Without `TZ`, times are UTC.
 
-**The log says "Port 8765 is in use by another program. Pick another with --port."** In Docker, add
-`CLARITYNET_PORT: "9000"` under `environment`. Without Docker: `claritynet --server --port 9000`.
+**"Port 8765 is in use by another program."** Docker: `CLARITYNET_PORT: "9000"` under `environment`. Without
+Docker: `--port 9000`.
 
-**The page says "Unknown address. Start ClarityNet with --host-name <name> to allow it."** You opened it by a name
-ClarityNet doesn't know. Add it: `CLARITYNET_HOST_NAME: "nas.home"` (or `--host-name nas.home`).
+**"Unknown address. Start ClarityNet with --host-name <name> to allow it."** Add that name:
+`CLARITYNET_HOST_NAME: "nas.home"` (or `--host-name nas.home`).
 
-**The page says "Not allowed. ClarityNet answers only devices on your home network."** The device is outside the
-home ranges. Use the VPN, or name the range: `CLARITYNET_ALLOW_FROM: "192.168.1.0/24"` (or `--allow-from`).
+**"Not allowed. ClarityNet answers only devices on your home network."** Use the VPN, or name the range:
+`CLARITYNET_ALLOW_FROM: "192.168.1.0/24"` (or `--allow-from`).
 
-**The browser says "connection was reset" or "page isn't working" after HTTPS was turned on.** That port speaks
-only HTTPS now: open `https://` instead of `http://`.
+**"Connection was reset" after HTTPS was turned on.** That port speaks only HTTPS now: open `https://`.
 
-**The log says "HTTPS can't start: ..."** ClarityNet can't read the certificate or the key, or they don't belong
-together. Check both paths (in Docker, the paths inside the container) and that the key has no password.
+**"HTTPS can't start: ..."** ClarityNet can't read the certificate or the key, or they don't belong together. Check
+both paths (in Docker, the paths inside the container) and that the key has no password.
 
 **Windows: "Windows refused schtasks /create."** Run the terminal as administrator. On a work computer, a policy may
-block tasks that run while nobody is signed in; ask the person who manages it.
+block tasks that run while nobody is signed in.
 
-**Windows or Mac: `--service status` says "not running".** Restart the computer, or start it now: on Windows
-`schtasks /run /tn ClarityNet` (as administrator), on a Mac `sudo launchctl kickstart system/com.lucidarasoft.claritynet.server`.
-Another program on port 8765? Use `--service on --port 9000`.
+**Windows or Mac: `--service status` says "not running".** Restart the computer, or start it now: Windows
+`schtasks /run /tn ClarityNet` (as administrator), Mac
+`sudo launchctl kickstart system/com.lucidarasoft.claritynet.server`.
 
-**Something else.** `docker logs claritynet` shows what happened. Open an
-[issue](https://github.com/lucidarasoft/clarity-net/issues) with the step and the message you saw.
+**Something else.** The log (`docker logs claritynet`, `journalctl -u claritynet`) says what happened. Open an
+[issue](https://github.com/lucidarasoft/clarity-net/issues) with the step and the message.
 
 ## Updates
 
-The dashboard tells you when a new version is out (Settings > About and updates). Every update is signed by
-LucidaraSoft and checked before it installs, and your data stays. With **Automatic updates** on, a server installs
-a new version at night, from 2 to 5 am server time, when no page has been open for 10 minutes; a security fix
-doesn't wait for the night. Only the owner (signed in) can start or postpone an update. An alert can tell you when
-a new version is out: Settings > Alerts > **Tell me when** (always on for security fixes).
+Settings > About and updates shows a new version. Every update is signed by LucidaraSoft and checked before it
+installs, and your data stays. With **Automatic updates** on, a server installs a new version at night (2 to 5 am,
+server time) when no page has been open for 10 minutes; a security fix doesn't wait. Only the owner can start or
+postpone an update.
 
-**Docker.** A container doesn't change itself: a new version is a new image, signed like the first. In the folder of
-`compose.yaml`:
+| Running with | How it updates |
+|---|---|
+| Docker | `docker compose pull && docker compose up -d` in the folder of `compose.yaml` (with `docker run`: pull the image, remove the container, run the same command again). Set `TZ` so "night" is your night |
+| The Linux service | By itself. A small helper run by the system downloads, checks, tests and installs it, then starts the service again. Now: `sudo claritynet --update`. What it did: `journalctl -u claritynet-update` |
+| The one file (`.pyz`) or `pip` in your own environment | By itself, at night |
+| Windows or Mac at boot | See [Windows or Mac at boot](#windows-or-mac-at-boot) |
+| `pipx` in your home folder | Settings shows the command: `pipx upgrade claritynet` |
+| The Home Assistant add-on | Home Assistant offers each new version |
 
-```
-docker compose pull && docker compose up -d
-```
-
-Using `docker run`? Pull the image (`docker pull ghcr.io/lucidarasoft/claritynet:1`), then remove the container and
-start it again with the same command as before. Your data in the volume stays. Watchtower is no longer maintained;
-we don't recommend it. Set `TZ` so "night" is your night.
-
-**The Linux service.** It updates itself. `--service on` also adds a small helper that the system runs: when you choose
-**Update** (or at night with Automatic updates on) it downloads the new version, checks the signature itself,
-tests it, installs it (`pipx --global`, or the `.pyz` in `/opt/claritynet/`) and starts the service again. A version
-that doesn't start is put back (the `.pyz`). To update now: `sudo claritynet --update`. See what the helper did:
-`journalctl -u claritynet-update`.
-
-**The one file (`.pyz`) or `pip` in your own environment.** It updates itself, in the same place, at night.
-
-**Windows or Mac at boot.** The Windows app installed for one user updates itself at night and starts again. An install
-for everyone shows a download link (an update needs an administrator's approval). See
-[Windows or Mac at boot](#windows-or-mac-at-boot).
-
-**pipx in your home folder.** Settings shows the command: `pipx upgrade claritynet`, then start ClarityNet again.
-
-**Home Assistant add-on.** Home Assistant keeps it up to date: each release reaches the add-on store once its image
-is out.
-
-To stop the daily check: `CLARITYNET_UPDATE_CHECK=off` (or `--no-update-check`). `CLARITYNET_UPDATES=off` keeps the
-check but never installs by itself.
+`CLARITYNET_UPDATE_CHECK=off` stops the daily check. `CLARITYNET_UPDATES=off` keeps the check but never installs by
+itself. An alert can tell you when a new version is out (Settings > Alerts > **Tell me when**).
 
 ## Security in short
 
 - Only the owner can open the dashboard: a password of at least 15 characters, set with a one-time code from the
-  log. Only a hash of it is kept (scrypt).
+  log, kept only as a hash (scrypt). Two-step verification (2FA) if you want it.
 - Wrong passwords make a device wait, longer each time.
-- ClarityNet answers only devices on your home network (and Tailscale), and only by names it knows.
+- ClarityNet answers only devices on your home network (and VPN ranges), and only by names it knows.
 - Strict browser security headers: other websites can't read or change your data.
-- HTTPS with your own certificate or a reverse proxy, if you want it ([HTTPS](#https)).
-- Settings > Security > Activity lists sign-ins and security changes of the last 90 days. Apps read the
-  [API](api.md) with tokens you can remove at any time, never with your password.
+- Apps read the [API](api.md) with tokens you can remove at any time, never with your password.
 - No account, no cloud. Alerts go only to the places you add.
 - Docker: two rights only, files that can't change, and an image signed by our release job.
 

@@ -14,7 +14,6 @@ import re
 import shutil
 import subprocess
 import sys
-import textwrap
 import threading
 import unittest
 import zipfile
@@ -313,8 +312,7 @@ class DockerImage(unittest.TestCase):
 
     def test_the_guide_shows_this_compose_file(self):
         body = self.COMPOSE[self.COMPOSE.index("services:"):]
-        shown = textwrap.indent("```yaml\n" + body + "```", "   ")              # inside a numbered step
-        self.assertIn(shown, (ROOT / "docs" / "server.md").read_text(encoding="utf-8"))
+        self.assertIn("```yaml\n" + body + "```", (ROOT / "docs" / "server.md").read_text(encoding="utf-8"))
 
     def test_only_the_wheel_goes_into_the_build(self):
         rules = [line for line in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines() if line and not line.startswith("#")]
@@ -362,12 +360,43 @@ class HomeAssistantAddon(unittest.TestCase):
         self.assertIn('version: "0.0.0"', self.CONFIG)                               # the job's sed finds this line
 
 
+DOC_FILES = [ROOT / "README.md", ROOT / "SECURITY.md", ROOT / "CONTRIBUTING.md", ROOT / "ha-addon" / "claritynet" / "DOCS.md",
+             *sorted((ROOT / "docs").glob("*.md"))]
+LINK = re.compile(r'\]\(([^)\s]+)\)|(?:href|src)="([^"]+)"')
+OWN = re.compile(r"https://(?:github\.com/lucidarasoft/clarity-net/blob/main/|raw\.githubusercontent\.com/lucidarasoft/clarity-net/main/)(.+)")
+FENCE = re.compile(r"```.*?```", re.S)
+
+
+def anchors(path):
+    """The anchors GitHub makes for a Markdown file's headings (lower case, punctuation dropped, spaces to "-")."""
+    found = set()
+    for title in re.findall(r"^#{1,6} (.+)$|<h\d[^>]*>([^<]+)</h\d>", FENCE.sub("", path.read_text(encoding="utf-8")), re.M):
+        found.add(re.sub(r"[^\w\- ]", "", "".join(title).strip().lower()).replace(" ", "-"))
+    return found
+
+
 class Docs(unittest.TestCase):
     def test_no_em_dashes(self):
-        files = [ROOT / "README.md", ROOT / "SECURITY.md", ROOT / "CONTRIBUTING.md", *sorted((ROOT / "docs").glob("*.md"))]
-        self.assertIn(ROOT / "docs" / "server.md", files)
-        for path in files:
+        self.assertIn(ROOT / "docs" / "server.md", DOC_FILES)
+        for path in DOC_FILES:
             self.assertNotIn("\u2014", path.read_text(encoding="utf-8"), path.name)
+
+    def test_links_and_anchors_exist(self):
+        """Relative links, links to this repository's main branch (README on PyPI needs them whole) and their
+        #anchors point to files and headings that exist."""
+        for path in DOC_FILES:
+            for match in LINK.finditer(FENCE.sub("", path.read_text(encoding="utf-8"))):
+                url = match.group(1) or match.group(2)
+                target, _, anchor = url.partition("#")
+                own = OWN.match(target)
+                if url.startswith("https://github.com/lucidarasoft/clarity-net#"):
+                    continue                                       # the Home Assistant add-on store's branch, not an anchor
+                if not own and (target.startswith(("http:", "https:", "mailto:"))):
+                    continue
+                linked = ROOT / own.group(1) if own else (path.parent / target if target else path)
+                self.assertTrue(linked.exists(), f"{path.name}: {url}")
+                if anchor and linked.suffix == ".md":
+                    self.assertIn(anchor, anchors(linked), f"{path.name}: {url}")
 
 
 if __name__ == "__main__":

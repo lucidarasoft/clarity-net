@@ -706,6 +706,14 @@ class Page(unittest.TestCase):
         for cls in widths:
             self.assertTrue("." + cls + "{grid-column:" in css, cls)
 
+    def test_phone_offer_follows_the_radar_size(self):
+        """At 320 px the mini radar is smaller; the card under it spans the row with the radar's own width, not a
+        fixed one (a fixed 126 px made the page 23 px too wide)."""
+        css = server.read_web("mobile.css")
+        self.assertIn(".watch-offer{width:calc(100% + var(--dial) + 14px)", css)
+        self.assertIn(".dial{justify-self:end;width:var(--dial)", css)
+        self.assertEqual(re.findall(r"--dial:(\d+)px", css), ["112", "92"])   # phones, then 380 px and less
+
 
 
 class Signed(unittest.TestCase):
@@ -1050,9 +1058,11 @@ class SecurityActivity(Signed):
         self.login(self.PHONE)
         self.scanner.alerts.send.assert_not_called()                             # off by default
         self.scanner.store.configure({"rules": {"signin": True}})
+        self.scanner.store.set_alerting(alert_link="http://192.168.1.20:8765")
         self.login("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1")
         sent = self.scanner.alerts.send.call_args[0][0]
         self.assertEqual((sent[0]["event"], sent[0]["signin"]), ("signin", {"device": "Safari on iPhone", "address": "127.0.0.1"}))
+        self.assertEqual(sent[0]["link"], "http://192.168.1.20:8765/#settings/security/devices")   # where it can be signed out
         self.login(self.PHONE)                                                   # signed in before (while the alert was off)
         self.login("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1")
         self.assertEqual(self.scanner.alerts.send.call_count, 1)

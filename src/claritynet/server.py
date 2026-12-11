@@ -28,7 +28,7 @@ from urllib.parse import parse_qs, urlsplit
 from . import auth as signin
 from . import metrics
 from .actions import desktop_notify, open_on_computer, probe, set_startup, wake
-from .alerts import Invalid, label
+from .alerts import Invalid, label, sessions_link
 from .log import log, plain
 from .store import BACKUP_MOST, CLEAN
 from .system import MAC, ScanError, local_addresses
@@ -841,10 +841,10 @@ class Handler(BaseHTTPRequestHandler):
         never signed in before (`known`: in the security log's 90 days) may send an alert."""
         self.server.auth.sessions.end(self.token())
         self.send_cookie(token, signin.KEEP_IDLE if keep else None)
-        alerts, address, device = self.scanner.alerts, str(self.client_ip()), self.device()
+        alerts, address, device, base = self.scanner.alerts, str(self.client_ip()), self.device(), self.scanner.link_base()
         if not known and alerts and self.scanner.store.rule("signin", self.scanner.server):
             alerts.send([{"event": "signin", "time": time.time(), "device": None, "signin": {"device": device, "address": address},
-                          "link": self.scanner.link_base(), "rule": "signin", "level": "normal"}], self.scanner.link_base())
+                          "link": sessions_link(base), "rule": "signin", "level": "normal"}], base)
         return {"ok": True}
 
     def sign_out(self):

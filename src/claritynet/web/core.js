@@ -157,7 +157,7 @@ const TIPS = {
     + "places on the internet (like ntfy.sh) get it only when the internet is back.",
   rulescans: "3 scans in a row fail, for example when the network is gone, and again when a scan works.",
   ruleaddress: "A device you marked as known shows up with a new IP address. Useful for printers and servers that should keep theirs.",
-  rulesignin: "Someone signs in from a device and address that did not sign in during the last 90 days.",
+  rulesignin: "Someone signs in from a device and address that did not sign in during the last 90 days. The alert opens your signed-in devices, where you can sign it out.",
   ruleupdate: "A new ClarityNet version is out. A version that fixes a security problem always sends an alert.",
   important: "An alert when this device is offline longer than the time you choose, and again when it is back. "
     + "For devices that should always be on, like a NAS, camera or printer. Phones sleep often, so they are not good choices.",

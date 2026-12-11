@@ -7,7 +7,7 @@ away or changes meaning within version 1.
 
 ## Make a token
 
-1. Open Settings (the gear) > Security > **Access tokens** > **New token**.
+1. Open Settings (the gear) > Connected apps > Access tokens > **New token**.
 2. Give it a name (for example `Home Assistant`), choose what it can do and when it ends:
    - **Read only** (usual): it can read devices and events.
    - **Read and change**: it can also use the dashboard's own change requests (scan now, rename a device, settings).

@@ -146,8 +146,14 @@ def new_link(base):
     return f"{base}/#filter=new" if base else base
 
 
+def sessions_link(base):
+    """The page address that opens Settings > Security > Signed-in devices (`#settings/security/devices`), where a
+    new sign-in that was not you can be signed out."""
+    return f"{base}/#settings/security/devices" if base else base
+
+
 def page_of(link):
-    """The dashboard address of a link made by device_link or new_link (what comes before "/#")."""
+    """The dashboard address of a link made by device_link, new_link or sessions_link (what comes before "/#")."""
     return link.split("#", 1)[0].rstrip("/")
 
 
