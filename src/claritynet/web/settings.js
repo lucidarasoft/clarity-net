@@ -45,7 +45,7 @@ function closeSettings() {
 const choice = (name, options, current) => `<div class="seg" role="group">${options.map(([value, label]) =>
   `<button type="button" data-set="${name}" data-value="${value}" aria-pressed="${String(value) === String(current)}">${label}</button>`).join("")}</div>`;
 const setRow = (label, tipKey, control, note, cls) => `<div class="set-row${cls ? " " + cls : ""}"><div><b>${label}${tipKey ? info(tipKey) : ""}</b>${note ? `<small>${note}</small>` : ""}</div>${control}</div>`;
-const setSwitch = (name, on) => `<button class="switch" type="button" role="switch" data-set="${name}" aria-checked="${!!on}" aria-label="${name}"><span class="track"><span class="thumb"></span></span></button>`;
+const setSwitch = (name, on, label) => `<button class="switch" type="button" role="switch" data-set="${name}" aria-checked="${!!on}" aria-label="${label || name}"><span class="track"><span class="thumb"></span></span></button>`;
 
 const INTERNET = [["", "Off"], ["1.1.1.1", "Cloudflare"], ["8.8.8.8", "Google"]];      // another address comes from --internet
 const internetChoices = target => INTERNET.some(([value]) => value === target) ? INTERNET : [...INTERNET, [target, target]];
@@ -402,7 +402,10 @@ $("settings").addEventListener("input", event => {
   authSay(event.target, "");
   if (id === "pw-new") { authLength(event.target); $("pw-written").hidden = true; }
 });
-$("settings").addEventListener("change", event => { if (event.target.id === "pl-link") saveLink(event.target); });   // Enter or leaving the box
+$("settings").addEventListener("change", event => {     // Enter or leaving the box; a time once it is whole
+  if (event.target.id === "pl-link") saveLink(event.target);
+  else if (event.target.dataset.time) saveTime(event.target);
+});
 authClicks($("set-body"));                 // Show / Hide on the password boxes
 
 /* First run only: one button to keep watching (a scan every 5 minutes, and start at sign-in), so alerts and
@@ -461,6 +464,7 @@ $("settings").addEventListener("click", event => {
     if (name === "nets") return showNetsPage(true);
     if (name === "notify") return change("/api/settings", {notify: !cfg().notify}, cfg().notify ? "Desktop alerts off" : "Desktop alerts on");
     if (name === "goinet") return flashInternet();
+    if (name === "quiet" || name === "quietbreak" || name === "summary") return calmSwitch(name);
     if (name === "theme") { setTheme(value, set); return renderSettings(); }
     if (name === "startup") return change("/api/startup", {on: !S.startup}, S.startup ? "ClarityNet won't start at sign-in" : "ClarityNet will start at sign-in");
     if (name === "quit") {
@@ -531,7 +535,7 @@ function alertRows(c) {
     + `<ul class="pl-list">${S.server ? "" : desktopRow(c)}${places.map(p => placeForm && placeForm.id === p.id ? `<li>${placeFormHTML(p)}</li>` : placeRow(p)).join("")}</ul>`
     + (placeAdding ? addChoice() : placeForm && !placeForm.id ? placeFormHTML(null) : "")
     + (places.length ? linkRow(a) : "")
-    + (alertsAny() ? rulesHTML(c) : "")
+    + (alertsAny() ? rulesHTML(c) + calmRows(c) : "")
     + (alertsAny() ? setRow("New networks", "newnets", choice("new_net", [["ask", "Ask"], ["on", "On"], ["off", "Off"]], c.new_net || "ask"), S.server ? "When ClarityNet joins one" : "When this computer joins one", "set-dep")
       + (nets.length > 1 ? setRow("Networks that alert", "netbells", `<button class="btn sm" type="button" data-set="nets">Choose${I.next}</button>`, `${on} of ${nets.length}`, "set-dep") : "") : "");
   return placeForm ? (alertsFrozen = html) : html;
@@ -833,6 +837,47 @@ function rulesHTML(c) {
       <button class="switch" type="button" role="switch" data-rule="${name}" aria-checked="${!!on[name] && !needs}" aria-label="${label}"${needs ? " disabled" : ""}><span class="track"><span class="thumb"></span></span></button></li>`;
   });
   return `<div class="set-row rl-head"><div><b>Tell me when${info("rules")}</b></div></div><ul class="rl-list">${rows.join("")}</ul>`;
+}
+
+/* When alerts go out: quiet hours (two times, and whether new devices still alert), the daily summary (one time) and
+   the hourly limit, which is fixed and only explained. Times are saved when whole; two equal quiet times are refused. */
+const QUIET_DEFAULT = {on: false, from: "23:00", to: "07:00", new_break: false}, SUMMARY_DEFAULT = {on: false, at: "08:00"};
+const quietOf = c => Object.assign({}, QUIET_DEFAULT, c.quiet), summaryOf = c => Object.assign({}, SUMMARY_DEFAULT, c.summary);
+const hm = text => { const [h, m] = text.split(":"); return new Date(2000, 0, 1, +h, +m).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}); };
+const timeBox = (name, field, label, value) => `<label class="cm-time"><span>${label}</span><input type="time" data-time="${name}" data-field="${field}"
+  value="${esc(value)}" required aria-describedby="cm-${name}-err" aria-label="${label === "At" ? "Daily summary time" : `Quiet hours ${label.toLowerCase()}`}"></label>`;
+function calmRows(c) {
+  const q = quietOf(c), s = summaryOf(c);
+  return setRow("Quiet hours", "quiethours", setSwitch("quiet", q.on, "Quiet hours"), q.on ? `${hm(q.from)} to ${hm(q.to)}` : "Alerts come at any time", "cm-head")
+    + (q.on ? `<div class="set-row set-dep cm-times">${timeBox("quiet", "from", "From", q.from)}${timeBox("quiet", "to", "To", q.to)}
+        <p class="a-err cm-err" id="cm-quiet-err" aria-live="polite"></p></div>`
+      + setRow("New devices still alert", "quietbreak", setSwitch("quietbreak", q.new_break, "New devices still alert"), "", "set-dep") : "")
+    + setRow("Daily summary", "summary", setSwitch("summary", s.on, "Daily summary"), s.on ? `Every day at ${hm(s.at)}` : "One message a day")
+    + (s.on ? `<div class="set-row set-dep cm-times">${timeBox("summary", "at", "At", s.at)}<p class="a-err cm-err" id="cm-summary-err" aria-live="polite"></p></div>` : "")
+    + setRow("Hourly limit", "alertlimit", "", "10 alerts per place, then they wait in Activity");
+}
+function calmSwitch(name) {
+  const q = quietOf(cfg()), s = summaryOf(cfg());
+  if (name === "quiet") return change("/api/settings", {quiet: {on: !q.on}}, q.on ? "Quiet hours off" : `Quiet hours on: ${hm(q.from)} to ${hm(q.to)}`);
+  if (name === "quietbreak") return change("/api/settings", {quiet: {new_break: !q.new_break}}, q.new_break ? "New devices wait for the morning too" : "New devices still alert in quiet hours");
+  change("/api/settings", {summary: {on: !s.on}}, s.on ? "Daily summary off" : `Daily summary at ${hm(s.at)}`);
+}
+function saveTime(input) {
+  const name = input.dataset.time, field = input.dataset.field, err = $(`cm-${name}-err`), q = quietOf(cfg());
+  const now = name === "quiet" ? q[field] : summaryOf(cfg()).at;
+  setText(err, "");
+  input.removeAttribute("aria-invalid");
+  if (!/^\d\d:\d\d$/.test(input.value)) { input.value = now; return; }             // emptied: back to the saved time
+  if (input.value === now) return;
+  if (name === "quiet" && input.value === q[field === "from" ? "to" : "from"]) {
+    input.setAttribute("aria-invalid", "true");
+    return setText(err, "Pick two different times.");
+  }
+  if (name === "quiet") {
+    const next = Object.assign({}, q, {[field]: input.value});
+    return change("/api/settings", {quiet: {[field]: input.value}}, `Quiet hours ${hm(next.from)} to ${hm(next.to)}`);
+  }
+  change("/api/settings", {summary: {at: input.value}}, `Daily summary at ${hm(input.value)}`);
 }
 
 /* Where an alert's link opens: the owner's address, or the first address ClarityNet prints. Saved on Enter or leaving the box. */

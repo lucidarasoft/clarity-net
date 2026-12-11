@@ -19,7 +19,7 @@ By [LucidaraSoft](https://lucidarasoft.com). *Clarity, engineered.*
 - **Quiet on networks you visit.** ClarityNet finds devices without port checks. It checks what each device offers
   (a web page, file sharing, printing) only on networks you trust, and slowly.
 - **Alerts.** On your phone (ntfy), to another app (webhook) or as a desktop notice, when a new device joins,
-  or a device you watch comes or goes.
+  or a device you watch comes or goes. Calm by design: one message per scan, quiet hours and a daily summary.
 - **Easy to start.** A Windows installer, or plain Python 3.8 or newer with no other software. Windows, macOS and Linux.
 - **Keeps itself up to date.** New versions install while the page is closed, with all your names and history
   kept. Every update is signed by LucidaraSoft and checked before it installs. Turn it off any time.
@@ -163,7 +163,7 @@ only) and the places you add. **Tell me when** chooses the events, each with a s
 
 | Event | Starts |
 |---|---|
-| A new device joins (more than 3 in one scan make one alert) | On |
+| A new device joins | On |
 | A watched device comes or goes | On |
 | An important device is offline longer than its time, and when it is back | On |
 | The internet stops answering (2 checks in a row; needs the internet check), and when it is back | On |
@@ -194,7 +194,9 @@ Places, each with **Send a test** and a "How to get this" tip in its form:
   "maker", "kind"}, "link"}`. Events: `joined`, `back`, `left`, `offline` and `online` (with `"since"`, and `"gone"` in
   seconds), `address` (with `"was"`), `internet_down` and `internet_back`, `scans_failing` (with `"text"`) and
   `scans_ok`, `update` (with `"version"`), `signin` (with `"signin": {"device", "address"}`) and `test`; the last ones
-  have `"device": null`. Several new devices at once add `"devices"` and `"count"`. With a secret, the header
+  have `"device": null`. Several new devices at once add `"devices"` and `"count"`; several alerts of one scan come as
+  `group`, each one in `"alerts"`; `held_back` says the hourly limit was reached; `summary` (with `"title"`, `"text"`,
+  and `"alerts"`, `"more"` or `"day"`) ends quiet hours or is the daily summary. With a secret, the header
   `X-ClarityNet-Signature: sha256=<hex>` holds an HMAC-SHA256 of the body made with it.
 
 Tapping an alert opens that device in the dashboard (after sign-in). **Dashboard address for links** sets the address
@@ -203,6 +205,21 @@ VPN). Sending never holds up a scan: each alert is tried 3 times, and the place 
 failed at 14:05: Can't reach ntfy.example.com"). Tokens, passwords, secrets and webhook addresses stay in `secrets.json` in the
 data folder (only you can read it); the page shows only their last 4 characters, and saved reports and logs never
 hold them.
+
+Alerts stay calm, for every place and this computer's desktop notices alike:
+
+- Everything one scan finds comes as one message ("3 new devices: Galaxy-Tab, iPhone, Unknown (Espressif)"), kept
+  under 4 KB ("... and 47 more"). A place set to **Only important** gets only the important part.
+- At most 10 messages an hour per place (the clock hour). Then one "More alerts held back" and nothing until the hour
+  ends; the rest stay in Activity and in the daily summary.
+- **Quiet hours** (for example 23:00 to 07:00): nothing is pushed. When they end, each place gets one message with what
+  happened, even if ClarityNet restarted in the night. **New devices still alert** lets strangers through at once.
+- **Daily summary** at a time you pick: devices seen, new devices, outages of important devices and internet downtime
+  ("A quiet day: no new devices, no outages."). Missed while ClarityNet was off, it comes up to 3 hours late; a time
+  inside quiet hours comes with their end, in the same message.
+
+Times follow this computer's clock (Docker: set `TZ`). Held alerts and the hourly counts live in `alerts.json` in the
+data folder. The important devices' outages, the internet and the scans also show in Activity.
 
 ## Updates
 

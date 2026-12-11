@@ -161,7 +161,7 @@ function notifyWatched() {
   const id = e => `${e.t} ${e.key} ${e.what}`, before = toldEvents;
   toldEvents = new Set(S.events.map(id));
   if (!before) return;                                           // don't replay what happened before this page opened
-  S.events.filter(e => !before.has(id(e)) && e.what !== "joined").forEach(e => {
+  S.events.filter(e => !before.has(id(e)) && (e.what === "back" || e.what === "left")).forEach(e => {
     const d = device(e.key);
     if (!d || !d.watch) return;
     const text = `${d.name} ${EVENT_TEXT[e.what]}`;  // EVENT_TEXT lives in views.js

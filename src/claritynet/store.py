@@ -10,6 +10,7 @@ import os
 import threading
 import time
 
+from .alerts import QUIET, SUMMARY, timing
 from .log import say
 from .names import short_name
 from .system import ScanError, is_private_mac
@@ -19,7 +20,8 @@ HISTORY = 40                                      # answer times kept per device
 KEEP_DAYS = (1, 7, 30)                            # choices for how long devices that left stay listed
 PASSER_BY = 15 * 60                               # unnamed visits shorter than this go a day after they leave
 SAVE_EVERY = 120                                  # scan results reach the file at most this often (seconds)
-EVENTS = 300                                      # activity log entries kept (joined, back, left)
+EVENTS = 300                                      # activity log entries kept: joined, back, left; offline, online (important
+                                                  # devices); internet_down/_back, scans_failing/_ok (key "": note())
 SESSION_DAYS = 8                                  # presence history kept per device, at least (or the keep time)
 INTERVALS = (0, 60, 300, 900)                     # background scan choices in seconds (0 = off)
 GONE_AFTER = (5, 10, 20, 30)                      # choices for how long a missing device may stay missing (minutes)
@@ -109,7 +111,7 @@ class Store:
         self._loose = {"devices": {}, "events": []}   # devices before the first scan (and a 1.0 file's set-up ones)
         self.settings, self._fresh = {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask",   # asked: "Keep watching" was answered
                                       "gone": 10, "updates": True, **UPDATE_FIELDS, "places": [], "alert_link": "",
-                                      "rules": {}}, []     # rules: the owner's choices only (RULES has the rest)
+                                      "rules": {}, "quiet": dict(QUIET), "summary": dict(SUMMARY)}, []   # rules: the owner's choices only (RULES has the rest)
         self._saved, self._dirty = float("-inf"), False   # _saved: time.monotonic() of the last write (never yet)
         self._introduced = {}                       # mac -> (name, system) heard from devices not seen yet
 
@@ -174,6 +176,14 @@ class Store:
             self.settings["alert_link"] = ""
         if not isinstance(self.settings["gone"], int) or self.settings["gone"] not in GONE_AFTER:   # a hand-edited file
             self.settings["gone"] = 10
+        for name, usual in (("quiet", QUIET), ("summary", SUMMARY)):
+            saved, self.settings[name] = self.settings[name], dict(usual)
+            try:
+                self.settings.update(timing({name: {k: v for k, v in saved.items() if k != "since"}}, self.settings, 0))
+            except (ValueError, AttributeError):  # a hand-edited file: the default
+                continue
+            if name == "summary" and isinstance(saved.get("since"), (int, float)):
+                self.settings[name]["since"] = saved["since"]
         return self
 
     @staticmethod
@@ -376,6 +386,36 @@ class Store:
         self._fresh.append(entry)
         del self.events[:-EVENTS]
 
+    def note(self, at, what):
+        """A network event in the activity log (key ""): the internet check or the scans stopped or work again."""
+        with self.lock:
+            self._log(at, "", what)
+            self._dirty = True
+
+    def day(self, since, until):
+        """What the daily summary tells about this network between `since` and `until`: devices seen, the names of new
+        ones, [name, seconds] of each important device's outage and [times, seconds] the internet was down (both cut
+        to the time asked; one still going counts to `until`)."""
+        with self.lock:
+            seen = sum(1 for rec in self.devices.values() if not rec.get("self")
+                       and any(b >= since and a <= until for a, b in rec.get("sessions", [])))
+            new = [self.name(key) for at, key, what in self.events if what == "joined" and since <= at <= until]
+            outages = [[self.name(key), gone] for key, gone in self._downs("offline", "online", since, until)]
+            internet = [gone for _, gone in self._downs("internet_down", "internet_back", since, until)]
+            return {"seen": seen, "new": new, "outages": outages, "internet": [len(internet), sum(internet)]}
+
+    def _downs(self, down, up, since, until):
+        """[(key, seconds)] of the times between a `down` event and the next `up` one of the same key, cut to
+        since..until."""
+        found, start = [], {}
+        for at, key, what in self.events:
+            if what == down:
+                start.setdefault(key, at)
+            elif what == up and key in start:
+                found.append((key, start.pop(key), at))
+        found += [(key, at, until) for key, at in start.items()]
+        return [(key, round(min(b, until) - max(a, since))) for key, a, b in found if b >= since and a <= until]
+
     def name(self, key):
         rec = self.devices.get(key, {})
         return (rec.get("label") or short_name(rec.get("host", ""))
@@ -385,14 +425,16 @@ class Store:
         """Settings from the dashboard: background scan interval, desktop alerts, how long to keep devices,
         whether the "Keep watching" offer was answered (choosing a background scan answers it too), who the
         internet check pings, the alerts of networks joined later (NEW_NET), automatic updates (on or off), and how
-        long a device may be missing before it counts as gone (GONE_AFTER, minutes), and which events send alerts
-        ({"rules": {name: bool}}, RULES; the ones not sent stay as they are).
-        A bad internet target or rule raises ValueError before anything changes."""
+        long a device may be missing before it counts as gone (GONE_AFTER, minutes), which events send alerts
+        ({"rules": {name: bool}}, RULES; the ones not sent stay as they are), quiet hours and the daily summary
+        (alerts.timing). A bad internet target, rule or time raises ValueError before anything changes (quiet hours
+        that start when they end: alerts.Invalid, which says so)."""
         target = internet_target(changes["internet"]) if "internet" in changes else None
         rules = changes.get("rules", {})
         if not isinstance(rules, dict) or any(name not in RULES or not isinstance(on, bool) for name, on in rules.items()):
             raise ValueError(rules)
         with self.lock:
+            self.settings.update(timing(changes, self.settings, time.time()))
             self.settings["rules"] = dict(self.settings["rules"], **rules)
             if changes.get("every") in INTERVALS and isinstance(changes.get("every"), int):
                 self.settings["every"], self.settings["asked"] = changes["every"], True
@@ -427,7 +469,7 @@ class Store:
     def recent(self, limit=EVENTS):
         """The newest activity first, with each device's current name."""
         with self.lock:
-            return [{"t": at, "key": key, "what": what, "name": self.name(key)}
+            return [{"t": at, "key": key, "what": what, "name": self.name(key) if key else ""}
                     for at, key, what in reversed(self.events[-limit:])]
 
     def away(self, present, now):
@@ -485,6 +527,8 @@ class Store:
                 elif key not in present and "down" not in rec and now - rec.get("last_seen", now) >= rec["important"] * 60:
                     rec["down"] = rec["last_seen"]
                     found.append((key, "offline", rec["down"]))
+            for key, what, at in found:           # in the activity log: offline at the time last seen, back now
+                self._log(at if what == "offline" else now, key, what)
             self._dirty = self._dirty or bool(found)
         if found:
             self.flush()                          # at once: an alert went out on the strength of this mark

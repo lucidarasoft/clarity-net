@@ -11,13 +11,14 @@ import unittest
 from unittest import mock
 
 import support
-from claritynet import store as store_mod
+from claritynet import alerts, store as store_mod
 from claritynet.devices import away_device, describe
 from claritynet.store import EVENTS, HISTORY, Store, internet_target
 from claritynet.system import ScanError
 from support import DAY, NET, found
 
-UPDATES = {"updates": True, **store_mod.UPDATE_FIELDS, "places": [], "alert_link": "", "rules": {}}   # what the updater and alerts keep, untouched here
+UPDATES = {"updates": True, **store_mod.UPDATE_FIELDS, "places": [], "alert_link": "", "rules": {},   # what the updater and alerts keep,
+           "quiet": dict(alerts.QUIET), "summary": dict(alerts.SUMMARY)}                                # untouched here
 
 T = 1_000_000           # a fixed "now" for the tests
 GONE = 600              # how long a device may be missing by default (10 minutes, no background scan)
@@ -367,6 +368,56 @@ class Important(unittest.TestCase):
         fresh = self.store.seen([found(A, ip="192.168.1.99"), found(B, ip="192.168.1.98")], T + 60, NET)
         self.assertEqual(fresh, [[T + 60, A, "address", found(A)["ip"]]])   # B is not known: nothing
         self.assertEqual(self.store.events, [])                              # an alert, not activity
+
+    def test_offline_and_back_are_logged(self):
+        """#43: an important device's outage is in the activity (offline when last seen, back when seen again)."""
+        self.scan(T + 900, A)
+        self.scan(T + 2400, A, B)
+        self.assertEqual([e for e in self.store.events if e[2] in ("offline", "online")], [[T, B, "offline"], [T + 2400, B, "online"]])
+
+
+class Calm(unittest.TestCase):
+    """#43: network events in the activity, what the daily summary tells, and the quiet hours and summary settings."""
+
+    def test_network_events_have_no_device(self):
+        store = Store(None)
+        store.seen([found(A)], T, NET)
+        store.note(T + 60, "internet_down")
+        store.note(T + 960, "internet_back")
+        self.assertEqual(store.recent()[:2], [{"t": T + 960, "key": "", "what": "internet_back", "name": ""},
+                                              {"t": T + 60, "key": "", "what": "internet_down", "name": ""}])
+
+    def test_day_counts_devices_new_ones_outages_and_internet_downtime(self):
+        store = Store(None)
+        store.seen([found(A)], T, NET)
+        store.seen([found(A), found(B)], T + 600, NET)                       # B joins
+        store.update(B, {"label": "Galaxy-Tab"})
+        store.update(A, {"label": "NAS"})
+        store.events += [[T + 700, A, "offline"], [T + 2200, A, "online"], [T + 3000, "", "internet_down"],
+                         [T + 3300, "", "internet_back"], [T + 5000, "", "internet_down"]]     # still down at the end
+        self.assertEqual(store.day(T, T + 5600), {"seen": 2, "new": ["Galaxy-Tab"], "outages": [["NAS", 1500]], "internet": [2, 900]})
+        self.assertEqual(store.day(T + 2000, T + 5600)["outages"], [["NAS", 200]])           # cut to the time asked
+        self.assertEqual(store.day(T + 90_000, T + 90_060), {"seen": 0, "new": [], "outages": [], "internet": [1, 60]})   # still down
+
+    def test_quiet_hours_and_summary_settings(self):
+        store = Store(None)
+        with self.assertRaises(alerts.Invalid) as refused:
+            store.configure({"quiet": {"on": True, "from": "07:00", "to": "07:00"}, "every": 300})
+        self.assertEqual(str(refused.exception), "Pick two different times.")
+        self.assertEqual((store.settings["quiet"], store.settings["every"]), (alerts.QUIET, 0))          # nothing changed
+        with mock.patch.object(store_mod.time, "time", return_value=T):
+            store.configure({"quiet": {"on": True}, "summary": {"on": True, "at": "21:30"}})
+        self.assertEqual(store.settings["summary"], {"on": True, "at": "21:30", "since": T})          # tomorrow if 21:30 passed
+        with mock.patch.object(store_mod.time, "time", return_value=T + 60):
+            store.configure({"summary": {"on": True}})
+        self.assertEqual(store.settings["summary"]["since"], T)                                      # nothing changed: kept
+
+    def test_hand_edited_times_fall_back_to_the_defaults(self):
+        path = support.SANDBOX / f"store-{self.id()}.json"
+        path.write_text(json.dumps({"settings": {"quiet": {"on": True, "from": "9am", "to": "07:00"},
+                                                 "summary": {"on": True, "at": "20:00", "since": T}}}), encoding="utf-8")
+        store = Store(path).load()
+        self.assertEqual((store.settings["quiet"], store.settings["summary"]), (alerts.QUIET, {"on": True, "at": "20:00", "since": T}))
 
 
 class Changes(unittest.TestCase):

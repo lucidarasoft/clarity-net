@@ -580,7 +580,8 @@ def main():
             print_devices(sweep)
         show_counts()
     updater = None if args.save else Updater(store, checks=not args.no_update_check, locked=locked, demo=args.demo)
-    alerts = None if args.save else Alerts(store, None if args.demo else cache_dir() / "secrets.json", server=args.server)   # a report sends none
+    alerts = None if args.save else Alerts(store, None if args.demo else cache_dir() / "secrets.json", server=args.server,   # a report sends none
+                                           state_path=None if args.demo else cache_dir() / "alerts.json")
     scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store, updater=updater, server=args.server, env=used, alerts=alerts)
 
     if args.save:

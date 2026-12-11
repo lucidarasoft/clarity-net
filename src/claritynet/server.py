@@ -564,6 +564,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.scanner.server and data.get("every") == 0:   # a server always scans
             raise ValueError
         store.configure(data)
+        self.scanner.wake.set()                   # quiet hours or the daily summary may be due now
         if self.scanner.server:                   # names only: a value may one day be a secret
             log("INFO", f"Settings changed by owner: {', '.join(sorted(k for k in data if k in was)) or 'nothing'}")
         if data.get("notify") and not was["notify"] and not self.scanner.demo and not self.scanner.server:
@@ -579,6 +580,8 @@ class Handler(BaseHTTPRequestHandler):
         if key is not None and not valid_key(key):
             raise ValueError
         self.scanner.store.clear(data.get("what"), key)
+        if data.get("what") == "all" and self.scanner.alerts:
+            self.scanner.alerts.forget()          # held alerts (alerts.json) are device data too
 
     def desktop_only(self):
         """Actions on this computer's own screen or sign-in make no sense from another device."""
@@ -694,7 +697,7 @@ class Handler(BaseHTTPRequestHandler):
         alerts = self.scanner.alerts
         if not known and alerts and self.scanner.store.rule("signin", self.scanner.server):
             alerts.send([{"event": "signin", "time": time.time(), "device": None, "signin": {"device": device, "address": address},
-                          "link": self.scanner.link_base(), "rule": "signin", "level": "normal"}])
+                          "link": self.scanner.link_base(), "rule": "signin", "level": "normal"}], self.scanner.link_base())
         return {"ok": True}
 
     def sign_out(self):

@@ -181,6 +181,21 @@ class Api(unittest.TestCase):
         status, state = self.client.post("/api/device", {"key": NAS, "important": 0})
         self.assertEqual(next(d for d in state["devices"] if d["key"] == NAS)["important"], 0)
 
+    def test_quiet_hours_and_daily_summary(self):
+        """#43: /api/settings takes quiet hours and the daily summary, refuses a start equal to the end, and wakes the
+        schedule so a change counts at once."""
+        self.scanner.wake.clear()
+        status, state = self.client.post("/api/settings", {"quiet": {"on": True, "from": "22:30", "to": "06:45", "new_break": True},
+                                                          "summary": {"on": True, "at": "07:15"}})
+        self.assertEqual((status, state["settings"]["quiet"], state["settings"]["summary"]["at"]),
+                         (200, {"on": True, "from": "22:30", "to": "06:45", "new_break": True}, "07:15"))
+        self.assertTrue(self.scanner.wake.is_set())
+        self.assertEqual(self.client.post("/api/settings", {"quiet": {"from": "06:45"}}),
+                         (400, {"error": "Pick two different times.", "field": "quiet"}))
+        for bad in ({"quiet": {"from": "25:00"}}, {"quiet": {"on": "yes"}}, {"summary": {"at": 7}}, {"summary": {"since": 1}}, {"quiet": []}):
+            self.assertEqual(self.client.post("/api/settings", bad), (400, {"error": "That setting could not be read."}))
+        self.client.post("/api/settings", {"quiet": {"on": False}, "summary": {"on": False}})
+
     def test_internet_check_setting(self):
         with mock.patch.object(self.scanner, "start") as start:
             status, state = self.client.post("/api/settings", {"internet": "1.1.1.1"})

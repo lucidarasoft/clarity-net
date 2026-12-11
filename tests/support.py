@@ -14,6 +14,7 @@ import socket
 import struct
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 SANDBOX = Path(tempfile.mkdtemp(prefix="claritynet-tests-"))
@@ -52,6 +53,11 @@ def dns_reply(*answers):
     """A DNS reply holding the given (name, type, rdata) answers."""
     body = b"".join(dns_name(name) + struct.pack(">HHIH", kind, 1, 120, len(data)) + data for name, kind, data in answers)
     return struct.pack(">HHHHHH", 0, 0x8400, 0, len(answers), 0, 0) + body
+
+
+def local_epoch(year, month, day, hour, minute=0):
+    """The epoch of a time on this computer's clock (its own time zone)."""
+    return time.mktime((year, month, day, hour, minute, 0, 0, 0, -1))
 
 
 def free_port():

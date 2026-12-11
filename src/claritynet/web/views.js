@@ -139,8 +139,12 @@ function renderInsights() {
 /* ---------- activity ---------- */
 /* Built from what the state already holds: each device's stays (sessions) and when this computer was on
    the shown network (S.watched). So it covers every kept day, and saved reports have it too. */
-const EVENT_TEXT = {joined: "joined for the first time", back: "came online", left: "went away"};
-const EVENT_FILTERS = [["all", "All"], ["joined", "Joined"], ["back", "Came online"], ["left", "Went away"]];
+const EVENT_TEXT = {joined: "joined for the first time", back: "came online", left: "went away", offline: "went offline", online: "is back online"};
+/* Events the program logs about the network itself (no device): the internet check and the scans. */
+const SYS_TEXT = {internet_down: "Internet stopped answering", internet_back: "Internet is back", scans_failing: "Scans keep failing", scans_ok: "Scans work again"};
+const EVENT_FILTERS = [["all", "All"], ["joined", "Joined"], ["back", "Came online"], ["left", "Went away"], ["offline", "Offline"],
+                       ["online", "Back online"], ["internet", "Internet"], ["scans", "Scans"]];
+const evKind = e => e.what.startsWith("internet") ? "internet" : e.what.startsWith("scans") ? "scans" : e.what;   // its filter
 const SAME_SCAN = 90;                       // seconds: a device stay that starts or ends with this computer's own
 const FOLD_GAP = 30 * 60, FOLD_MIN = 3;     // visitors coming and going closer than this fold together, 3 or more
 const visitor = d => !d.known && !d.label && !d.group && !d.note && !d.watch;
@@ -174,6 +178,10 @@ function activityEvents() {
       const depart = near("depart", b);
       if (depart) depart.keys.push(d.key); else out.push({t: b, what: "left", key: d.key, stay: Math.max(60, b - a)});
     });
+  }
+  for (const e of S.events || []) {         // logged, not built from presence: important devices, the internet, the scans
+    if (EVENT_TEXT[e.what] && (e.what === "offline" || e.what === "online")) out.push({t: e.t, what: e.what, key: e.key});
+    else if (SYS_TEXT[e.what]) out.push({t: e.t, what: e.what, sys: true});
   }
   actAll = out.concat(net).filter(e => e.t <= now + 60).sort((a, b) => b.t - a.t);
   return actAll;
@@ -234,6 +242,11 @@ function eventRow(e, i, sub) {
     <time data-at="${e.t}" tabindex="0">${nowS() - e.t < 3 * HOUR ? ago(e.t) : esc(clock(e.t))}</time></li>`;
 }
 
+function sysRow(e, i) {
+  return `<li class="ev-sys" style="--i:${Math.min(i, 12)}"><i class="ev ${esc(e.what)}"></i><span class="ev-ico">${I.globe}</span>
+    <span><b>${esc(SYS_TEXT[e.what])}</b></span><time data-at="${e.t}" tabindex="0">${nowS() - e.t < 3 * HOUR ? ago(e.t) : esc(clock(e.t))}</time></li>`;
+}
+
 function netRow(e, i) {
   const name = (shownNetwork() || {}).name || "this network", id = "n" + e.t, opened = actOpen.has(id), n = e.keys.length;
   const text = e.what === "depart" ? `This computer left ${esc(name)}` : `This computer ${e.first ? "joined" : "is back on"} ${esc(name)}`;
@@ -265,12 +278,13 @@ function dayStrip(day, items) {
 
 function daySummary(items) {
   const n = what => items.filter(e => e.what === what).length;
-  return [[n("joined"), "joined"], [n("back"), "came online"], [n("left"), "went away"]].filter(([k]) => k).map(([k, text]) => `${k} ${text}`).join(" · ");
+  return [[n("joined"), "joined"], [n("back"), "came online"], [n("left"), "went away"], [n("offline"), "went offline"]]
+    .filter(([k]) => k).map(([k, text]) => `${k} ${text}`).join(" · ");
 }
 
 function renderActivity() {
   const all = activityEvents().filter(actMatches);
-  const n = what => all.filter(e => what === "all" || e.what === what).length;
+  const n = what => all.filter(e => what === "all" || evKind(e) === what).length;
   if (actFilter !== "all" && !n(actFilter)) actFilter = "all";
   setHTML($("act-seg"), EVENT_FILTERS.filter(([key]) => key === "all" || n(key))
     .map(([key, label]) => `<button type="button" data-act-filter="${key}" aria-pressed="${key === actFilter}">${label}<i>${short(key === "all" ? all.filter(e => e.key).length : n(key))}</i></button>`).join(""));
@@ -284,7 +298,7 @@ function renderActivity() {
   $("act-group-wrap").hidden = !groups.length;
   setHTML($("act-group"), `<option value="">All</option>` + groups.map(g => `<option${g === actGroup ? " selected" : ""}>${esc(g)}</option>`).join(""));
 
-  const list = all.filter(e => actFilter === "all" || e.what === actFilter);
+  const list = all.filter(e => actFilter === "all" || evKind(e) === actFilter);
   const days = [];
   for (const e of list) {
     const day = dayStart(e.t);
@@ -294,7 +308,7 @@ function renderActivity() {
   const shown = days.slice(0, actDays);
   setHTML($("act-list"), shown.length ? shown.map(([day, items]) => {
     let i = 0;
-    const rows = foldDay(items).map(row => row.fold ? foldRow(row.fold, i++) : row.key ? eventRow(row, i++) : netRow(row, i++)).join("");
+    const rows = foldDay(items).map(row => row.fold ? foldRow(row.fold, i++) : row.key ? eventRow(row, i++) : row.sys ? sysRow(row, i++) : netRow(row, i++)).join("");
     return `<section class="day"><h4><span class="day-name">${esc(dayLabel(day))}</span><span class="h4note">${esc(daySummary(items))}</span>${dayStrip(day, items)}</h4><ol class="events">${rows}</ol></section>`;
   }).join("")
     : activityEvents().length ? '<div class="act-empty"><p class="muted">No events match.</p><button class="btn sm" id="act-clear" type="button">Clear filters</button></div>'
@@ -312,9 +326,9 @@ function exportActivity() {
   const two = n => String(n).padStart(2, "0");
   const local = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
   const lines = [["Local time", "UTC time", "Device", "IP address", "Hardware address", "Event", "Stay (minutes)", "Network"]].concat(
-    activityEvents().filter(actMatches).filter(e => actFilter === "all" || e.what === actFilter).map(e => {
+    activityEvents().filter(actMatches).filter(e => actFilter === "all" || evKind(e) === actFilter).map(e => {
       const d = e.key ? device(e.key) || {} : {};
-      const what = e.key ? EVENT_TEXT[e.what] : e.what === "depart" ? "this computer left" : "this computer joined";
+      const what = e.key ? EVENT_TEXT[e.what] : e.sys ? SYS_TEXT[e.what] : e.what === "depart" ? "this computer left" : "this computer joined";
       return [local(e.t), new Date(e.t * 1000).toISOString().replace(".000", ""), e.key ? d.name : "", d.ip, d.mac, what, e.stay ? Math.round(e.stay / 60) : "", name];
     }));
   saveFile(csv(lines), "activity", "csv");
