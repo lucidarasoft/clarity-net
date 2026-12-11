@@ -706,6 +706,14 @@ class Page(unittest.TestCase):
         for cls in widths:
             self.assertTrue("." + cls + "{grid-column:" in css, cls)
 
+    def test_phone_offer_follows_the_radar_size(self):
+        """At 320 px the mini radar is smaller; the card under it spans the row with the radar's own width, not a
+        fixed one (a fixed 126 px made the page 23 px too wide)."""
+        css = server.read_web("mobile.css")
+        self.assertIn(".watch-offer{width:calc(100% + var(--dial) + 14px)", css)
+        self.assertIn(".dial{justify-self:end;width:var(--dial)", css)
+        self.assertEqual(re.findall(r"--dial:(\d+)px", css), ["112", "92"])   # phones, then 380 px and less
+
 
 
 class Signed(unittest.TestCase):

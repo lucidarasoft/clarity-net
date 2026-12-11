@@ -17,7 +17,7 @@
   .icon-btn,.ghost{width:38px;height:38px}
 
   /* summary row: count and status on the left, a mini radar on the right */
-  .hero{grid-template-columns:minmax(0,1fr) 112px;align-items:center;gap:14px;padding:16px 0 18px}
+  .hero{--dial:112px;grid-template-columns:minmax(0,1fr) var(--dial);align-items:center;gap:14px;padding:16px 0 18px}
   .count{gap:2px 10px}
   .count b{font-size:56px;letter-spacing:-.05em}
   .count span{font-size:18px}
@@ -26,10 +26,10 @@
   .m-status:empty{display:none}
   .m-status.stopped{display:inline-block}
   .hero-acts{margin-top:12px}
-  .watch-offer{width:calc(100% + 126px);max-width:none;margin-top:14px}     /* below the mini radar, so it takes the full width */
+  .watch-offer{width:calc(100% + var(--dial) + 14px);max-width:none;margin-top:14px}     /* below the mini radar, so it takes the full width */
   .hero.big .watch-offer{width:auto}
   .hero-acts .btn{height:34px;padding:0 12px;font-size:13px}
-  .dial{justify-self:end;width:112px;max-width:none;view-transition-name:dial;cursor:zoom-in}
+  .dial{justify-self:end;width:var(--dial);max-width:none;view-transition-name:dial;cursor:zoom-in}
   .dial>.info,.dial .marks,.dial .ticks,.dial .inet,.dial .sector-ico{display:none}
   .hero:not(.big) .tip{display:none}     /* a name label on the mini radar would stick out past the screen's edge */
   .hero.big{grid-template-columns:minmax(0,1fr)}
@@ -72,7 +72,13 @@
   .foot-meta{order:-1;gap:6px 18px}
 }
 @media (max-width:380px){
-  .hero{grid-template-columns:minmax(0,1fr) 92px}
-  .dial{width:92px}
+  .hero{--dial:92px}
+  .brand .star{flex:none}
+  .brand:has(.net-drop:not([hidden])) #brand{display:none}     /* the star and the network chip say enough here */
+  .views-in{gap:6px}
+  .tabs button{gap:4px;padding:0 4px;font-size:13px}     /* three tabs, 4-digit counts and the "i" fit 320 px */
+  .tabs i{padding:1px 5px}
   .count b{font-size:48px}
+  .kv dt{padding-right:10px}
+  .kv dd>span{white-space:normal;overflow-wrap:anywhere}     /* a full address that wraps beats one cut short */
 }
