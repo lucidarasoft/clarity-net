@@ -1,7 +1,8 @@
 # ClarityNet by LucidaraSoft (https://lucidarasoft.com)
 # Author: Oshan Pitigala
 # SPDX-License-Identifier: Apache-2.0
-"""auth.py: password rules and hashes, auth.json, the setup code, and sessions (limits, writes, restarts)."""
+"""auth.py: password rules and hashes, auth.json, the setup code, sessions (limits, writes, restarts), the security
+log and access tokens."""
 
 import base64
 import contextlib
@@ -15,7 +16,7 @@ from unittest import mock
 
 import support
 from claritynet import auth
-from claritynet.auth import Auth, AuthError, Refused, Sessions, SetupCode, Throttle
+from claritynet.auth import Auth, AuthError, Refused, Sessions, Throttle
 
 GOOD = "plum-vivid-otter-canal"
 HOME = "192.168.1.20"                             # where the sign-in requests come from
@@ -543,6 +544,212 @@ class Cookies(unittest.TestCase):
         self.assertEqual(auth.cookie_value("theme=dark; claritynet_sid=abc-123; other"), "abc-123")
         self.assertEqual(auth.cookie_value("claritynet_sidx=1"), "")
         self.assertEqual(auth.cookie_value(None), "")
+
+    def test_https_cookie_has_the_host_prefix_and_secure(self):
+        self.assertEqual(auth.cookie("abc", 60, secure=True), "__Host-claritynet_sid=abc; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=60")
+        both = "claritynet_sid=plain; __Host-claritynet_sid=safe"
+        self.assertEqual((auth.cookie_value(both), auth.cookie_value(both, secure=True)), ("plain", "safe"))
+        self.assertEqual(auth.cookie_value("claritynet_sid=plain", secure=True), "")    # HTTPS never takes the plain one
+
+
+SECRET = "plum-vivid-otter-canal-secret"
+
+
+class SecurityLog(unittest.TestCase):
+    """#35: one entry per event, nothing secret, 500 entries and 90 days at most, wrong tries folded."""
+
+    def setUp(self):
+        fast(self)
+        self.clock = Clock(self)
+        self.folder = folder_for(self)
+        self.owner = Auth(self.folder)
+        for patcher in (mock.patch.object(auth, "log"),):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def entries(self):
+        return json.loads((self.folder / "security.json").read_text(encoding="utf-8"))["entries"]
+
+    def test_entry_per_event_and_nothing_secret(self):
+        code = self.owner.new_code()
+        with self.assertRaises(Refused):
+            self.owner.setup(SECRET, "ZZZZ-ZZZZ", HOME, local=False, device="Chrome on Android")
+        session = self.owner.setup(SECRET, code, HOME, local=False, device="Chrome on Android")
+        with self.assertRaises(Refused):
+            self.owner.login("not the right one at all", True, HOME, "Firefox on Windows")
+        self.owner.login(SECRET, True, HOME, "Firefox on Windows")
+        new = SECRET + " and more"
+        renewed, _ = self.owner.change(SECRET, new, session, HOME, "Chrome on Android")
+        token, _ = self.owner.tokens.make("Home Assistant", "read", 30)
+        self.assertIsNone(self.owner.token("cn_" + "x" * 43, "192.168.1.9", "Browser on Linux"))
+        self.assertEqual([(e["event"], e["who"], e["address"], e["device"]) for e in self.entries()], [
+            ("code", "", HOME, "Chrome on Android"), ("setup", "owner", HOME, "Chrome on Android"),
+            ("failed", "", HOME, "Firefox on Windows"), ("signin", "owner", HOME, "Firefox on Windows"),
+            ("password", "owner", HOME, "Chrome on Android"), ("token_failed", "", "192.168.1.9", "Browser on Linux")])
+        raw = (self.folder / "security.json").read_text(encoding="utf-8")
+        stored = json.loads((self.folder / "auth.json").read_text(encoding="utf-8"))["password"]
+        for secret in (SECRET, new, code, code.replace("-", ""), stored, stored.split("$")[-1], session, renewed,
+                       auth.digest(session), token, auth.digest(token), "cn_" + "x" * 43):
+            self.assertNotIn(secret, raw)
+        if os.name == "posix":
+            self.assertEqual(os.stat(self.folder / "security.json").st_mode & 0o777, 0o600)
+
+    def test_wrong_passwords_fold_into_one_line_with_a_count(self):
+        self.owner.set(SECRET)
+        for _ in range(10):
+            with self.assertRaises(Refused):
+                self.owner.login("not the right one at all", True, HOME, "Chrome on Android")
+            self.clock.move(self.owner.throttle.check(HOME) + 1)                # past each wait, within the hour of the last
+        self.assertEqual([(e["event"], e.get("count", 1)) for e in self.entries()], [("failed", 10), ("lockout", 6)])
+        with self.assertRaises(Refused):
+            self.owner.login("not the right one at all", True, "192.168.1.30")  # another address: its own line
+        self.clock.move(3600)
+        with self.assertRaises(Refused):
+            self.owner.login("not the right one at all", True, HOME)            # an hour later: a new line
+        self.assertEqual([(e["event"], e["address"], e.get("count", 1)) for e in self.entries()][2:],
+                         [("failed", "192.168.1.30", 1), ("failed", HOME, 1)])
+
+    def test_500_entries_and_90_days_at_most(self):
+        log = self.owner.security
+        log.add("signin", "owner", HOME, "Old one")
+        self.clock.move(91 * 86400)
+        for n in range(510):
+            log.add("signin", "owner", HOME, f"Device {n}")
+        devices = [e["device"] for e in self.entries()]
+        self.assertEqual((len(devices), devices[0], devices[-1]), (500, "Device 10", "Device 509"))
+        self.clock.move(89 * 86400)
+        log.add("signout", "owner", HOME)
+        self.assertEqual(len(self.entries()), 500)                               # 89 days later: the count still bounds it
+        self.clock.move(2 * 86400)
+        log.add("signout", "owner", HOME)
+        self.assertEqual([e["event"] for e in self.entries()], ["signout", "signout"])
+
+    def test_pages_newest_first(self):
+        log = self.owner.security
+        for n in range(45):
+            log.add("signin", "owner", HOME, f"Device {n}")
+            self.clock.move(1)
+        first, more = log.page()
+        self.assertEqual((len(first), first[0]["device"], first[-1]["device"], more), (20, "Device 44", "Device 25", True))
+        second, more = log.page(first[-1]["at"])
+        self.assertEqual((second[0]["device"], more), ("Device 24", True))
+        last, more = log.page(second[-1]["at"])
+        self.assertEqual((len(last), last[-1]["device"], more), (5, "Device 0", False))
+
+    def test_a_clock_that_does_not_move_keeps_the_order_and_the_pages(self):
+        """Windows' clock in older Pythons moves in 16 ms steps: many entries can share one time."""
+        log = self.owner.security
+        for n in range(25):
+            log.add("signin", "owner", HOME, f"Device {n}")                     # the fake clock stands still
+        first, _ = log.page()
+        second, more = log.page(first[-1]["at"])
+        self.assertEqual([e["device"] for e in first + second], [f"Device {n}" for n in range(24, -1, -1)])
+        self.assertFalse(more)
+
+    def test_known_device_and_address(self):
+        self.owner.set(SECRET)
+        self.assertFalse(self.owner.security.known("Chrome on Android", HOME))
+        self.owner.login(SECRET, True, HOME, "Chrome on Android")
+        self.assertTrue(self.owner.security.known("Chrome on Android", HOME))
+        self.assertFalse(self.owner.security.known("Chrome on Android", "192.168.1.30"))
+
+    def test_broken_file_starts_empty_with_one_warning(self):
+        (self.folder / "security.json").write_text("{broken", encoding="utf-8")
+        self.assertEqual(self.owner.security.page(), ([], False))
+        self.owner.security.page()
+        auth.log.assert_called_once_with("WARN", "The security log security.json could not be read, so it starts again empty.")
+        self.owner.security.add("signin", "owner", HOME)
+        self.assertEqual(len(self.entries()), 1)
+
+    def test_a_password_set_from_the_command_line_adds_to_the_same_file(self):
+        self.owner.security.add("signin", "owner", HOME)
+        auth.SecurityLog(self.folder / "security.json").add("password_reset", "command line")    # another process
+        self.owner.security.add("signout", "owner", HOME)
+        self.assertEqual([e["event"] for e in self.entries()], ["signin", "password_reset", "signout"])
+
+
+class Tokens(unittest.TestCase):
+    """#37: cn_ + 32 random bytes in base62, only the SHA-256 stored, rights, end dates, last use written lazily."""
+
+    def setUp(self):
+        self.clock = Clock(self)
+        self.folder = folder_for(self)
+        self.tokens = auth.Tokens(self.folder / "tokens.json")
+
+    def stored(self):
+        return json.loads((self.folder / "tokens.json").read_text(encoding="utf-8"))["tokens"]
+
+    def test_format_and_hash_only_storage(self):
+        token, row = self.tokens.make("  Home   Assistant ", "read", 90)
+        self.assertRegex(token, r"^cn_[0-9A-Za-z]{43}$")
+        self.assertNotEqual(token, self.tokens.make("Other", "read", 90)[0])
+        self.assertEqual((row["name"], row["rights"], row["ends"] - row["made"], row["used"]), ("Home Assistant", "read", 90 * 86400, 0))
+        raw = (self.folder / "tokens.json").read_text(encoding="utf-8")
+        self.assertNotIn(token, raw)
+        self.assertNotIn(token[3:], raw)
+        self.assertEqual(self.stored()[0]["hash"], auth.digest(token))
+        self.assertNotIn("hash", json.dumps(self.tokens.public()))
+        if os.name == "posix":
+            self.assertEqual(os.stat(self.folder / "tokens.json").st_mode & 0o777, 0o600)
+        self.assertEqual(len(auth.base62(b"\xff" * 32)), 43)                    # 62^43 > 2^256: always 43 characters
+        self.assertEqual(auth.base62(b"\x00" * 32), "0" * 43)
+
+    def test_check_rights_and_end_dates(self):
+        read, _ = self.tokens.make("Prometheus", "read", 30)
+        change, _ = self.tokens.make("Script", "change", 0)
+        self.assertEqual(self.tokens.check(read)[0]["rights"], "read")
+        self.assertEqual(self.tokens.check(change)[0]["rights"], "change")
+        self.assertEqual(self.tokens.check(read[:-1] + ("A" if read[-1] != "A" else "B")), (None, False))
+        self.assertEqual(self.tokens.check("not-a-token"), (None, False))
+        self.clock.move(30 * 86400)
+        self.assertEqual(self.tokens.check(read), (None, True))                  # ended: refused at once
+        self.assertIsNotNone(self.tokens.check(change)[0])                       # never ends
+        self.tokens.remove(next(t["id"] for t in self.tokens.public() if t["name"] == "Script"))
+        self.assertEqual(self.tokens.check(change), (None, False))               # removed: refused at once
+        with self.assertRaises(ValueError):
+            self.tokens.remove("gone")
+
+    def test_refusals(self):
+        for rights, days in (("admin", 30), ("read", 7), ("read", "30"), ("read", True)):
+            with self.assertRaises(ValueError, msg=(rights, days)):
+                self.tokens.make("x", rights, days)
+        with self.assertRaises(Refused) as nameless:
+            self.tokens.make("   ", "read", 30)
+        self.assertEqual((nameless.exception.status, nameless.exception.field), (400, "name"))
+        for n in range(auth.MOST_TOKENS):
+            self.tokens.make(f"T{n}", "read", 0)
+        with self.assertRaisesRegex(Refused, "25 tokens at most"):
+            self.tokens.make("one more", "read", 0)
+
+    def test_last_use_written_at_most_every_2_minutes(self):
+        token, _ = self.tokens.make("Home Assistant", "read", 0)
+        self.clock.move(10)
+        self.tokens.check(token)
+        self.assertEqual(self.stored()[0]["used"], 0)                           # not written yet
+        self.assertEqual(self.tokens.public()[0]["used"], self.clock.now)       # but shown
+        self.clock.move(120)
+        self.tokens.check(token)
+        self.assertEqual(self.stored()[0]["used"], self.clock.now)
+        self.clock.move(5)
+        self.tokens.check(token)
+        self.tokens.flush()
+        self.assertEqual(self.stored()[0]["used"], self.clock.now)
+        again = auth.Tokens(self.folder / "tokens.json")                         # a restart keeps them
+        self.assertEqual(again.check(token)[0]["name"], "Home Assistant")
+
+    def test_wrong_tokens_count_as_wrong_tries_ended_ones_do_not(self):
+        owner = Auth(None)
+        with mock.patch.object(auth, "log"):
+            token, _ = owner.tokens.make("Old", "read", 30)
+            self.clock.move(31 * 86400)
+            for _ in range(10):
+                self.assertIsNone(owner.token(token, HOME))
+            self.assertEqual(owner.throttle.check(HOME), 0)
+            for _ in range(5):
+                self.assertIsNone(owner.token("cn_wrong", HOME))
+            with self.assertRaises(Refused) as waiting:
+                owner.token(token, HOME)
+        self.assertEqual((waiting.exception.status, waiting.exception.wait), (429, 30))
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ from claritynet.store import EVENTS, HISTORY, Store, internet_target
 from claritynet.system import ScanError
 from support import DAY, NET, found
 
-UPDATES = {"updates": True, **store_mod.UPDATE_FIELDS, "places": [], "alert_link": ""}   # what the updater and alerts keep in the settings, untouched here
+UPDATES = {"updates": True, **store_mod.UPDATE_FIELDS, "places": [], "alert_link": "", "signin_alert": False}   # what the updater and alerts keep, untouched here
 
 T = 1_000_000           # a fixed "now" for the tests
 GONE = 600              # how long a device may be missing by default (10 minutes, no background scan)
@@ -361,13 +361,13 @@ class Changes(unittest.TestCase):
     def test_configure_accepts_only_the_offered_choices(self):
         store = Store(None)
         for bad in ({"every": 7}, {"every": "60"}, {"every": True}, {"keep": 99}, {"keep": 7.0}, {"new_net": True}, {"new_net": ["on"]},
-                    {"gone": 7}, {"gone": "10"}, {"gone": 20.0}):
+                    {"gone": 7}, {"gone": "10"}, {"gone": 20.0}, {"signin_alert": 1}, {"signin_alert": "on"}):
             store.configure(bad)
         self.assertEqual(store.settings, {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask",
                                           "gone": 10, **UPDATES})
-        store.configure({"every": 300, "notify": 1, "keep": 7, "gone": 20})
+        store.configure({"every": 300, "notify": 1, "keep": 7, "gone": 20, "signin_alert": True})
         self.assertEqual(store.settings, {"every": 300, "notify": True, "keep": 7, "asked": True, "new_net": "ask",   # a choice answers the offer
-                                          "internet": "", "gone": 20, **UPDATES})
+                                          "internet": "", "gone": 20, **dict(UPDATES, signin_alert=True)})
 
     def test_internet_target(self):
         for value, target in (("", ""), ("off", ""), (" Cloudflare ", "1.1.1.1"), ("google", "8.8.8.8"), ("9.9.9.9", "9.9.9.9")):

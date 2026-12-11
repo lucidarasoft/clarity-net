@@ -163,3 +163,22 @@
 .pl-linkbox+.a-err{margin:0 0 10px}
 @media (max-width:380px){.pl-sub{flex-direction:column;align-items:flex-start}}
 @media (prefers-reduced-motion:reduce){.pl-add,.pl-form,.pl-sub,.pl-said{animation:none}}
+/* Settings > Security: access tokens (a new one shows once, in a code box) and the activity log */
+.tk-row small{white-space:normal}
+.tk-row.ended b span{color:var(--muted)}
+.tk-form .seg{display:flex;margin-top:2px}
+.tk-made .pl-head .pl-ico{background:color-mix(in srgb,var(--c-you) 14%,transparent);color:var(--c-you)}
+.tk-warn{display:flex;align-items:flex-start;gap:6px;margin:12px 0 0;color:var(--ink);font-weight:500;font-size:13.5px;line-height:1.4}
+.tk-warn svg{flex:none;width:16px;height:16px;margin-top:1px;color:var(--star-a)}
+.tk-code{display:flex;align-items:center;gap:8px;margin-top:10px;padding:8px 8px 8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.tk-code code{flex:1;min-width:0;font:500 12.5px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere;user-select:all}
+.tk-code .btn{flex:none;gap:6px}
+.tk-code .btn svg{width:14px;height:14px}
+.tk-how{display:block;margin-top:10px;color:var(--muted);font-size:12.5px;line-height:1.5}
+.tk-how code{font:500 12px ui-monospace,SFMono-Regular,Consolas,monospace}
+.sl-row{min-height:46px}
+.sl-row b span{white-space:normal;overflow-wrap:anywhere}
+.sl-row .ss-ico{width:30px;height:30px;border-radius:9px}
+.sl-row.bad .ss-ico{background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad)}
+.sl-count{flex:none;padding:1px 7px;border-radius:999px;background:var(--bg);color:var(--muted);font:600 11px/1.45 var(--sans);font-style:normal}
+@media (prefers-reduced-motion:reduce){.tk-form,.tk-made{animation:none}}

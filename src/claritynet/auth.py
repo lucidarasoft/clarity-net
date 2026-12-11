@@ -2,8 +2,9 @@
 # Author: Oshan Pitigala
 # SPDX-License-Identifier: Apache-2.0
 """Server mode's sign-in: the owner password (hash, rules, auth.json), the one-time setup code, waits after wrong
-tries (Throttle), and sessions (sessions.json). Both files are in the data folder and only this user may read them. Neither a password nor a
-session ID is ever stored: only a hash of it."""
+tries (Throttle), sessions (sessions.json), access tokens for other programs (tokens.json) and the security log
+(security.json). The files are in the data folder and only this user may read them. No password, session ID or token
+is ever stored: only a hash of it."""
 
 import base64
 import collections
@@ -16,6 +17,7 @@ import math
 import os
 import re
 import secrets
+import string
 import threading
 import time
 import unicodedata
@@ -49,6 +51,15 @@ RENEW_AFTER = DAY                                 # a kept session's cookie is s
 MOST_SESSIONS = 100                               # the least recently used go first
 RELOAD_EVERY = 10                                 # auth.json is looked at again at most this often (seconds)
 COOKIE = "claritynet_sid"
+SECURE_COOKIE = "__Host-" + COOKIE                # under HTTPS: the browser sends it only to this exact site, over HTTPS
+LOG_MOST, LOG_DAYS = 500, 90                      # the security log keeps the newest 500 entries, 90 days at most
+LOG_PAGE = 20                                     # entries Settings > Security > Activity shows at a time
+FOLD_WITHIN = HOUR                                # wrong tries from one address this close together are one line
+FOLDED = ("failed", "code", "lockout", "token_failed")
+TOKEN_RIGHTS = ("read", "change")
+TOKEN_DAYS = (30, 90, 365, 0)                     # how long a new token works; 0: until it is removed
+MOST_TOKENS = 25
+BASE62 = string.digits + string.ascii_letters
 WRONG = "That password is not right."
 TOO_MANY = "Too many tries."
 UNKNOWN_DEVICE = "Browser on unknown system"
@@ -228,8 +239,9 @@ class Throttle:
             raise Refused(429, TOO_MANY, field, wait)
 
     def failed(self, addr):
-        """One wrong try. Past the free ones it starts a wait, and each wait is one log line."""
-        now, key = time.monotonic(), place(addr)
+        """One wrong try. Past the free ones it starts a wait, and each wait is one log line. Returns the seconds
+        this address must now wait, or 0."""
+        now, key, wait = time.monotonic(), place(addr), 0
         with self.lock:
             item = self.items.pop(key, None)
             if item is None or now - max(item["times"][-1], item["until"]) >= TRY_WINDOW:   # quiet 15 min after it all: forgiven
@@ -247,6 +259,7 @@ class Throttle:
                 wait = math.ceil(min(LONGEST_WAIT, self.all[0] + ALL_WINDOW - now))
                 self.all_until = now + wait
                 log("WARN", f"{ALL_TRIES} wrong tries in the last hour from all addresses: everyone must wait {wait} s.")
+        return wait
 
     def passed(self, addr):
         """The right password or code: this address starts fresh."""
@@ -267,16 +280,19 @@ def digest(token):
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def cookie(token, max_age=None):
-    """The Set-Cookie value. No max_age: the browser forgets it when it closes; 0 deletes it."""
-    return "; ".join([f"{COOKIE}={token}", "HttpOnly", "SameSite=Strict", "Path=/"] + ([] if max_age is None else [f"Max-Age={int(max_age)}"]))
+def cookie(token, max_age=None, secure=False):
+    """The Set-Cookie value. No max_age: the browser forgets it when it closes; 0 deletes it. `secure` (HTTPS):
+    the __Host- name and Secure, so it never travels without encryption and no other site name can set it."""
+    head = [f"{SECURE_COOKIE}={token}", "Secure"] if secure else [f"{COOKIE}={token}"]
+    return "; ".join(head + ["HttpOnly", "SameSite=Strict", "Path=/"] + ([] if max_age is None else [f"Max-Age={int(max_age)}"]))
 
 
-def cookie_value(header):
-    """Our session ID from a Cookie header, or ''. Other programs on the same host may set cookies too."""
+def cookie_value(header, secure=False):
+    """Our session ID from a Cookie header (the __Host- one under HTTPS), or ''. Other programs on the same host may
+    set cookies too."""
     for part in (header or "").split(";"):
         name, _, value = part.strip().partition("=")
-        if name == COOKIE:
+        if name == (SECURE_COOKIE if secure else COOKIE):
             return value.strip()
     return ""
 
@@ -355,9 +371,12 @@ class Sessions:
             self._save()
 
     def end_id(self, public_id):
-        """Sign out the session with this public id (Settings > Security)."""
+        """Sign out the session with this public id (Settings > Security). Returns its device, or '' when none had it."""
         with self.lock:
-            self._drop([key for key, item in self.items.items() if item["id"] == public_id])
+            keys = [key for key, item in self.items.items() if item["id"] == public_id]
+            device = self.items[keys[0]]["device"] if keys else ""
+            self._drop(keys)
+        return device
 
     def end_others(self, token):
         """"Sign out everywhere else": every session but this browser's."""
@@ -425,11 +444,204 @@ class Sessions:
         self._dirty, self._saved = False, time.monotonic()
 
 
+# ---- the security log ----
+
+def folds_into(entries, event, address, now):
+    """The entry a wrong try adds to: the newest of its kind from the same address within FOLD_WITHIN, with only wrong
+    tries from there after it (looking back two entries), or None."""
+    for entry in reversed(entries[-2:]):
+        if entry["event"] not in FOLDED or entry.get("address") != address or now - entry["at"] >= FOLD_WITHIN:
+            return None
+        if entry["event"] == event:
+            return entry
+    return None
+
+
+class SecurityLog:
+    """security.json: sign-ins and security changes for Settings > Security > Activity. Each entry has "at"
+    (wall-clock seconds), "event", "who" ("owner", "token <name>", "command line", or '' when nobody signed in),
+    "address", "device" (see device_name), and when there is one "what" (a token's, place's or device's name) and
+    "count" (wrong tries folded into one line). Nothing secret ever goes in. The newest LOG_MOST, LOG_DAYS at most.
+    The file is read again for each entry, so --set-password (another process) adds its own. `path` None: in memory."""
+
+    def __init__(self, path):
+        self.path, self.lock, self.memory, self._warned = path, threading.Lock(), [], False
+
+    def _read(self):
+        """The entries, oldest first. A missing file is an empty log; a broken one too, with one warning."""
+        if not self.path:
+            return [dict(entry) for entry in self.memory]
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError):
+            data = None
+        entries = data.get("entries") if isinstance(data, dict) else None
+        if not isinstance(entries, list):
+            if not self._warned:
+                log("WARN", f"The security log {self.path.name} could not be read, so it starts again empty.")
+                self._warned = True
+            return []
+        return [entry for entry in entries if isinstance(entry, dict) and isinstance(entry.get("at"), (int, float))
+                and isinstance(entry.get("event"), str)]
+
+    def add(self, event, who="", address="", device="", what=""):
+        """One entry. A wrong try from the same address as one of the last two entries, within FOLD_WITHIN, adds
+        to that line's count instead (a run of wrong passwords and the waits they start stay two lines)."""
+        now, address = time.time(), str(address or "")[:64]
+        with self.lock:
+            entries = self._read()
+            latest = max((entry["at"] for entry in entries[-2:]), default=0)
+            if 0 <= latest - now < 1:             # the clock hasn't moved on (some count in 16 ms steps): keep the order,
+                now = latest + 0.001              # so "before" pages never skip or repeat an entry
+            same = folds_into(entries, event, address, now) if event in FOLDED else None
+            if same:
+                same.update(at=now, count=same.get("count", 1) + 1)
+            else:
+                entry = {"at": now, "event": event, "who": who, "address": address, "device": str(device or "")[:64]}
+                if what:
+                    entry["what"] = str(what)[:64]
+                entries.append(entry)
+            entries = [entry for entry in entries if now - entry["at"] < LOG_DAYS * DAY][-LOG_MOST:]
+            if not self.path:
+                self.memory = entries
+                return
+            try:
+                private_write(self.path, json.dumps({"version": 1, "entries": entries}))
+            except OSError as problem:
+                log("ERROR", f"Couldn't save the security log to {self.path} ({problem.strerror}).")
+
+    def page(self, before=None):
+        """LOG_PAGE entries, newest first (by their stored time, so a clock that jumped can't scramble pages), older
+        than `before` when given: (entries, whether there are more)."""
+        with self.lock:
+            entries = sorted(reversed(self._read()), key=lambda entry: entry["at"], reverse=True)
+        if before is not None:
+            entries = [entry for entry in entries if entry["at"] < before]
+        return entries[:LOG_PAGE], len(entries) > LOG_PAGE
+
+    def known(self, device, address):
+        """True when this device and address signed in within LOG_DAYS (the log holds no older entries)."""
+        with self.lock:
+            return any(entry["event"] in ("signin", "setup") and entry.get("device") == device and entry.get("address") == address
+                       for entry in self._read())
+
+
+# ---- access tokens ----
+
+def base62(data):
+    """Bytes as letters and digits only (no signs that need care in a header or a shell): 43 of them for 32 bytes."""
+    number, text = int.from_bytes(data, "big"), ""
+    while number:
+        number, digit = divmod(number, 62)
+        text = BASE62[digit] + text
+    return text.rjust(math.ceil(len(data) * 8 / math.log2(62)), "0")
+
+
+class Tokens:
+    """Access tokens for other programs (Home Assistant, scripts): `cn_` and 32 random bytes in base62, shown once.
+    tokens.json keeps, for each, a public id, name, rights ("read" or "change"), when it was made, when it ends
+    (0: never), its last use, and the token's SHA-256, never the token. Last use reaches the file at most every
+    SAVE_EVERY and at stop (flush). `path` None: in memory only (the demo)."""
+
+    def __init__(self, path):
+        self.path, self.lock, self.items = path, threading.Lock(), {}
+        self._dirty, self._saved = False, time.monotonic()
+        if path:
+            self._load()
+
+    def _load(self):
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            data = None
+        items = data.get("tokens") if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            log("WARN", f"Access tokens in {self.path.name} could not be read, so none works. Make new ones in Settings > Security.")
+            return
+        for item in items:
+            if (isinstance(item, dict) and all(isinstance(item.get(k), str) for k in ("id", "name", "hash"))
+                    and item.get("rights") in TOKEN_RIGHTS and all(isinstance(item.get(k), (int, float)) for k in ("made", "ends", "used"))):
+                self.items[item["id"]] = item
+
+    @staticmethod
+    def _public(item):
+        return {k: item[k] for k in ("id", "name", "rights", "made", "ends", "used")}
+
+    def public(self):
+        """Every token for Settings > Security, the newest first: never the token or its hash."""
+        with self.lock:
+            return sorted(map(self._public, self.items.values()), key=lambda item: -item["made"])
+
+    def make(self, name, rights, days):
+        """A new token: (the token, to show once; its public entry). Refused (400) without a name or past MOST_TOKENS;
+        ValueError for rights or days the page never sends."""
+        name = " ".join(str(name).split())[:40] if isinstance(name, str) else ""
+        if rights not in TOKEN_RIGHTS or type(days) is not int or days not in TOKEN_DAYS:
+            raise ValueError
+        if not name:
+            raise Refused(400, "Give the token a name, like Home Assistant.", "name")
+        token, now = "cn_" + base62(secrets.token_bytes(32)), time.time()
+        item = {"id": secrets.token_urlsafe(9), "name": name, "rights": rights, "made": now,
+                "ends": now + days * DAY if days else 0, "used": 0, "hash": digest(token)}
+        with self.lock:
+            if len(self.items) >= MOST_TOKENS:
+                raise Refused(400, f"{MOST_TOKENS} tokens at most. Remove one first.", "name")
+            self.items[item["id"]] = item
+            self._save()
+        return token, self._public(item)
+
+    def remove(self, public_id):
+        """Remove a token: the program that uses it gets 401 from now on. Returns its name; ValueError when gone."""
+        with self.lock:
+            item = self.items.pop(public_id, None)
+            if item is None:
+                raise ValueError
+            self._save()
+        return item["name"]
+
+    def check(self, token):
+        """(the public entry of this token or None, whether it is a known token that ended). Last use is noted."""
+        if not token.startswith("cn_") or len(token) > 100:
+            return None, False
+        key, now = digest(token), time.time()
+        with self.lock:
+            found = None
+            for item in self.items.values():      # every one is compared, in constant time
+                if hmac.compare_digest(item["hash"], key):
+                    found = item
+            if found is None:
+                return None, False
+            if found["ends"] and now >= found["ends"]:
+                return None, True
+            found["used"], self._dirty = now, True
+            if time.monotonic() - self._saved >= SAVE_EVERY:
+                self._save()
+            return self._public(found), False
+
+    def flush(self):
+        with self.lock:
+            if self._dirty:
+                self._save()
+
+    def _save(self):
+        """Holding the lock: write tokens.json now."""
+        if self.path:
+            try:
+                private_write(self.path, json.dumps({"version": 1, "tokens": list(self.items.values())}))
+            except OSError as problem:
+                log("ERROR", f"Couldn't save access tokens to {self.path} ({problem.strerror}).")
+        self._dirty, self._saved = False, time.monotonic()
+
+
 # ---- the owner ----
 
 class Auth:
-    """The owner password and sessions for one data folder (`folder` None: in memory, for the demo).
-    Raises AuthError when auth.json exists but can't be used."""
+    """The owner password, sessions, access tokens and security log for one data folder (`folder` None: in memory,
+    for the demo). Raises AuthError when auth.json exists but can't be used."""
 
     def __init__(self, folder):
         self.path = folder / "auth.json" if folder else None
@@ -437,6 +649,8 @@ class Auth:
         self._looked = time.monotonic()
         self.throttle = Throttle()
         self.sessions = Sessions(folder / "sessions.json" if folder else None)
+        self.tokens = Tokens(folder / "tokens.json" if folder else None)
+        self.security = SecurityLog(folder / "security.json" if folder else None)
         self._read(strict=True)
 
     def _read(self, strict=False):
@@ -516,15 +730,24 @@ class Auth:
                 if self.code and self.code.expired():
                     raise Refused(400, "That setup code has expired. Restart ClarityNet for a new one.", "code")
                 if not (self.code and self.code.matches(code)):
-                    self.throttle.failed(addr)
+                    self._failed(addr, device, "code")
                     raise Refused(400, "That setup code is not right.", "code")
                 self.throttle.passed(addr)
             self._keep(write_password(self.path, password, self.since))
             self.code = None
         log("INFO", "Owner password set. Setup is closed.")
+        self.security.add("setup", "owner", addr, device)
         return self.sessions.start(True, device, addr)
 
-    def _verify(self, password, addr, field):
+    def _failed(self, addr, device, event):
+        """A wrong password, code or token: a wrong try for the throttle, and a line in the security log (and one
+        more when it starts a wait)."""
+        wait = self.throttle.failed(addr)
+        self.security.add(event, "", addr, device)
+        if wait:
+            self.security.add("lockout", "", addr, device)
+
+    def _verify(self, password, addr, field, device=""):
         """The password against the stored hash, behind the throttle: (right, redo, the hash it was checked
         against), or Refused (429) while `addr` must wait after wrong tries; no hash is made then. A wrong password
         counts as a wrong try."""
@@ -539,31 +762,43 @@ class Auth:
         if right:
             self.throttle.passed(addr)
         else:
-            self.throttle.failed(addr)
+            self._failed(addr, device, "failed")
         return right, redo, stored
 
     def login(self, password, keep, addr, device=""):
         """The sign-in page: a new session's ID for the right password, else Refused (401), or (429) while `addr`
         must wait. A hash made with old values is made again now."""
-        right, redo, stored = self._verify(password, addr, "password")
+        right, redo, stored = self._verify(password, addr, "password", device)
         if not right:
             raise Refused(401, WRONG, "password")
         if redo:
             with self.lock:
                 if self.stored == stored:
                     self._keep(save_hash(self.path, hash_password(password), self.since))
+        self.security.add("signin", "owner", addr, device)
         return self.sessions.start(keep, device, addr)
 
-    def change(self, current, new, token, addr):
+    def change(self, current, new, token, addr, device=""):
         """Settings > Security: the current password (a wrong one counts like a wrong sign-in, 400 so the page
         stays signed in), then the new one. Every other device is signed out; this browser gets a new session.
         Returns (its ID, kept)."""
         reason = check_rules(new)                 # before any hash: a refused new password costs nothing
         if reason:
             raise Refused(400, reason, "new")
-        if not self._verify(current, addr, "current")[0]:
+        if not self._verify(current, addr, "current", device)[0]:
             raise Refused(400, "Your current password is not right.", "current")
         with self.lock:
             self._keep(write_password(self.path, new, self.since, "new"))
         log("INFO", "Password changed in Settings. Every other device is signed out.")
+        self.security.add("password", "owner", addr, device)
         return self.sessions.restart(token)
+
+    def token(self, token, addr, device=""):
+        """The entry of a valid access token (Authorization: Bearer), or None. An unknown or removed token counts
+        as a wrong try (a token that ended doesn't: that is a program nobody updated, not a guess). Refused (429)
+        while `addr` must wait. A right token never clears the waits, so it can't help guess the password."""
+        self.throttle.gate(addr, "token")
+        found, ended = self.tokens.check(token)
+        if found is None and not ended:
+            self._failed(addr, device, "token_failed")
+        return found

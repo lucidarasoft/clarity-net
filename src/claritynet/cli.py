@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import signal
+import ssl
 import sys
 import tempfile
 import threading
@@ -24,10 +25,10 @@ from pathlib import Path
 from . import version_text
 from .actions import DEFAULT_PORT, set_startup
 from .alerts import Alerts
-from .auth import Auth, AuthError, Refused, private_write, write_password
+from .auth import Auth, AuthError, Refused, SecurityLog, private_write, write_password
 from .log import log, set_mode
 from .scanner import Scanner
-from .server import DashboardServer, page_for, port_answers, print_devices, scan_line
+from .server import DashboardServer, TlsError, page_for, port_answers, print_devices, scan_line
 from .store import Store, internet_target, store_file
 from .system import MAX_ADDRESSES, SYSTEM, ScanError
 from .tray import Tray
@@ -137,11 +138,17 @@ def call(port, path, data=None, timeout=1.5):
     body = None if data is None else json.dumps(data).encode("utf-8")
     headers = {"X-ClarityNet": "1", "Content-Type": "application/json"}
     written = running_entry()
-    if written.get("key") and written.get("port") == port:
+    mine = written.get("port") == port
+    if written.get("key") and mine:
         headers["X-ClarityNet-Key"] = str(written["key"])
-    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body, headers=headers)
+    tls = mine and written.get("tls") is True     # a server with --tls-cert speaks HTTPS only
+    context = None
+    if tls:                                       # this computer's own copy: its certificate is for another name
+        context = ssl.create_default_context()
+        context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    request = urllib.request.Request(f"{'https' if tls else 'http'}://127.0.0.1:{port}{path}", data=body, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
             return json.loads(response.read())
     except (OSError, ValueError):
         return None
@@ -265,11 +272,12 @@ def update_here():
     return 0 if done else 1
 
 
-def remember_port(port, key):
-    """Write down where this copy runs, so the next start finds it whatever the port, and the key that lets the
-    command line talk to a server with sign-in on (`--quit`, a second start). Only this user may read the file."""
+def remember_port(port, key, tls=False):
+    """Write down where this copy runs, so the next start finds it whatever the port, the key that lets the
+    command line talk to a server with sign-in on (`--quit`, a second start), and whether it speaks HTTPS.
+    Only this user may read the file."""
     try:
-        private_write(running_file(), json.dumps({"port": port, "key": key}))
+        private_write(running_file(), json.dumps({"port": port, "key": key, "tls": tls}))
     except OSError:
         pass
 
@@ -297,6 +305,7 @@ def set_password():
     except OSError as problem:
         print(f"\n  Couldn't save it in {cache_dir()} ({problem.strerror}).\n")
         return 1
+    SecurityLog(cache_dir() / "security.json").add("password_reset", "command line")
     print("\n  Password saved. Every device is signed out: sign in again with the new password.\n")
     return 0
 
@@ -318,6 +327,7 @@ def password_from_file(auth, name):
         log("ERROR", f"The password in {name} can't be used: {problem}")
         sys.exit(2)
     log("INFO", "Owner password set from the password file.")
+    auth.security.add("setup", "command line")
 
 
 def server_problem(args):
@@ -353,8 +363,13 @@ def start_server(args, scanner, key, auth):
         except OSError:                           # another program has the port: take any free one
             return DashboardServer(0, scanner, asked_port=args.port, key=key)
     listen = args.listen or SERVER_LISTEN
+    tls = (str(Path(args.tls_cert).expanduser()), str(Path(args.tls_key).expanduser())) if args.tls_cert else None
     try:
-        return DashboardServer(args.port, scanner, key=key, auth=auth, listen=listen, allow=args.allow_from, names=args.host_name or ())
+        return DashboardServer(args.port, scanner, key=key, auth=auth, listen=listen, allow=args.allow_from,
+                               names=args.host_name or (), tls=tls, proxies=args.trusted_proxy or ())
+    except TlsError as problem:
+        log("ERROR", f"HTTPS can't start: {problem}")
+        sys.exit(2)
     except OSError as problem:
         if problem.errno in (errno.EADDRNOTAVAIL, getattr(errno, "WSAEADDRNOTAVAIL", None)):
             log("ERROR", f"This computer has no address {listen}. Pick another with --listen.")
@@ -365,14 +380,18 @@ def start_server(args, scanner, key, auth):
         sys.exit(1)
 
 
-def stop_on_signals(stop):
+def stop_on_signals(stop, reload=None):
     """Server mode: stop cleanly on SIGTERM (Docker, systemd), SIGINT (Ctrl+C) and SIGBREAK (Ctrl+Break in a Windows
-    console). Python lets only the main thread set these; elsewhere (cli.main run in a thread) nothing is set."""
+    console); with HTTPS, load the certificate again on SIGHUP (Linux, macOS), in a thread of its own (the main
+    thread may hold the lock it takes). Python lets only the main thread set these; elsewhere (cli.main run in a
+    thread) nothing is set."""
     if threading.current_thread() is not threading.main_thread():
         return
     for name in ("SIGTERM", "SIGINT", "SIGBREAK"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), lambda *_: stop())
+    if reload and hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, lambda *_: threading.Thread(target=reload, kwargs={"force": True}, daemon=True).start())
 
 
 def show_setup(auth, url):
@@ -412,6 +431,12 @@ def make_parser():
              "this computer always). The default is every home network range")
     add("--host-name", type=names_type, metavar="NAMES", env="HOST_NAME",
         help="server mode: also open the dashboard by this name, e.g. nas.home (a comma between several)")
+    add("--tls-cert", metavar="FILE", env="TLS_CERT",
+        help="server mode: speak HTTPS with this certificate (PEM, the full chain); needs --tls-key")
+    add("--tls-key", metavar="FILE", env="TLS_KEY", help="server mode: the private key of --tls-cert (PEM, no password)")
+    add("--trusted-proxy", type=ranges_type, metavar="RANGES", env="TRUSTED_PROXY",
+        help="server mode: the address of your reverse proxy, e.g. 127.0.0.1; only it may give the real visitor "
+             "address and scheme (X-Forwarded-For, -Proto, -Host). A comma between several")
     add("--data", metavar="DIR", env="DATA",
         help="keep ClarityNet's data in this folder (made when missing) instead of the usual one; "
              "copies with their own folder and port can run side by side")
@@ -504,9 +529,13 @@ def main():
     if problem:
         parser.error(problem)                     # exit code 2, like any wrong option
     server_only = next((flag for flag, given in (("--password-file", args.password_file), ("--listen", args.listen),
-                                                 ("--allow-from", args.allow_from), ("--host-name", args.host_name)) if given), "")
+                                                 ("--allow-from", args.allow_from), ("--host-name", args.host_name),
+                                                 ("--tls-cert", args.tls_cert), ("--tls-key", args.tls_key),
+                                                 ("--trusted-proxy", args.trusted_proxy)) if given), "")
     if server_only and not args.server and not (args.quit or args.update):     # variables in a container may be set for both
         parser.error(f"{server_only} works only with --server.")
+    if bool(args.tls_cert) != bool(args.tls_key):
+        parser.error("--tls-cert and --tls-key go together: give both.")
     if args.startup:
         try:
             print(f"\n  {set_startup(args.startup == 'on', args.port)}\n")
@@ -574,7 +603,7 @@ def main():
     url = scanner.address = f"http://127.0.0.1:{port}/"
     mac_note = "If macOS asks whether your terminal may find devices on your local network, choose Allow."
     if not args.demo:
-        remember_port(port, key)
+        remember_port(port, key, server.context is not None)
     if args.server:
         scanner.addresses = server.urls()
         log("INFO", f"ClarityNet {version_text()} started in server mode" + (" with made-up devices" if args.demo else ""))
@@ -610,7 +639,7 @@ def main():
     updater.busy, updater.on_install = scanner.busy, stop_for_update
     updater.start()
     if args.server:
-        stop_on_signals(stop_server)
+        stop_on_signals(stop_server, server.reload_tls if server.tls else None)
     else:
         tray = Tray({"open": functools.partial(webbrowser.open, url), "scan": scanner.start, "quit": stop_server,
                      "update": update_from_tray}, scanner.started)
@@ -631,7 +660,8 @@ def main():
             tray.stop()
         store.flush()                             # scan results not written yet (before the port closes: --quit waits for that)
         if auth:
-            auth.sessions.flush()                 # last-used times of sign-ins
+            auth.sessions.flush()                 # last-used times of sign-ins and tokens
+            auth.tokens.flush()
         server.server_close()
         if not args.demo and recorded_port() == port:
             running_file().unlink(missing_ok=True)

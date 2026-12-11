@@ -132,10 +132,19 @@ a device waits 30 seconds before the next try, then longer each time (up to 15 m
 every wait. Every answer carries strict browser security headers, so other websites can't read or change your data
 and a device that names itself with code shows as plain text.
 
+**HTTPS, activity and apps.** `--tls-cert FILE --tls-key FILE` turns on HTTPS with your own certificate (TLS 1.2 or
+newer; a renewed certificate loads by itself). Behind Caddy, Nginx or `tailscale serve`, use `--listen 127.0.0.1
+--trusted-proxy 127.0.0.1` ([server guide, HTTPS](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md#https)).
+Settings > Security > **Activity** lists sign-ins, wrong passwords and security changes of the last 90 days; Settings >
+Alerts > **New sign-in** sends an alert when a new device signs in. **Access tokens** (Settings > Security) let Home
+Assistant or your scripts read devices and events without your password
+([API](https://github.com/lucidarasoft/clarity-net/blob/main/docs/api.md)).
+
 **Settings without editing files.** Every option can also be set with a variable, handy in Docker or a service:
 `CLARITYNET_SERVER=1`, `CLARITYNET_PORT`, `CLARITYNET_EVERY`, `CLARITYNET_SUBNET`, `CLARITYNET_INTERNET`,
 `CLARITYNET_DATA`, `CLARITYNET_UPDATES`, `CLARITYNET_UPDATE_CHECK=off`, `CLARITYNET_QUIET=1`, `CLARITYNET_PASSWORD_FILE`,
-`CLARITYNET_LISTEN`, `CLARITYNET_ALLOW_FROM` and `CLARITYNET_HOST_NAME`
+`CLARITYNET_LISTEN`, `CLARITYNET_ALLOW_FROM`, `CLARITYNET_HOST_NAME`, `CLARITYNET_TLS_CERT`, `CLARITYNET_TLS_KEY` and
+`CLARITYNET_TRUSTED_PROXY`
 (`claritynet --help` names the variable next to each option). An option on the command line wins over its
 variable, and a wrong value stops ClarityNet at once with the reason. Settings > Data shows the data folder and which
 settings came from variables (names only, never values). `--data DIR` (or `CLARITYNET_DATA`) keeps every
@@ -159,7 +168,8 @@ goes (more than 3 new devices in one scan make one alert for all). A network who
   certificate is refused; use `http://` on your home network, or a real certificate.
 - **Webhook** (for Home Assistant, n8n and others): Add > Webhook, paste the address. ClarityNet sends JSON:
   `{"event": "joined" | "back" | "left" | "test", "time": "2026-12-11T14:05:00Z", "device": {"key", "name", "ip", "mac",
-  "maker", "kind"}, "link"}` (several new devices at once add `"devices"` and `"count"`). With a secret, the header
+  "maker", "kind"}, "link"}` (several new devices at once add `"devices"` and `"count"`; a sign-in from a new device
+  sends `"event": "signin"`, `"device": null` and `"signin": {"device", "address"}`). With a secret, the header
   `X-ClarityNet-Signature: sha256=<hex>` holds an HMAC-SHA256 of the body made with it.
 
 Tapping an alert opens that device in the dashboard (after sign-in). **Dashboard address for links** sets the address

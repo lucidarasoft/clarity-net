@@ -211,7 +211,7 @@ class StartAndStop(unittest.TestCase):
                       mock.patch.object(Scanner, "schedule"), mock.patch.object(Scanner, "listen"),   # no real port 67
                       mock.patch.object(cli, "Tray", self.tray), mock.patch.object(cli.webbrowser, "open", self.browser),
                       mock.patch.object(cli, "store_file", return_value=self.store_file),
-                      mock.patch.object(cli, "stop_on_signals", side_effect=self.stops.append)):   # signals reach the main thread only
+                      mock.patch.object(cli, "stop_on_signals", side_effect=lambda stop, reload=None: self.stops.append(stop))):   # signals reach the main thread only
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -433,6 +433,7 @@ class Passwords(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Every device is signed out", out)
         self.assertIsNone(auth.Auth(self.data).check(token))                     # at the next start, or within seconds
+        self.assertEqual([(e["event"], e["who"]) for e in auth.Auth(self.data).security.page()[0]], [("password_reset", "command line")])
 
     def test_set_password_refusals_change_nothing(self):
         for typed, said in ((("plum-vivid-otter-canal", "plum-vivid-otter-cana1"), "not the same"),
@@ -467,6 +468,7 @@ class Passwords(unittest.TestCase):
             cli.password_from_file(owner, str(secret))
         self.assertTrue(owner.login("plum-vivid-otter-canal", True, "127.0.0.1"))
         self.assertIn("INFO  Owner password set from the password file.", out.getvalue())
+        self.assertEqual([(e["event"], e["who"]) for e in owner.security.page()[0]][-1], ("setup", "command line"))
         secret.write_text("another long pass phrase\n", encoding="utf-8")
         with contextlib.redirect_stdout(io.StringIO()) as out:
             cli.password_from_file(auth.Auth(self.data), str(secret))
@@ -506,11 +508,22 @@ class ServerOptions(unittest.TestCase):
         browser.assert_not_called()
         self.assertIn("already running: http://127.0.0.1:8765/", out.getvalue())
 
+    def test_the_command_line_speaks_https_to_a_copy_with_a_certificate(self):
+        running_file(self)
+        cli.remember_port(8765, "secret", tls=True)
+        sent = []
+        with mock.patch.object(cli.urllib.request, "urlopen", side_effect=lambda request, timeout, context: sent.append((request, context)) or io.BytesIO(b"{}")):
+            cli.call(8765, "/api/quit", {})
+            cli.call(9000, "/api/state")
+        (mine, context), (other, none) = sent
+        self.assertEqual((mine.full_url, other.full_url, none), ("https://127.0.0.1:8765/api/quit", "http://127.0.0.1:9000/api/state", None))
+        self.assertEqual(context.verify_mode, cli.ssl.CERT_NONE)                # its certificate names the server, not 127.0.0.1
+
     def test_the_key_goes_only_to_the_copy_that_wrote_it(self):
         running_file(self)
         cli.remember_port(8765, "secret")
         sent = []
-        with mock.patch.object(cli.urllib.request, "urlopen", side_effect=lambda request, timeout: sent.append(request) or io.BytesIO(b"{}")):
+        with mock.patch.object(cli.urllib.request, "urlopen", side_effect=lambda request, timeout, context: sent.append(request) or io.BytesIO(b"{}")):
             cli.call(8765, "/api/quit", {})
             cli.call(9000, "/api/state")
         self.assertEqual([request.get_header("X-claritynet-key") for request in sent], ["secret", None])
@@ -570,6 +583,15 @@ class Signals(unittest.TestCase):
         set_signal.call_args_list[0].args[1](signal.SIGTERM, None)
         stop.assert_called_once_with()
 
+    @unittest.skipUnless(hasattr(signal, "SIGHUP"), "Windows has no SIGHUP; the regular look at the files covers it")
+    def test_sighup_loads_the_certificate_again(self):
+        reload = mock.Mock()
+        with mock.patch.object(cli.signal, "signal") as set_signal, mock.patch.object(cli.threading, "Thread", support.FakeThread):
+            cli.stop_on_signals(mock.Mock(), reload)
+            hup = next(call.args[1] for call in set_signal.call_args_list if call.args[0] == signal.SIGHUP)
+            hup(signal.SIGHUP, None)
+        reload.assert_called_once_with(force=True)
+
 
 class NetworkOptions(unittest.TestCase):
     """--listen, --allow-from and --host-name (#28), and a busy port in server mode."""
@@ -590,17 +612,18 @@ class NetworkOptions(unittest.TestCase):
                          ("::", ["192.168.1.0/24"], ["nas.home"], ["LISTEN", "ALLOW_FROM", "HOST_NAME"]))
 
     def test_network_options_need_server(self):
-        for argv in (("--listen", "0.0.0.0"), ("--allow-from", "192.168.1.0/24"), ("--host-name", "nas.home")):
+        for argv in (("--listen", "0.0.0.0"), ("--allow-from", "192.168.1.0/24"), ("--host-name", "nas.home"),
+                     ("--tls-cert", "c.pem", "--tls-key", "k.pem"), ("--trusted-proxy", "127.0.0.1")):
             with args_for(*argv), contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stop:
                 cli.main()
             self.assertEqual(stop.exception.code, 2, argv)
             self.assertIn(f"{argv[0]} works only with --server.", err.getvalue())
 
     def test_server_listens_on_every_address_by_default(self):
-        args = argparse.Namespace(server=True, listen=None, allow_from=None, host_name=None, port=8765)
+        args = argparse.Namespace(server=True, listen=None, allow_from=None, host_name=None, tls_cert=None, trusted_proxy=None, port=8765)
         with mock.patch.object(cli, "DashboardServer") as made:
             cli.start_server(args, "scanner", "key", "auth")
-        made.assert_called_once_with(8765, "scanner", key="key", auth="auth", listen="0.0.0.0", allow=None, names=())
+        made.assert_called_once_with(8765, "scanner", key="key", auth="auth", listen="0.0.0.0", allow=None, names=(), tls=None, proxies=())
         with mock.patch.object(cli, "DashboardServer") as made:
             cli.start_server(argparse.Namespace(server=False, port=8765), "scanner", "key", "auth")
         made.assert_called_once_with(8765, "scanner", key="key")                  # desktop: this computer only, no sign-in
@@ -611,14 +634,39 @@ class NetworkOptions(unittest.TestCase):
         other.bind(("127.0.0.1", 0))
         other.listen()
         busy = other.getsockname()[1]
-        args = argparse.Namespace(server=True, listen="127.0.0.1", allow_from=None, host_name=None, port=busy)
+        args = argparse.Namespace(server=True, listen="127.0.0.1", allow_from=None, host_name=None, tls_cert=None, trusted_proxy=None, port=busy)
         with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as stop:
             cli.start_server(args, Scanner(store=Store(None), server=True), "key", auth.Auth(None))
         self.assertEqual(stop.exception.code, 1)
         self.assertIn(f"ERROR  Port {busy} is in use by another program. Pick another with --port.", out.getvalue())
 
+    def test_certificate_and_key_go_together(self):
+        for argv in (("--server", "--tls-cert", "c.pem"), ("--server", "--tls-key", "k.pem")):
+            with args_for(*argv), contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stop:
+                cli.main()
+            self.assertEqual(stop.exception.code, 2, argv)
+            self.assertIn("--tls-cert and --tls-key go together: give both.", err.getvalue())
+        args, used = options(TLS_CERT="/certs/c.pem", TLS_KEY="/certs/k.pem", TRUSTED_PROXY="127.0.0.1, 172.17.0.0/16")
+        self.assertEqual((args.tls_cert, args.tls_key, [str(n) for n in args.trusted_proxy], used),
+                         ("/certs/c.pem", "/certs/k.pem", ["127.0.0.1/32", "172.17.0.0/16"], ["TLS_CERT", "TLS_KEY", "TRUSTED_PROXY"]))
+
+    def test_a_certificate_that_cant_be_used_exits_2_with_one_line(self):
+        tls = Path(__file__).with_name("tls")
+        args = argparse.Namespace(server=True, listen="127.0.0.1", allow_from=None, host_name=None, port=support.free_port(),
+                                  tls_cert=str(tls / "a-cert.pem"), tls_key=str(tls / "b-key.pem"), trusted_proxy=None)
+        with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as stop:
+            cli.start_server(args, Scanner(store=Store(None), server=True), "key", auth.Auth(None))
+        self.assertEqual(stop.exception.code, 2)
+        lines = out.getvalue().strip().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("ERROR  HTTPS can't start: The certificate", lines[0])
+        args.tls_key = str(tls / "a-key.pem")
+        made = cli.start_server(args, Scanner(store=Store(None), server=True), "key", auth.Auth(None))
+        self.addCleanup(made.server_close)
+        self.assertTrue(made.urls()[0].startswith("https://127.0.0.1:"))
+
     def test_an_address_this_computer_does_not_have(self):
-        args = argparse.Namespace(server=True, listen="192.0.2.1", allow_from=None, host_name=None, port=support.free_port())
+        args = argparse.Namespace(server=True, listen="192.0.2.1", allow_from=None, host_name=None, tls_cert=None, trusted_proxy=None, port=support.free_port())
         with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as stop:
             cli.start_server(args, Scanner(store=Store(None), server=True), "key", auth.Auth(None))
         self.assertEqual(stop.exception.code, 1)

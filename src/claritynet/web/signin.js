@@ -7,6 +7,7 @@ const SIGN_TIPS = {
   throttle: "ClarityNet waits a little after many wrong passwords, so nobody can guess yours. If you forgot it, see Forgot password.",
   throttlecode: "ClarityNet waits a little after many wrong codes, so nobody can guess the code. The code is in the server's log.",
   passphrase: "Four random words are easy to remember and hard to guess. Write them down or keep them in a password manager.",
+  unencrypted: "Fine on your home Wi-Fi. For more safety, use HTTPS or Tailscale. See the server guide.",
 };
 const AUTH_SHORT = 15, AUTH_LONG = 128;                       // the password rules' lengths (auth.py)
 const authChars = text => [...text.normalize("NFKC")].length;  // each character once, as the server counts
@@ -15,6 +16,11 @@ const AUTH_FORGOT = "Run this on the server: <code>claritynet --set-password</co
   + "<br>Linux service: <code>sudo claritynet --set-password</code><br>Every device is then signed out.";
 const AUTH_STAR = `<svg class="star" viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0,-11 L2.6,-2.6 L11,0 L2.6,2.6 L0,11 L-2.6,2.6 L-11,0 L-2.6,-2.6 Z"/><circle r="2"/></svg>`;
 const authInfo = key => `<button class="info" type="button" data-tip="${key}" aria-label="More information" aria-expanded="false">i</button>`;
+/* "Not encrypted", a quiet line for plain HTTP from another device. The auth page has it from the server (AUTH.plain);
+   the sign-in card inside the dashboard sees it in the address (authPlainHere). */
+const AUTH_OPEN_LOCK = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8.5 11V7.5a3.5 3.5 0 0 1 6.8-1.2"/></svg>`;
+const authPlainLine = plain => plain ? `<p class="a-plain">${AUTH_OPEN_LOCK}<span>Not encrypted</span>${authInfo("unencrypted")}</p>` : "";
+const authPlainHere = () => location.protocol === "http:" && !/^(localhost|127(\.\d{1,3}){3}|\[::1\])$/.test(location.hostname);
 
 /* A password box with its Show button, label and error line. `hint`: a live line under it (setup). */
 function authPassword(id, label, complete, hint) {
@@ -27,8 +33,9 @@ function authPassword(id, label, complete, hint) {
 /* The card's top: the brand, then the title. */
 const authHead = (title, sub) => `<div class="a-brand">${AUTH_STAR}<span>ClarityNet</span></div><h1 class="a-title" id="a-title">${title}</h1>${sub ? `<p class="a-sub">${sub}</p>` : ""}`;
 
-/* `note`: why the card shows (a session that ended). The hidden user name lets password managers save the password. */
-function signinHTML(note) {
+/* `note`: why the card shows (a session that ended); `plain`: see authPlainLine. The hidden user name lets password
+   managers save the password. */
+function signinHTML(note, plain) {
   return `<form class="a-card" id="a-form" method="post" action="/api/login" novalidate aria-labelledby="a-title">
     ${authHead("Sign in to ClarityNet", note)}
     <input class="sr" type="text" name="username" value="owner" autocomplete="username" tabindex="-1" aria-hidden="true">
@@ -37,6 +44,7 @@ function signinHTML(note) {
     <button class="btn solid a-go" type="submit">Sign in</button>
     <div class="a-foot"><button class="a-link" type="button" data-forgot aria-expanded="false" aria-controls="a-forgot">Forgot password?</button></div>
     <p class="a-help" id="a-forgot" hidden>${AUTH_FORGOT}</p>
+    ${authPlainLine(plain)}
   </form>`;
 }
 
@@ -67,14 +75,14 @@ function authFill(pass, again, words, note) {
   pass.select();
 }
 
-/* POST to a sign-in route. {ok} or {error, field, status, wait}; a dropped connection says so in plain words.
+/* POST to a sign-in route. {ok, body} or {error, field, status, wait}; a dropped connection says so in plain words.
    `wait`: seconds before the next try (429, too many wrong tries). */
 async function authPost(path, data) {
   try {
     const res = await fetch(path, {method: "POST", headers: {"X-ClarityNet": "1", "Content-Type": "application/json"}, cache: "no-store", body: JSON.stringify(data)});
     const body = await res.json().catch(() => ({}));
     const wait = res.status === 429 ? Number(res.headers.get("Retry-After")) || Number(body.wait) || 0 : 0;
-    return res.ok ? {ok: true} : {error: body.error || "That didn't work. Try again.", field: body.field || "", status: res.status, wait};
+    return res.ok ? {ok: true, body} : {error: body.error || "That didn't work. Try again.", field: body.field || "", status: res.status, wait};
   } catch (err) {
     return {error: "ClarityNet doesn't answer. Check that it still runs, then try again.", field: ""};
   }

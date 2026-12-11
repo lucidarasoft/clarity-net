@@ -210,6 +210,24 @@ class Webhook(Base):
         self.assertEqual(alerts.words({"event": "back", "device": {"name": "TV\nfake line", "ip": "192.168.1.5"}}),
                          ("TV fake line came online", "192.168.1.5"))
 
+    def test_new_sign_in(self):
+        """#35: "Someone signed in from a new device", by ntfy (words) and webhook (its own field)."""
+        alert = {"event": "signin", "time": 1, "device": None, "signin": {"device": "Chrome on Android", "address": "192.168.1.23"}, "link": "x"}
+        self.assertEqual(alerts.words(alert), ("New sign-in to ClarityNet", "Chrome on Android · 192.168.1.23"))
+        place = self.hook()
+        self.alerts.deliver(place["id"], alert)
+        body = json.loads(self.fake.got[0]["body"])
+        self.assertEqual((body["event"], body["device"], body["signin"]), ("signin", None, alert["signin"]))
+
+    def test_changes_to_places_are_told(self):
+        told = mock.Mock()
+        self.alerts.act({"action": "add", "kind": "webhook", "name": "HA", "url": self.fake.url + "/h"}, "", told=told)
+        pid = self.alerts.places()[0]["id"]
+        self.alerts.act({"action": "edit", "id": pid, "name": "Home"}, "", told=told)
+        self.alerts.act({"action": "test", "id": pid}, "", told=told)            # a test changes nothing
+        self.alerts.act({"action": "remove", "id": pid}, "", told=told)
+        self.assertEqual([(c.args[0], c.args[1]["name"]) for c in told.call_args_list], [("added", "HA"), ("changed", "Home"), ("removed", "Home")])
+
 
 class Places(Base):
     def test_secrets_stay_in_secrets_json_and_show_masked(self):

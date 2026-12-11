@@ -8,11 +8,15 @@ import http.client
 import io
 import ipaddress
 import json
+import os
 import re
+import shutil
 import socket
+import ssl
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import support
@@ -42,8 +46,8 @@ def serve(scanner):
 
 
 class Client:
-    def __init__(self, port):
-        self.port = port
+    def __init__(self, port, context=None):
+        self.port, self.context = port, context                 # context: HTTPS with these TLS settings
 
     def call(self, method, path, body=None, api=True, headers=None):
         """(status, headers, raw body). `body` may be a dict (sent as JSON) or bytes."""
@@ -52,7 +56,8 @@ class Client:
         data = json.dumps(body).encode("utf-8") if isinstance(body, dict) else body
         if data is not None:
             sent["Content-Type"] = "application/json"
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn = (http.client.HTTPSConnection("127.0.0.1", self.port, timeout=10, context=self.context) if self.context
+                else http.client.HTTPConnection("127.0.0.1", self.port, timeout=10))
         try:
             conn.request(method, path, body=data, headers=sent)
             response = conn.getresponse()
@@ -598,8 +603,8 @@ class Page(unittest.TestCase):
 
 
 
-class SignIn(unittest.TestCase):
-    """Server mode with sign-in: setup, then every route needs a session (or the command line's key)."""
+class Signed(unittest.TestCase):
+    """A server-mode dashboard with sign-in on a free port, its Auth in a folder of its own, and helpers."""
 
     def setUp(self):
         for patcher in (mock.patch.object(auth, "SCRYPT", (2 ** 10, 8, 1)), mock.patch.object(auth, "log")):
@@ -618,7 +623,7 @@ class SignIn(unittest.TestCase):
         self.addCleanup(self.dashboard.shutdown)
 
     def remote(self):
-        """Requests as if from another device at home (the server listens on 127.0.0.1 only until #28)."""
+        """Requests as if from another device at home (the test client is on 127.0.0.1)."""
         patcher = mock.patch.object(server.Handler, "loopback", return_value=False)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -632,15 +637,26 @@ class SignIn(unittest.TestCase):
         self.assertEqual(status, 200)
         return {"Cookie": headers["Set-Cookie"].split(";")[0]}
 
+    def login(self, agent=""):
+        status, headers, _ = self.client.call("POST", "/api/login", {"password": GOOD}, headers={"User-Agent": agent} if agent else None)
+        self.assertEqual(status, 200)
+        return {"Cookie": headers["Set-Cookie"].split(";")[0]}
+
+    PHONE = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
+
+
+class SignIn(Signed):
+    """Server mode with sign-in: setup, then every route needs a session (or the command line's key)."""
+
     def test_before_setup_only_the_setup_page(self):
         status, headers, page = self.client.call("GET", "/", api=False)
         self.assertEqual((status, headers["Cache-Control"]), (200, "no-store"))
-        self.assertIn(b'{"kind": "setup", "code": false}', page)               # from the server itself: no code
+        self.assertIn(b'{"kind": "setup", "code": false, "plain": false}', page)               # from the server itself: no code
         self.assertNotIn(b"SNAPSHOT", page)
         self.assertNotIn(b"Living-Room", page)
         self.assertEqual(self.client.call("GET", "/api/state"), (401, mock.ANY, b'{"error": "Set up first."}'))
         self.remote()
-        self.assertIn(b'{"kind": "setup", "code": true}', self.client.call("GET", "/", api=False)[2])
+        self.assertIn(b'{"kind": "setup", "code": true, "plain": false}', self.client.call("GET", "/", api=False)[2])
 
     def test_setup_signs_in_and_closes(self):
         status, headers, answer = self.setup()
@@ -652,7 +668,7 @@ class SignIn(unittest.TestCase):
         self.assertIn(b"const SNAPSHOT = null;", page)                          # the dashboard
         self.assertEqual(self.setup()[0], 409)
         auth.log.assert_called_once_with("INFO", "Owner password set. Setup is closed.")
-        self.assertIn(b'{"kind": "signin", "code": false}', self.client.call("GET", "/", api=False)[2])
+        self.assertIn(b'{"kind": "signin", "code": false, "plain": false}', self.client.call("GET", "/", api=False)[2])
 
     def test_remote_setup_needs_the_code(self):
         code = self.auth.new_code()
@@ -683,7 +699,7 @@ class SignIn(unittest.TestCase):
         self.auth.set(GOOD)
         status, _, page = self.client.call("GET", "/", api=False)
         self.assertEqual(status, 200)
-        self.assertIn(b'{"kind": "signin", "code": false}', page)
+        self.assertIn(b'{"kind": "signin", "code": false, "plain": false}', page)
         for secret in (b"SNAPSHOT", b"Living-Room", b"192.168.1.50", b"00:11:32", b"\"able\", \"ace\""):
             self.assertNotIn(secret, page)
 
@@ -735,17 +751,10 @@ class SignIn(unittest.TestCase):
         self.assertEqual(self.client.call("POST", "/api/quit", {}, headers=key)[0], 401)
         self.assertTrue(self.thread.is_alive())
 
-    def login(self, agent=""):
-        status, headers, _ = self.client.call("POST", "/api/login", {"password": GOOD}, headers={"User-Agent": agent} if agent else None)
-        self.assertEqual(status, 200)
-        return {"Cookie": headers["Set-Cookie"].split(";")[0]}
-
     def listed(self, cookie):
         status, _, raw = self.client.call("POST", "/api/sessions", {}, headers=cookie)
         self.assertEqual(status, 200)
         return json.loads(raw)["sessions"]
-
-    PHONE = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
 
     def test_sessions_list_shows_devices_never_secrets(self):
         self.auth.set(GOOD)
@@ -806,6 +815,339 @@ class SignIn(unittest.TestCase):
         words = json.loads(self.client.call("POST", "/api/passphrase", {}, headers=cookie)[2])["passphrase"].split("-")
         self.assertEqual(len(words), 4)
         self.assertTrue(set(words) <= set(server.words()))
+
+
+class SecurityActivity(Signed):
+    """#35: Settings > Security > Activity (/api/security-log), owner only, 20 at a time; what the routes log."""
+
+    def log(self, cookie, before=None):
+        status, _, raw = self.client.call("POST", "/api/security-log", {} if before is None else {"before": before}, headers=cookie)
+        self.assertEqual(status, 200)
+        return json.loads(raw)
+
+    def test_owner_only_and_paged_newest_first(self):
+        self.assertEqual(self.client.call("POST", "/api/security-log", {})[0], 401)
+        cookie = self.signed_in()
+        for n in range(25):
+            self.auth.security.add("signin", "owner", "192.168.1.9", f"Device {n}")
+        first = self.log(cookie)
+        self.assertEqual((len(first["entries"]), first["entries"][0]["device"], first["more"]), (20, "Device 24", True))
+        self.assertEqual(set(first["entries"][0]), {"at", "event", "who", "address", "device"})
+        second = self.log(cookie, first["entries"][-1]["at"])
+        self.assertEqual(([e["event"] for e in second["entries"]][-1], second["more"]), ("setup", False))   # 5 more and the setup
+        for bad in ({"before": "x"}, {"before": True}, []):
+            self.assertEqual(self.client.call("POST", "/api/security-log", bad, headers=cookie)[0], 400, bad)
+
+    def test_sign_outs_and_alert_places_are_logged(self):
+        self.auth.set(GOOD)
+        laptop, phone = self.login(), self.login(self.PHONE)
+        rows = json.loads(self.client.call("POST", "/api/sessions", {}, headers=laptop)[2])["sessions"]
+        self.client.call("POST", "/api/sessions/end", {"id": rows[1]["id"]}, headers=laptop)
+        other = self.login()
+        self.client.call("POST", "/api/sessions/end", {"others": True}, headers=laptop)
+        self.scanner.alerts = Alerts(self.scanner.store)
+        hook = {"action": "add", "kind": "webhook", "name": "Home Assistant", "url": "https://ha.example/api/webhook/secret-path"}
+        self.assertEqual(self.client.call("POST", "/api/places", hook, headers=laptop)[0], 200)
+        place = self.scanner.alerts.places()[0]["id"]
+        self.client.call("POST", "/api/places", {"action": "remove", "id": place}, headers=laptop)
+        self.client.call("POST", "/api/logout", {}, headers=laptop)
+        self.client.call("POST", "/api/logout", {}, headers=other)              # ended already: nothing to log
+        entries = self.log(self.login())["entries"]
+        self.assertEqual([(e["event"], e.get("what", "")) for e in reversed(entries)], [
+            ("signin", ""), ("signin", ""), ("ended", "Chrome on Android"), ("signin", ""), ("others", ""),
+            ("place_added", "Home Assistant"), ("place_removed", "Home Assistant"), ("signout", ""), ("signin", "")])
+        self.assertNotIn("secret-path", json.dumps(entries))
+        self.assertNotIn(phone["Cookie"].split("=", 1)[1], (self.auth.security.path).read_text(encoding="utf-8"))
+
+    def test_new_device_alert_only_when_on_and_only_once(self):
+        self.auth.set(GOOD)
+        self.scanner.alerts = mock.Mock()
+        self.login(self.PHONE)
+        self.scanner.alerts.send.assert_not_called()                             # off by default
+        self.scanner.store.configure({"signin_alert": True})
+        self.login("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1")
+        sent = self.scanner.alerts.send.call_args[0][0]
+        self.assertEqual((sent[0]["event"], sent[0]["signin"]), ("signin", {"device": "Safari on iPhone", "address": "127.0.0.1"}))
+        self.login(self.PHONE)                                                   # signed in before (while the alert was off)
+        self.login("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1")
+        self.assertEqual(self.scanner.alerts.send.call_count, 1)
+
+
+class AccessTokens(Signed):
+    """#37: tokens made in Settings, Authorization: Bearer, rights, the v1 read API."""
+
+    def make(self, cookie, rights="read", name="Home Assistant", days=30):
+        status, _, raw = self.client.call("POST", "/api/tokens/new", {"name": name, "rights": rights, "days": days}, headers=cookie)
+        self.assertEqual(status, 200)
+        return json.loads(raw)
+
+    def bearer(self, token, method="GET", path="/api/v1/devices", body=None, cookie=None):
+        headers = {"Authorization": f"Bearer {token}", **(cookie or {})}
+        return self.client.call(method, path, body, api=False, headers=headers)
+
+    def test_make_list_remove_never_shows_the_token_again(self):
+        cookie = self.signed_in()
+        made = self.make(cookie)
+        self.assertRegex(made["token"], r"^cn_[0-9A-Za-z]{43}$")
+        listed = json.loads(self.client.call("POST", "/api/tokens", {}, headers=cookie)[2])["tokens"]
+        self.assertEqual([(t["name"], t["rights"]) for t in listed], [("Home Assistant", "read")])
+        self.assertEqual(set(listed[0]), {"id", "name", "rights", "made", "ends", "used"})
+        self.assertNotIn(made["token"], json.dumps(listed))
+        self.assertEqual(self.bearer(made["token"])[0], 200)
+        status, _, raw = self.client.call("POST", "/api/tokens/remove", {"id": made["id"]}, headers=cookie)
+        self.assertEqual((status, json.loads(raw)), (200, {"tokens": []}))
+        self.assertEqual(self.bearer(made["token"])[0], 401)                    # at once
+        self.assertEqual(self.client.call("POST", "/api/tokens/remove", {"id": made["id"]}, headers=cookie)[0], 400)
+        for bad in ({"name": "x", "rights": "admin", "days": 30}, {"name": "x", "rights": "read", "days": 7}):
+            self.assertEqual(self.client.call("POST", "/api/tokens/new", bad, headers=cookie)[0], 400, bad)
+        status, _, raw = self.client.call("POST", "/api/tokens/new", {"name": " ", "rights": "read", "days": 30}, headers=cookie)
+        self.assertEqual((status, json.loads(raw)["field"]), (400, "name"))
+        events = [(e["event"], e.get("what")) for e in self.auth.security.page()[0]]
+        self.assertEqual(events[:3], [("token_failed", None), ("token_removed", "Home Assistant"), ("token_new", "Home Assistant")])
+        self.assertNotIn(made["token"], self.auth.security.path.read_text(encoding="utf-8"))
+
+    def test_read_token_reads_only(self):
+        read = self.make(self.signed_in())["token"]
+        self.assertEqual(self.bearer(read, "GET", "/api/v1/events?since=0")[0], 200)
+        with mock.patch.object(self.scanner, "start") as scan:
+            self.assertEqual(self.bearer(read, "POST", "/api/scan", {})[0], 403)
+        scan.assert_not_called()
+        self.assertEqual(self.bearer(read, "GET", "/")[0], 403)                 # never the page ...
+        self.assertEqual(self.client.call("GET", "/api/state", headers={"Authorization": f"Bearer {read}"})[0], 403)   # ... or its state
+        self.assertEqual(self.bearer(read, "GET", "/api/export")[0], 404)
+
+    def test_change_token_changes_without_the_header_but_never_the_owners_things(self):
+        cookie = self.signed_in()
+        change = self.make(cookie, "change", "Script")["token"]
+        with mock.patch.object(self.scanner, "start") as scan:
+            self.assertEqual(self.bearer(change, "POST", "/api/scan", {})[0], 200)
+        scan.assert_called_once()
+        for path in server.SESSION_ONLY:
+            self.assertEqual(self.bearer(change, "POST", path, {})[0], 403, path)   # tokens can't make tokens
+        self.assertEqual(self.bearer(change, "POST", "/api/quit", {})[0], 403)
+        self.assertTrue(self.thread.is_alive())
+
+    def test_cookies_are_ignored_with_a_bearer_header(self):
+        cookie = self.signed_in()
+        self.assertEqual(self.bearer("cn_wrong", "GET", "/api/v1/devices", cookie=cookie)[0], 401)
+        self.assertEqual(self.bearer("cn_wrong", "POST", "/api/scan", {}, cookie=cookie)[0], 401)
+        self.assertEqual(self.client.call("GET", "/api/v1/devices", headers=cookie)[0], 200)      # the page's own way still works
+
+    def test_wrong_tokens_wait_like_wrong_passwords(self):
+        self.signed_in()
+        for _ in range(5):
+            status, _, raw = self.bearer("cn_" + "w" * 43)
+            self.assertEqual((status, json.loads(raw)["error"]), (401, "That access token is not right, or it was removed or ended."))
+        status, headers, raw = self.bearer("cn_" + "w" * 43)
+        self.assertEqual((status, headers["Retry-After"], json.loads(raw)["wait"]), (429, "30", 30))
+        self.assertEqual(self.client.call("GET", "/api/v1/devices", api=False)[0], 404)  # no token, no header: nothing here
+
+    def test_v1_field_names_are_pinned(self):
+        """docs/api.md promises these names; a change here is a change of the API."""
+        read = self.make(self.signed_in())["token"]
+        device = json.loads(self.bearer(read)[2])["devices"][0]
+        self.assertEqual(set(device), {"key", "name", "kind", "ip", "mac", "maker", "online", "last_seen", "known", "watched"})
+        self.assertEqual((device["ip"], device["name"], device["online"]), ("192.168.1.50", "Living-Room-TV", True))
+        self.scanner.store.events = [(100.0, NAS, "joined"), (200.0, NAS, "left"), (300.0, NAS, "back")]
+        status, _, raw = self.bearer(read, "GET", "/api/v1/events?since=150")
+        self.assertEqual(status, 200)
+        events = json.loads(raw)["events"]
+        self.assertEqual([(e["time"], e["event"]) for e in events], [(200.0, "left"), (300.0, "back")])
+        self.assertEqual(set(events[0]), {"time", "key", "name", "event"})
+        for bad in ("", "?since=", "?since=yesterday", "?since=nan"):
+            status, _, raw = self.bearer(read, "GET", "/api/v1/events" + bad)
+            self.assertEqual((status, "since" in json.loads(raw)["error"]), (400, True), bad)
+
+    def test_tokens_never_in_logs_or_saved_reports(self):
+        cookie = self.signed_in()
+        with mock.patch.object(server, "log") as server_log:
+            made = self.make(cookie, "change", "Garage script")
+            self.bearer(made["token"])
+            self.bearer(made["token"] + "x")
+        said = repr(auth.log.call_args_list) + repr(server_log.call_args_list)
+        self.assertNotIn(made["token"], said)
+        page = self.client.call("GET", "/api/export", headers=cookie)[2].decode()
+        self.assertNotIn(made["token"], page)
+        self.assertNotIn(auth.digest(made["token"]), page)
+        self.assertNotIn("Garage script", page)
+
+
+TLS_FILES = Path(__file__).with_name("tls")
+
+
+def der(name):
+    """A test certificate's bytes, as the server sends it in the handshake."""
+    text = (TLS_FILES / name).read_text(encoding="utf-8")
+    return ssl.PEM_cert_to_DER_cert(text[text.index("-----BEGIN"):])
+
+
+def trusting():
+    """TLS settings of a client that trusts the test certificate "a" (made for localhost and 127.0.0.1)."""
+    return ssl.create_default_context(cafile=str(TLS_FILES / "a-cert.pem"))
+
+
+def any_certificate():
+    context = ssl.create_default_context()
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    return context
+
+
+class Https(unittest.TestCase):
+    """#36: HTTPS with the owner's certificate (test certificates in tests/tls, made once with openssl)."""
+
+    def start(self, proxies=(), names=()):
+        for patcher in (mock.patch.object(auth, "SCRYPT", (2 ** 10, 8, 1)), mock.patch.object(auth, "log"), mock.patch.object(server, "log")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        folder = support.SANDBOX / f"tls-{self.id()}"
+        folder.mkdir(parents=True, exist_ok=True)
+        self.cert, self.key = folder / "cert.pem", folder / "key.pem"
+        shutil.copy(TLS_FILES / "a-cert.pem", self.cert)
+        shutil.copy(TLS_FILES / "a-key.pem", self.key)
+        self.auth = Auth(None)
+        self.dashboard = DashboardServer(0, Scanner(store=Store(None), server=True), key="local-key", auth=self.auth,
+                                         tls=(str(self.cert), str(self.key)), proxies=proxies, names=names)
+        threading.Thread(target=self.dashboard.serve_forever, daemon=True).start()
+        self.addCleanup(self.dashboard.server_close)
+        self.addCleanup(self.dashboard.shutdown)
+        self.port = self.dashboard.server_address[1]
+        return Client(self.port, trusting())
+
+    def served(self):
+        """The certificate the server sends to a new connection."""
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as raw:
+            with any_certificate().wrap_socket(raw, server_hostname="localhost") as tls:
+                return tls.getpeercert(binary_form=True)
+
+    def test_https_works_and_plain_http_fails(self):
+        client = self.start()
+        status, headers, page = client.call("GET", "/", api=False)
+        self.assertEqual(status, 200)
+        self.assertIn(b'"plain": false', page)                                   # encrypted: no "Not encrypted" line
+        self.assertNotIn("Strict-Transport-Security", headers)                  # no HSTS (a certificate may go away)
+        self.assertEqual(headers["Cross-Origin-Opener-Policy"], "same-origin")
+        with self.assertRaises((OSError, http.client.HTTPException)):
+            Client(self.port).call("GET", "/healthz", api=False)
+        self.assertEqual(client.call("GET", "/healthz", api=False)[0], 200)      # the server still answers
+        self.assertTrue(all(url.startswith("https://") for url in self.dashboard.urls()))
+
+    def test_tls_1_1_is_refused(self):
+        self.start()
+        old = any_certificate()
+        with contextlib.suppress(ValueError, ssl.SSLError):                    # some OpenSSL builds won't even offer it
+            old.set_ciphers("DEFAULT:@SECLEVEL=0")
+            old.minimum_version = ssl.TLSVersion.TLSv1
+        old.maximum_version = ssl.TLSVersion.TLSv1_1
+        with self.assertRaises(OSError):
+            Client(self.port, old).call("GET", "/healthz", api=False)
+        modern = any_certificate()
+        modern.minimum_version = modern.maximum_version = ssl.TLSVersion.TLSv1_2
+        self.assertEqual(Client(self.port, modern).call("GET", "/healthz", api=False)[0], 200)
+
+    def test_https_cookie_is_host_prefixed_and_secure(self):
+        client = self.start()
+        status, headers, _ = client.call("POST", "/api/setup", {"password": GOOD})
+        self.assertEqual(status, 200)
+        self.assertRegex(headers["Set-Cookie"], r"^__Host-claritynet_sid=[\w-]{43}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000$")
+        token = headers["Set-Cookie"].split(";")[0].split("=", 1)[1]
+        self.assertEqual(client.call("GET", "/api/state", headers={"Cookie": f"__Host-claritynet_sid={token}"})[0], 200)
+        self.assertEqual(client.call("GET", "/api/state", headers={"Cookie": f"claritynet_sid={token}"})[0], 401)
+
+    def test_replaced_certificate_files_are_used_without_a_restart(self):
+        self.start()
+        self.assertEqual(self.served(), der("a-cert.pem"))
+        shutil.copy(TLS_FILES / "b-cert.pem", self.cert)                         # a renewal: the new certificate first ...
+        os.utime(self.cert, ns=(time.time_ns(), time.time_ns() + 10 ** 9))
+        self.dashboard.tls_looked -= server.TLS_LOOK_EVERY
+        self.assertEqual(self.served(), der("a-cert.pem"))                       # ... with the old key: the old one stays
+        server.log.assert_called_once_with("WARN", mock.ANY)
+        self.assertIn("don't belong together", server.log.call_args[0][1])
+        shutil.copy(TLS_FILES / "b-key.pem", self.key)                           # ... then the new key
+        os.utime(self.key, ns=(time.time_ns(), time.time_ns() + 2 * 10 ** 9))
+        self.assertEqual(self.served(), der("a-cert.pem"))                       # not looked at again yet
+        self.dashboard.tls_looked -= server.TLS_LOOK_EVERY
+        self.assertEqual(self.served(), der("b-cert.pem"))
+        server.log.assert_called_with("INFO", "Certificate loaded again.")
+        self.dashboard.reload_tls(force=True)                                    # SIGHUP: at once, even unchanged
+        self.assertEqual(server.log.call_count, 3)
+
+    def test_bad_files_stop_the_start(self):
+        sandbox = support.SANDBOX / "tls-bad"
+        for tls in ((TLS_FILES / "a-cert.pem", TLS_FILES / "b-key.pem"), (TLS_FILES / "a-cert.pem", sandbox / "missing.pem"),
+                    (TLS_FILES / "a-key.pem", TLS_FILES / "a-key.pem")):
+            with self.assertRaises(server.TlsError, msg=tls):
+                DashboardServer(0, Scanner(store=Store(None), server=True), auth=Auth(None), tls=tuple(map(str, tls)))
+
+
+class TrustedProxy(unittest.TestCase):
+    """#36: X-Forwarded-* count only from --trusted-proxy addresses; a proxy on this computer never skips the setup code."""
+
+    def start(self, proxies=(), names=(), password=True):
+        for patcher in (mock.patch.object(auth, "SCRYPT", (2 ** 10, 8, 1)), mock.patch.object(auth, "log"), mock.patch.object(server, "log")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.auth = Auth(None)
+        if password:
+            self.auth.set(GOOD)
+        dashboard = DashboardServer(0, Scanner(store=Store(None), server=True), auth=self.auth,
+                                    proxies=[ipaddress.ip_network(p) for p in proxies], names=names)
+        threading.Thread(target=dashboard.serve_forever, daemon=True).start()
+        self.addCleanup(dashboard.server_close)
+        self.addCleanup(dashboard.shutdown)
+        return Client(dashboard.server_address[1])
+
+    def wrong(self, client, headers, times=5):
+        for _ in range(times):
+            client.call("POST", "/api/login", {"password": "not the right one at all"}, headers=headers)
+
+    FAKE = {"X-Forwarded-For": "192.168.1.50", "X-Forwarded-Proto": "https", "X-Forwarded-Host": "evil.example"}
+
+    def test_without_trusted_proxy_forwarded_headers_change_nothing(self):
+        for proxies in ((), ("10.9.9.9",)):                                     # none, or one at another address
+            client = self.start(proxies)
+            self.wrong(client, self.FAKE)
+            auth.log.assert_called_with("WARN", "Too many wrong tries from 127.0.0.1: it must wait 30 s before the next one.")
+            self.assertEqual(self.auth.security.page()[0][0]["address"], "127.0.0.1")
+            status, headers, _ = Client(client.port).call("POST", "/api/login", {"password": GOOD}, headers=dict(self.FAKE, **{"X-Forwarded-For": "192.168.1.51"}))
+            self.assertEqual(status, 429)                                        # the same address: still waiting
+            fresh = self.start(proxies)
+            status, headers, _ = fresh.call("POST", "/api/login", {"password": GOOD}, headers=self.FAKE)
+            self.assertTrue(headers["Set-Cookie"].startswith("claritynet_sid="), proxies)   # no HTTPS cookie from a header
+
+    def test_trusted_proxy_gives_the_visitor_address_scheme_and_name(self):
+        client = self.start(("127.0.0.1",), names=("nas.home",))
+        chain = {"X-Forwarded-For": "203.0.113.9, 192.168.1.50", "Host": "127.0.0.1:8765"}    # the left one may be made up
+        self.wrong(client, chain)
+        auth.log.assert_called_with("WARN", "Too many wrong tries from 192.168.1.50: it must wait 30 s before the next one.")
+        self.assertEqual(self.auth.security.page()[0][0]["address"], "192.168.1.50")
+        status, headers, _ = client.call("POST", "/api/login", {"password": GOOD}, headers={"X-Forwarded-For": "192.168.1.60", "X-Forwarded-Proto": "https"})
+        self.assertTrue(headers["Set-Cookie"].startswith("__Host-claritynet_sid="))      # another visitor: not waiting, HTTPS cookie
+        self.assertIn("; Secure;", headers["Set-Cookie"])
+        self.assertEqual(client.call("GET", "/", api=False, headers={"X-Forwarded-For": "192.168.1.60", "X-Forwarded-Host": "evil.example"})[0], 400)
+        self.assertEqual(client.call("GET", "/", api=False, headers={"X-Forwarded-For": "192.168.1.60", "X-Forwarded-Host": "nas.home"})[0], 200)
+        self.assertEqual(client.call("GET", "/", api=False, headers={"X-Forwarded-For": "203.0.113.9"})[0], 403)    # not a home address
+        origin = {"X-Forwarded-For": "192.168.1.60", "X-Forwarded-Host": "nas.home:8443", "Origin": "https://nas.home:8443"}
+        self.assertEqual(client.call("POST", "/api/login", {"password": GOOD}, headers=origin)[0], 200)   # Origin matches the visitor's name
+
+    def test_a_proxy_on_this_computer_never_skips_the_setup_code(self):
+        """A reverse proxy on the server connects from 127.0.0.1 too: only a straight browser on localhost skips the code."""
+        client = self.start(password=False, names=("nas.home",))
+        straight = client.call("GET", "/", api=False)[2]
+        self.assertIn(b'"code": false', straight)
+        for headers in ({"X-Forwarded-For": "192.168.1.50"}, {"X-Real-IP": "192.168.1.50"}, {"Host": "nas.home"}):
+            self.assertIn(b'"code": true', client.call("GET", "/", api=False, headers=headers)[2], headers)
+            status, _, raw = client.call("POST", "/api/setup", {"password": GOOD}, headers=headers)
+            self.assertEqual((status, json.loads(raw)["field"]), (400, "code"), headers)
+        server.log.assert_called_once_with("WARN", mock.ANY)                    # once: how to trust the proxy
+        self.assertIn("--trusted-proxy 127.0.0.1", server.log.call_args[0][1])
+        trusted = self.start(("127.0.0.1",), password=False)
+        self.assertIn(b'"code": true', trusted.call("GET", "/", api=False)[2])  # a trusted proxy that sends no headers either
+
+    def test_not_encrypted_shows_only_for_plain_http_from_another_device(self):
+        client = self.start(("127.0.0.1",))
+        self.assertIn(b'"plain": false', client.call("GET", "/", api=False)[2])                       # this computer
+        self.assertIn(b'"plain": true', client.call("GET", "/", api=False, headers={"X-Forwarded-For": "192.168.1.50"})[2])
+        self.assertIn(b'"plain": false', client.call("GET", "/", api=False, headers={"X-Forwarded-For": "192.168.1.50", "X-Forwarded-Proto": "https"})[2])
 
 
 class NetworkAccess(unittest.TestCase):
