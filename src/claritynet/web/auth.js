@@ -23,7 +23,7 @@ function setupHTML() {
   </form>`;
 }
 
-/* Four random words, joined by dashes (crypto.getRandomValues; the small bias of % on 1296 words doesn't matter at 32 bits). */
+/* Four random words, joined by dashes (crypto.getRandomValues; the bias of % on 1,295 words is under one in 3 million). */
 function passphrase() {
   const picks = crypto.getRandomValues(new Uint32Array(4));
   return [...picks].map(n => WORDS[n % WORDS.length]).join("-");

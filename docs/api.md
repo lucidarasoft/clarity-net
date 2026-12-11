@@ -12,6 +12,7 @@ away or changes meaning within version 1.
    - **Read only** (usual): it can read devices and events.
    - **Read and change**: it can also use the dashboard's own change requests (scan now, rename a device, settings).
    - Ends after 30 days, 90 days, 1 year, or never.
+   - Type your password: a new token lets a program in, so ClarityNet asks for it again.
 3. Copy the token now (it starts with `cn_`). It is shown only once; ClarityNet keeps only a scrambled form
    (SHA-256), so nobody can read it back. Lost it? Remove it and make a new one.
 
@@ -83,7 +84,7 @@ Wrong tokens count like wrong passwords, from that address only. Only devices on
 `GET /metrics` gives counts and answer times in the Prometheus text format. It is off until you turn it on:
 
 1. Settings > **Integrations** > turn on **Prometheus metrics**. The scrape address shows under it, with Copy.
-2. Press **Make a token** and copy it (a read-only token named `Prometheus`, valid for 1 year; any token works).
+2. Press **Make a token**, type your password, and copy it (a read-only token named `Prometheus`, valid for 1 year; any token works).
 3. Add a scrape job to `prometheus.yml`:
 
 ```yaml

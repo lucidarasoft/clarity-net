@@ -9,6 +9,7 @@ import http.client
 import io
 import ipaddress
 import json
+import math
 import os
 import re
 import shutil
@@ -711,7 +712,8 @@ class Signed(unittest.TestCase):
     """A server-mode dashboard with sign-in on a free port, its Auth in a folder of its own, and helpers."""
 
     def setUp(self):
-        for patcher in (mock.patch.object(auth, "SCRYPT", (2 ** 10, 8, 1)), mock.patch.object(auth, "log")):
+        for patcher in (mock.patch.object(auth, "SCRYPT", (2 ** 10, 8, 1)), mock.patch.object(auth, "RECOVERY_SCRYPT", (2 ** 10, 8, 1)),
+                        mock.patch.object(auth, "log")):
             patcher.start()
             self.addCleanup(patcher.stop)
         folder = support.SANDBOX / f"signin-{self.id()}"
@@ -921,6 +923,29 @@ class SignIn(Signed):
         self.assertTrue(set(words) <= set(server.words()))
 
 
+class AskAgain(Signed):
+    """ASVS 7.5.1: a new access token, a family password and turning two-step on need the owner password again, so a
+    browser left signed in can't hand out a way back in."""
+
+    CHANGES = (("/api/tokens/new", {"name": "Script", "rights": "change", "days": 0}),
+               ("/api/viewer", {"password": "kettle-meadow-lantern-pebble"}),
+               ("/api/two-step", {"action": "begin"}))
+
+    def test_needs_the_owner_password(self):
+        cookie = self.signed_in()
+        for path, body in self.CHANGES:
+            for current, said in ((None, "Type your password."), ("not the right one at all", "Your password is not right.")):
+                sent = dict(body, **({"current": current} if current else {}))
+                status, _, raw = self.client.call("POST", path, sent, headers=cookie)
+                self.assertEqual((status, json.loads(raw)), (400, {"error": said, "field": "current"}), path)
+        state = json.loads(self.client.call("GET", "/api/state", headers=cookie)[2])
+        self.assertEqual((self.auth.tokens.public(), state["family"], state["two_step"]["on"], self.auth.new_two), ([], False, False, None))
+        self.assertEqual(sum(e.get("count", 1) for e in self.auth.security.page()[0] if e["event"] == "failed"), 3)   # wrong ones count
+        for path, body in self.CHANGES:
+            self.assertEqual(self.client.call("POST", path, dict(body, current=GOOD), headers=cookie)[0], 200, path)
+        self.assertEqual(self.client.call("POST", "/api/viewer", {"off": True}, headers=cookie)[0], 200)      # less access: no
+
+
 class AlertAction(Signed):
     """#44: "It's mine" on a phone alert: /api/alert-action {"code"}, no session; each code once, for its device."""
     TV = "aa:bb:cc:dd:ee:01"
@@ -1037,7 +1062,7 @@ class AccessTokens(Signed):
     """#37: tokens made in Settings, Authorization: Bearer, rights, the v1 read API."""
 
     def make(self, cookie, rights="read", name="Home Assistant", days=30):
-        status, _, raw = self.client.call("POST", "/api/tokens/new", {"name": name, "rights": rights, "days": days}, headers=cookie)
+        status, _, raw = self.client.call("POST", "/api/tokens/new", {"name": name, "rights": rights, "days": days, "current": GOOD}, headers=cookie)
         self.assertEqual(status, 200)
         return json.loads(raw)
 
@@ -1058,9 +1083,9 @@ class AccessTokens(Signed):
         self.assertEqual((status, json.loads(raw)), (200, {"tokens": []}))
         self.assertEqual(self.bearer(made["token"])[0], 401)                    # at once
         self.assertEqual(self.client.call("POST", "/api/tokens/remove", {"id": made["id"]}, headers=cookie)[0], 400)
-        for bad in ({"name": "x", "rights": "admin", "days": 30}, {"name": "x", "rights": "read", "days": 7}):
+        for bad in ({"name": "x", "rights": "admin", "days": 30, "current": GOOD}, {"name": "x", "rights": "read", "days": 7, "current": GOOD}):
             self.assertEqual(self.client.call("POST", "/api/tokens/new", bad, headers=cookie)[0], 400, bad)
-        status, _, raw = self.client.call("POST", "/api/tokens/new", {"name": " ", "rights": "read", "days": 30}, headers=cookie)
+        status, _, raw = self.client.call("POST", "/api/tokens/new", {"name": " ", "rights": "read", "days": 30, "current": GOOD}, headers=cookie)
         self.assertEqual((status, json.loads(raw)["field"]), (400, "name"))
         events = [(e["event"], e.get("what")) for e in self.auth.security.page()[0]]
         self.assertEqual(events[:3], [("token_failed", None), ("token_removed", "Home Assistant"), ("token_new", "Home Assistant")])
@@ -1262,7 +1287,7 @@ class FamilyView(Signed):
     """#38: a family session can look and ping, nothing else; its state leaves out alert places and files."""
 
     def family(self, owner):
-        status, answer = self.call_json("POST", "/api/viewer", {"password": FAMILY}, owner)
+        status, answer = self.call_json("POST", "/api/viewer", {"password": FAMILY, "current": GOOD}, owner)
         self.assertEqual(status, 200, answer)
         status, headers, raw = self.client.call("POST", "/api/login", {"password": FAMILY})
         self.assertEqual((status, json.loads(raw)), (200, {"ok": True}))
@@ -1307,7 +1332,7 @@ class FamilyView(Signed):
 
     def test_family_password_rules_and_off(self):
         owner = self.signed_in()
-        self.assertEqual(self.call_json("POST", "/api/viewer", {"password": GOOD}, owner),
+        self.assertEqual(self.call_json("POST", "/api/viewer", {"password": GOOD, "current": GOOD}, owner),
                          (400, {"error": "Pick a different password from yours.", "field": "password"}))
         self.assertEqual(self.call_json("POST", "/api/viewer", {}, owner)[0], 400)
         family = self.family(owner)
@@ -1332,7 +1357,7 @@ class TwoStepSignIn(Signed):
         return auth.totp(base64.b32decode(secret), int(time.time() // auth.TOTP_STEP))
 
     def turn_on(self, owner):
-        status, _, begun = self.call_json("/api/two-step", {"action": "begin"}, owner)
+        status, _, begun = self.call_json("/api/two-step", {"action": "begin", "current": GOOD}, owner)
         self.assertEqual(status, 200)
         self.assertRegex(begun["uri"], r"^otpauth://totp/ClarityNet:[^?]+\?secret=" + begun["secret"] + "&issuer=ClarityNet&algorithm=SHA1&digits=6&period=30$")
         status, _, wrong = self.call_json("/api/two-step", {"action": "confirm", "code": "abc"}, owner)
@@ -1634,6 +1659,15 @@ class HomeAssistant(unittest.TestCase):
         self.assertNotIn("Set-Cookie", headers)
         self.assertEqual(self.auth.sessions.public(""), [])                                # no session left over
 
+    def test_the_panel_asks_the_password_again_only_when_there_is_one(self):
+        body = {"name": "Prometheus", "rights": "read", "days": 365}
+        _, client = self.start(password=False)                                              # Home Assistant signed the owner in
+        self.assertEqual(client.call("POST", "/api/tokens/new", body, headers=self.PANEL)[0], 200)
+        _, client = self.start()
+        status, _, raw = client.call("POST", "/api/tokens/new", body, headers=self.PANEL)
+        self.assertEqual((status, json.loads(raw)["field"]), (400, "current"))
+        self.assertEqual(client.call("POST", "/api/tokens/new", dict(body, current=GOOD), headers=self.PANEL)[0], 200)
+
     def test_changes_reach_home_assistant_at_once(self):
         shared = mock.Mock(store=Store(None), **{"state.return_value": {}})
         _, client = self.start(mqtt=shared)
@@ -1776,11 +1810,14 @@ class AuthPage(unittest.TestCase):
             self.assertNotIn(left, page)
         self.assertIn("font/woff2;base64,", page)
         words = server.words()
-        self.assertGreaterEqual(len(words), 1296)                                # 4 words: over 41 bits
-        self.assertTrue(all(re.fullmatch(r"[a-z]{3,6}", w) for w in words))    # 4 words and 3 dashes: never under 15
+        self.assertEqual(len(words), 1295)                                       # EFF short list 1 without "yo-yo"
+        self.assertGreater(4 * math.log2(len(words)), 41)                        # 4 words: over 41 bits
+        self.assertTrue(all(re.fullmatch(r"[a-z]{3,5}", w) for w in words))    # no dash; 4 words and 3 dashes: never under 15
+        self.assertGreaterEqual(4 * 3 + 3, auth.SHORTEST)
         self.assertEqual(len(set(words)), len(words))
-        for name in ("auth.html", "auth.css", "auth.js", "signin.js", "words.txt"):
+        for name in ("auth.html", "auth.css", "auth.js", "signin.js"):
             self.assertIn("SPDX-License-Identifier: Apache-2.0", server.read_web(name), name)
+        self.assertIn("SPDX-License-Identifier: CC-BY-3.0", server.read_web("words.txt"))     # credited in NOTICE
 
     def test_sign_in_page_has_no_words(self):
         page = server.page_for_auth("signin")

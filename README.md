@@ -143,7 +143,8 @@ they see every device, its history and Insights, and can use "Ping now", with "V
 rename, forget, scan or change settings. A new family password, or turning it off, signs them out. Two-step sign-in
 adds a code from an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Bitwarden, Aegis)
 after your password: scan the QR code (drawn in the page), type one code, and save the 10 recovery codes. Lost your
-phone and the codes? `claritynet --set-password --reset-two-step` on the server turns it off. Every answer carries strict browser security headers, so other websites can't read or change your data
+phone and the codes? `claritynet --set-password --reset-two-step` on the server turns it off. A new access token, a
+family password and turning two-step on ask for your password again. Every answer carries strict browser security headers, so other websites can't read or change your data
 and a device that names itself with code shows as plain text.
 
 **HTTPS, activity and apps.** `--tls-cert FILE --tls-key FILE` turns on HTTPS with your own certificate (TLS 1.2 or

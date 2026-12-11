@@ -34,15 +34,15 @@ SCRYPT = (2 ** 17, 8, 1)                          # N, r, p: about 128 MB and a 
 PBKDF2_ROUNDS = 600_000                           # where Python has no scrypt (an old OpenSSL)
 HASHING = threading.BoundedSemaphore(2)           # at most 2 hashes at once: each scrypt needs 128 MB
 SHORTEST, LONGEST = 15, 128                       # password length, in characters (code points, after NFKC)
-COMMON = frozenset((                              # long passwords that are still among the first ones guessed
-    "passwordpassword", "password1234567", "password12345678", "password123456789", "passw0rdpassw0rd",
-    "123456789012345", "1234567890123456", "12345678901234567890", "098765432109876", "0987654321098765",
-    "qwertyuiopasdfg", "qwertyuiopasdfgh", "qwertyuiopasdfghjkl", "qwertyuiopasdfghjklzxcvbnm", "qwertyqwertyqwerty",
-    "1q2w3e4r5t6y7u8i", "1q2w3e4r5t6y7u8i9o0p", "1qaz2wsx3edc4rfv", "zaq12wsxcde34rfv", "qazwsxedcrfvtgb",
-    "abcdefghijklmno", "abcdefghijklmnop", "abcdefghijklmnopqrstuvwxyz", "asdfghjklasdfghjkl", "iloveyouiloveyou",
-    "letmeinletmeinletmein", "welcomewelcomewelcome", "changemechangeme", "administrator123", "correcthorsebatterystaple",
-    "mypasswordismypassword", "thisismypassword", "thequickbrownfoxjumpsoverthelazydog",
+COMMON = frozenset((                              # long passwords still among the first ones guessed (with RUNS, REPEATED)
+    "password1234567", "password12345678", "password123456789", "administrator123", "zaq12wsxcde34rfv",
+    "correcthorsebatterystaple", "mypasswordismypassword", "thisismypassword", "thequickbrownfoxjumpsoverthelazydog",
 ))
+RUNS = ("012345678901234567890123456789", "abcdefghijklmnopqrstuvwxyz", "qwertyuiopasdfghjklzxcvbnm", "azertyuiopqsdfghjklmwxcvbn",
+        "qwertzuiopasdfghjklyxcvbnm", "1qaz2wsx3edc4rfv5tgb6yhn7ujm8ik9ol0p", "1q2w3e4r5t6y7u8i9o0p", "zaq1xsw2cde3vfr4bgt5nhy6mju7",
+        "qazwsxedcrfvtgbyhnujmikolp")
+RUNS += tuple(run[::-1] for run in RUNS)          # a password inside one of these (either way) is a run anyone tries first
+REPEATED = re.compile(r"(.+?)\1+", re.S)          # one part said again and again: "abcabcabcabcabc", "kettlekettlekettle"
 CODE_LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"  # 32 letters, none that looks like another (no 0 O 1 I)
 CODE_LIFE = 3600                                  # the setup code lasts an hour
 FREE_TRIES, TRY_WINDOW = 5, 900                   # wrong tries from one address in 15 minutes that cost nothing,
@@ -76,6 +76,7 @@ TOTP_CODE = re.compile(r"\d{6}")
 TWO_STEP_SETUP = 900                              # a secret shown in Settings must be confirmed within this (seconds)
 PENDING_LIFE, PENDING_TRIES, MOST_PENDING = 300, 5, 100   # a right password waiting for its code: 5 min, 5 codes
 RECOVERY_CODES, RECOVERY_LENGTH = 10, 10
+RECOVERY_SCRYPT = (2 ** 14, 8, 1)                 # lighter than for passwords: each code is already 50 random bits
 TOO_MANY = "Too many tries."
 ACTION_LIFE, MOST_ACTIONS = DAY, 500              # an alert button's code works for a day; this many kept, the oldest go
 ACTIONS = ("known",)                              # what an alert button may do: mark its device known ("It's mine")
@@ -134,7 +135,10 @@ def check_rules(password):
         return "Don't repeat a single character."
     if "claritynet" in low:
         return "Leave out the word ClarityNet."
-    if low in COMMON or low.replace(" ", "") in COMMON:
+    bare = low.replace(" ", "")
+    if REPEATED.fullmatch(bare):
+        return "Don't repeat the same part. Try four random words."
+    if low in COMMON or bare in COMMON or any(bare in run for run in RUNS):
         return "That password is too common. Try four random words."
     return None
 
@@ -257,9 +261,30 @@ def otp_uri(secret, account):
             f"&algorithm=SHA1&digits={TOTP_DIGITS}&period={TOTP_STEP}")
 
 
-def recovery_key(code):
-    """What a recovery code is known by: SHA-256 of its letters (dashes, spaces and case don't matter)."""
-    return digest(re.sub(r"[\s-]", "", code or "").upper())
+def recovery_letters(code):
+    """A recovery code as it is hashed: its letters (dashes, spaces and case don't matter)."""
+    return re.sub(r"[\s-]", "", code or "").upper().encode("utf-8")
+
+
+def recovery_keys(codes):
+    """What the recovery codes are known by: `kind$params$salt$hash` each, one salt for the set (ASVS 6.5.2: codes
+    under 112 bits get a salted password hash), so checking a typed code costs one hash, not ten."""
+    kind, params = ("scrypt", RECOVERY_SCRYPT) if hasattr(hashlib, "scrypt") else best()
+    salt = secrets.token_bytes(16)
+    head = "$".join((kind, ",".join(map(str, params)), base64.b64encode(salt).decode()))
+    return [f"{head}${base64.b64encode(derive(kind, params, salt, recovery_letters(code))).decode()}" for code in codes]
+
+
+def recovery_hash(code, keys):
+    """The hash part a typed recovery code has under these keys' values, or "" when none can be read (then no code
+    matches; codes from the app still work)."""
+    for key in keys:
+        try:
+            kind, params, salt, _ = parse(key)
+        except ValueError:
+            continue
+        return base64.b64encode(derive(kind, params, salt, recovery_letters(code))).decode()
+    return ""
 
 
 def new_recovery_codes():
@@ -1004,6 +1029,12 @@ class Auth:
         or two-step was turned off meanwhile); (429) while `addr` must wait. Wrong codes count as wrong tries."""
         field = "recovery" if recovery else "code"
         self.throttle.gate(addr, field)
+        given = ""
+        if recovery:                              # hashed outside the lock (it takes a moment)
+            with self.lock:
+                self._read()
+                kept = list(self.two["recovery"]) if self.two else []
+            given = recovery_hash(recovery, kept)
         key, now = digest(pending or ""), time.monotonic()
         with self.lock:
             self._read()
@@ -1013,8 +1044,7 @@ class Auth:
                 self.pending.pop(found, None)
                 raise Refused(401, "Sign in again. That took too long.", "pending")
             if recovery:
-                given = recovery_key(recovery)
-                left = [kept for kept in self.two["recovery"] if not hmac.compare_digest(kept, given)]
+                left = [kept for kept in self.two["recovery"] if not hmac.compare_digest(kept.rpartition("$")[2], given)]
                 right = len(left) < len(self.two["recovery"])
                 change = dict(self.two, recovery=left)
             else:
@@ -1050,29 +1080,38 @@ class Auth:
     def two_step_confirm(self, code, addr, device=""):
         """The first code from the app turns two-step on. Returns the recovery codes, shown this one time (only
         their hashes are kept). A wrong code is Refused (400) and counts as a wrong try."""
+        late = Refused(400, "That took too long. Press Cancel and start again.", "code")
         self.throttle.gate(addr, "code")
         with self.lock:
             secret, made = self.new_two or ("", 0.0)
             if not secret or time.monotonic() - made > TWO_STEP_SETUP:
                 self.new_two = None
-                raise Refused(400, "That took too long. Press Cancel and start again.", "code")
-            step = check_totp(base64.b32decode(secret), code, time.time())
-            codes = new_recovery_codes() if step is not None else []
-            if codes:
-                self._change(two_step={"secret": secret, "last": step, "recovery": [recovery_key(c) for c in codes]})
-                self.new_two = None
-        if not codes:
+                raise late
+        step = check_totp(base64.b32decode(secret), code, time.time())
+        if step is None:
             self.failed(addr, device, "code_failed")
             raise Refused(400, WRONG_CODE, "code")
+        codes = new_recovery_codes()
+        keys = recovery_keys(codes)               # hashed outside the lock (it takes a moment)
+        with self.lock:
+            if not self.new_two or self.new_two[0] != secret:     # cancelled or begun again meanwhile
+                raise late
+            self._change(two_step={"secret": secret, "last": step, "recovery": keys})
+            self.new_two = None
         self.throttle.passed(addr)
         log("INFO", "Two-step sign-in turned on.")
         self.security.add("two_step_on", "owner", addr, device)
         return codes
 
+    def confirm(self, password, addr, device="", field="current", wrong="Your password is not right."):
+        """The owner password again before a change that touches how anyone gets in (ASVS 7.5.1): a wrong one counts
+        like a wrong sign-in and is Refused (400, so the page stays signed in) about `field`; (429) while `addr` waits."""
+        if not self._verify(password, addr, field, device)[0]:
+            raise Refused(400, wrong, field)
+
     def two_step_off(self, password, addr, device=""):
-        """Turn two-step off: the owner password first (a wrong one counts like a wrong sign-in, 400)."""
-        if not self._verify(password, addr, "password", device)[0]:
-            raise Refused(400, "Your password is not right.", "password")
+        """Turn two-step off: the owner password first."""
+        self.confirm(password, addr, device, "password")
         with self.lock:
             self._change(two_step=None)
             self.new_two = None
@@ -1112,8 +1151,7 @@ class Auth:
         reason = check_rules(new)                 # before any hash: a refused new password costs nothing
         if reason:
             raise Refused(400, reason, "new")
-        if not self._verify(current, addr, "current", device)[0]:
-            raise Refused(400, "Your current password is not right.", "current")
+        self.confirm(current, addr, device, wrong="Your current password is not right.")
         with self.lock:
             self._keep(write_password(self.path, new, self.since, "new", self.viewer))
         log("INFO", "Password changed in Settings. Every other device is signed out.")
