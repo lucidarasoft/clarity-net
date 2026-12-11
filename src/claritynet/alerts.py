@@ -29,7 +29,7 @@ from urllib.parse import quote, urlsplit
 
 from . import __version__
 from .actions import desktop_notify
-from .auth import private_write
+from .auth import ActionCodes, private_write
 from . import log as logs
 from .log import log, plain, say
 from .system import ScanError
@@ -139,6 +139,16 @@ def mask(value):
 def device_link(base, key):
     """The page address that opens one device (`#device=<key>`, read by the page at start)."""
     return f"{base}/#device={quote(key, safe=':')}" if base and key else base
+
+
+def new_link(base):
+    """The page address that opens the list on its New filter (`#filter=new`), where "Mark all known" is."""
+    return f"{base}/#filter=new" if base else base
+
+
+def page_of(link):
+    """The dashboard address of a link made by device_link or new_link (what comes before "/#")."""
+    return link.split("#", 1)[0].rstrip("/")
 
 
 def span(seconds):
@@ -297,7 +307,7 @@ def one(alerts, link):
     level, at = level_of(alerts), max(alert["time"] for alert in alerts)
     if all(alert["event"] == "joined" for alert in alerts):
         devices = [alert["device"] for alert in alerts]
-        return {"event": "joined", "time": at, "device": devices[0], "devices": devices, "count": len(devices), "link": link,
+        return {"event": "joined", "time": at, "device": devices[0], "devices": devices, "count": len(devices), "link": new_link(link),
                 "rule": "new", "level": level}
     return {"event": "group", "time": at, "device": None, "alerts": alerts, "link": link, "level": level}
 
@@ -557,8 +567,16 @@ class Place:
         return self.hints.get(code, "the server has a problem" if code >= 500 else "")
 
 
+def one_device(alert):
+    """The key of the one new device an alert is about (it may get an "It's mine" button), else ''."""
+    device = alert.get("device") or {}
+    return device.get("key", "") if alert["event"] == "joined" and alert.get("count", 1) == 1 else ""
+
+
 class Ntfy(Place):
-    """An ntfy topic: JSON to the server's root (so names in any language arrive whole), Markdown off."""
+    """An ntfy topic: JSON to the server's root (so names in any language arrive whole), Markdown off. A message with
+    a link has an "Open" button; one about a single new device also "It's mine" when it carries a one-time code
+    ("code", Alerts.deliver): the phone's ntfy app posts it to /api/alert-action, which marks that device known."""
     title = "ntfy"
     hints = {401: "check the access token", 403: "check the access token", 404: "check the server address",
              429: "too many alerts, it takes more later"}
@@ -569,6 +587,11 @@ class Ntfy(Place):
                 "priority": self.config.get("priority", 3), "markdown": False}
         if alert.get("link"):
             data["click"] = alert["link"]
+            data["actions"] = [{"action": "view", "label": "Open", "url": alert["link"], "clear": True}]
+            if alert.get("code"):
+                data["actions"].append({"action": "http", "label": "It's mine", "url": page_of(alert["link"]) + "/api/alert-action",
+                                        "method": "POST", "headers": {"X-ClarityNet": "1", "Content-Type": "application/json"},
+                                        "body": json.dumps({"code": alert["code"]}), "clear": True})
         token = self.secret.get("token")
         post(self.config["server"] + "/", json.dumps(data).encode("utf-8"), {"Authorization": f"Bearer {token}"} if token else {}, self)
 
@@ -817,15 +840,18 @@ class Alerts:
     important ones) and this computer's desktop notices; one worker thread sends them, each up to 3 tries with growing
     waits for network errors and 5xx, and keeps the last result of each place for the page. An alert whose rule
     (store.RULES) is turned off meanwhile is dropped. `server`: server mode, where the scan-problem rule starts on and
-    there is no desktop. `state_path`: alerts.json, the timing state (None keeps it in memory only)."""
+    there is no desktop. `state_path`: alerts.json, the timing state and the alert buttons' codes (None keeps them in
+    memory only)."""
 
     def __init__(self, store, secrets_path=None, server=False, state_path=None):
         self.store, self.secrets, self.server = store, Secrets(secrets_path), server
-        self.state_path, self.calm, self.calm_lock = state_path, calm_state(), threading.Lock()
+        self.state_path, self.calm_lock, saved = state_path, threading.Lock(), None
         try:
-            self.calm = calm_state(json.loads(state_path.read_text(encoding="utf-8")) if state_path else None)
+            saved = json.loads(state_path.read_text(encoding="utf-8")) if state_path else None
         except (OSError, ValueError):             # missing or broken: start fresh
             pass
+        self.calm = calm_state(saved)
+        self.codes = ActionCodes(saved.get("codes") if isinstance(saved, dict) else None)    # "It's mine" buttons
         self.waiting = queue.Queue(WAITING_MOST)
         self.results = {}                         # place id -> {"ok", "at", "text"} of the last real send
         self.sent = {}                            # (place kind, "sent" | "failed") -> alerts since start (/metrics)
@@ -1056,18 +1082,36 @@ class Alerts:
         self.send((), link)
 
     def forget(self):
-        """Reset (Settings > Data > Everything): held alerts are device data too. The hourly counts and the date of the
-        last daily summary stay, so nothing is sent twice."""
+        """Reset (Settings > Data > Everything, a restore that replaces everything): held alerts and alert buttons
+        name devices too. The hourly counts and the date of the last daily summary stay, so nothing is sent twice."""
         with self.calm_lock:
             self.calm.update(held=[], more=0, sent={})
+            self.codes.clear()
             self._keep_state()
 
+    def use_code(self, code):
+        """An alert button was tapped: (device key, action) of its one-time code, now used up (alerts.json written at
+        once). Refused (410) when it was used, is too old or is unknown (auth.ActionCodes.use)."""
+        with self.calm_lock:
+            try:
+                return self.codes.use(code)
+            finally:
+                self._keep_state()
+
+    def _code_for(self, key):
+        """A new one-time "It's mine" code for device `key`, kept in alerts.json at once."""
+        with self.calm_lock:
+            code = self.codes.make(key)
+            self._keep_state()
+        return code
+
     def _keep_state(self):
-        """Write alerts.json now (a temp file, then a rename), so a restart keeps held alerts and the hourly counts."""
+        """Holding calm_lock: write alerts.json now (a temp file, then a rename), so a restart keeps held alerts, the
+        hourly counts and the alert buttons' codes (their hashes)."""
         if not self.state_path:
             return
         try:
-            private_write(self.state_path, json.dumps(dict(self.calm, version=1), ensure_ascii=False))
+            private_write(self.state_path, json.dumps(dict(self.calm, codes=self.codes.saved(), version=1), ensure_ascii=False))
         except OSError as problem:
             say(f"Couldn't save {self.state_path} ({problem.strerror}).", "ERROR")
 
@@ -1082,11 +1126,14 @@ class Alerts:
     def deliver(self, pid, alert):
         """Send one alert to one place: up to 3 tries, waiting WAITS between them, for problems worth another try.
         A place removed meanwhile, or one now set to take only important alerts, gets nothing; nor does an alert whose
-        rule was turned off meanwhile."""
+        rule was turned off meanwhile. In server mode an ntfy message about one new device gets its "It's mine" code
+        now, as the message goes out (one code for all its tries)."""
         for tried in range(len(WAITS) + 1):
             config = next((p for p in self.places() if p["id"] == pid), None)
             if config is None or not takes(config, alert) or not self.wanted(alert):
                 return
+            if not tried and self.server and config["kind"] == "ntfy" and one_device(alert) and alert.get("link"):
+                alert = dict(alert, code=self._code_for(one_device(alert)))
             try:
                 PLACES[config["kind"]](config, self.secrets.get(pid)).send(alert)
                 return self._note(config, {"ok": True, "at": round(time.time()), "text": "Sent"})

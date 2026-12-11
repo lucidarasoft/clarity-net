@@ -2,8 +2,9 @@
 # Author: Oshan Pitigala
 # SPDX-License-Identifier: Apache-2.0
 """Things done to or for a device: live check, Wake-on-LAN, desktop alerts, open files, start at sign-in, and the
-Linux system service."""
+server at boot (--service): a systemd service on Linux, a scheduled task on Windows, a LaunchDaemon on macOS."""
 
+import getpass
 import os
 import plistlib
 import re
@@ -11,10 +12,13 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
+from xml.sax.saxutils import escape
 
-from .system import NO_WINDOW, SYSTEM, ScanError, as_root, knock, local_ip, ping, run
+from .system import NO_WINDOW, SYSTEM, ScanError, as_admin, as_root, knock, local_ip, ping, run
+from .vendors import cache_dir
 
 DEFAULT_PORT = 8765                               # the dashboard's usual port (--port changes it)
 SERVICE_FILE = Path("/etc/systemd/system/claritynet.service")    # the Linux service (--service on)
@@ -24,6 +28,12 @@ SERVICE_PORT = re.compile(r'"--port" "(\d+)"')    # the port in the unit's ExecS
 SERVICE_CACHE = "/var/cache/claritynet-update"   # the update helper's own folder (root's; the service only reads it)
 UPDATE_REQUEST = SERVICE_DATA + "/updates/request"   # the service writes it to ask for an update (update.Updater)
 UPDATE_UNITS = ("claritynet-update.service", "claritynet-update.path", "claritynet-update.timer")
+TASK = "ClarityNet"                               # Windows: the scheduled task that starts the server at boot
+DAEMON_LABEL = "com.lucidarasoft.claritynet.server"
+DAEMON = Path("/Library/LaunchDaemons") / (DAEMON_LABEL + ".plist")   # macOS: the LaunchDaemon that does the same
+TASK_PORT = re.compile(r"--port\s+(\d+)")         # the port in the task's arguments (schtasks /query /xml)
+ADMIN = {"Windows": "Run this in a terminal opened as administrator (right-click Terminal, then Run as administrator).",
+         "Darwin": "Run this with sudo."}         # what --service needs on each system (Linux: sudo too)
 HARDENING = """\
 DynamicUser=yes
 StateDirectory=claritynet
@@ -158,11 +168,20 @@ def desktop_exec(cmd):
 
 
 def set_startup(on, port=DEFAULT_PORT):
-    """Start ClarityNet quietly on `port` when you sign in, or stop doing that. Returns what was done."""
+    """Start ClarityNet quietly on `port` when you sign in, or stop doing that. Returns what was done. Windows and
+    macOS: the server at boot (--service on) and this are never both on, so turning this on removes that (it needs
+    administrator rights; without them ScanError says how, and nothing changes)."""
     entry = startup_file()
     if not on:
         entry.unlink(missing_ok=True)
         return f"Removed {entry}"
+    before = ""
+    if SYSTEM in ADMIN and boot_server():
+        if not as_admin():
+            raise ScanError("ClarityNet starts at boot as a server. To start it at sign-in instead, first run "
+                            "claritynet --service off " + ("in a terminal opened as administrator." if SYSTEM == "Windows" else "with sudo."))
+        set_service(False)
+        before = "Removed the server at boot (it is one or the other). "
     cmd = launch_command(port)
     if SYSTEM == "Windows":                       # a batch file: % starts a variable, so it is doubled
         text = '@start "" ' + " ".join(f'"{part}"' for part in cmd).replace("%", "%%") + "\r\n"
@@ -174,7 +193,7 @@ def set_startup(on, port=DEFAULT_PORT):
     entry.parent.mkdir(parents=True, exist_ok=True)
     with entry.open("w", encoding="utf-8", newline="") as file:   # Path.write_text has no newline before 3.10
         file.write(text)
-    return f"Added {entry}"
+    return f"{before}Added {entry}"
 
 
 # ---- the Linux system service (--service on|off|status) ----
@@ -249,10 +268,14 @@ def program_files():
 
 
 def service_ready(root=True):
-    """Raise ScanError, with nothing changed, where the service can't be set up: not Linux, no systemd, or (`root`)
-    not run with sudo."""
+    """Raise ScanError, with nothing changed, where the server at boot can't be set up: another system, Linux without
+    systemd, or (`root`) without administrator rights (sudo; on Windows a terminal opened as administrator)."""
+    if SYSTEM in ADMIN:
+        if root and not as_admin():
+            raise ScanError(ADMIN[SYSTEM])
+        return
     if SYSTEM != "Linux":
-        raise ScanError("--service is for Linux. On this computer use --startup on.")
+        raise ScanError("--service works on Linux, Windows and macOS. On this computer use --startup on.")
     if not SYSTEMD.is_dir():
         raise ScanError("This system doesn't use systemd. See the server guide for other ways.")
     if root and not as_root():
@@ -277,10 +300,15 @@ def systemctl(*args):
 
 
 def set_service(on, port=DEFAULT_PORT):
-    """--service on: write the unit and its update units, then enable them and (re)start the service, so a second run
-    with another port just updates it. --service off: stop them and remove the units; the data stays. Returns the
-    lines to print."""
+    """--service on: run ClarityNet in server mode from every boot, before anyone signs in, and start it now; a second
+    run (another port) updates it. --service off: stop it and remove it; the data stays. Returns the lines to print.
+    Linux: a hardened systemd service with its own user and update units. Windows: a scheduled task (set_task).
+    macOS: a LaunchDaemon (set_daemon). Both run as the person who set it up, with their usual data folder."""
     service_ready()
+    if SYSTEM == "Windows":
+        return set_task(on, port)
+    if SYSTEM == "Darwin":
+        return set_daemon(on, port)
     if not on:
         if not SERVICE_FILE.is_file():
             return ["The ClarityNet service is not installed."]
@@ -312,6 +340,8 @@ def set_service(on, port=DEFAULT_PORT):
 def service_status():
     """--service status: (lines to print, whether it runs)."""
     service_ready(root=False)
+    if SYSTEM in ADMIN:
+        return boot_status()
     if not SERVICE_FILE.is_file():
         return ["The ClarityNet service is not installed. Add it with: sudo claritynet --service on"], False
     _, answer = run(["systemctl", "is-active", "claritynet"])
@@ -322,6 +352,175 @@ def service_status():
     if running:
         return [*lines, f"Dashboard: {dashboard_address(port)}"], True
     return [*lines, "Start it with: sudo systemctl start claritynet", "See why it stopped: journalctl -u claritynet"], False
+
+
+# ---- the server at boot on Windows (a scheduled task) and macOS (a LaunchDaemon) ----
+
+def boot_command(data, port):
+    """What the task or daemon runs: this copy in server mode, with the person's own data folder."""
+    return start_command(["--server", "--data", str(data), *([] if port == DEFAULT_PORT else ["--port", str(port)])])
+
+
+def windows_user():
+    """DOMAIN\\name of the account this terminal runs as: the one the task runs as."""
+    name, domain = os.environ.get("USERNAME") or getpass.getuser(), os.environ.get("USERDOMAIN", "")
+    return f"{domain}\\{name}" if domain else name
+
+
+def task_xml(cmd, user):
+    """The Windows scheduled task: at every start-up (a minute later, so the network is up), as `user` whether or not
+    anyone signs in, with no password stored (S4U: this computer and the network, no shared folders) and normal rights
+    (not elevated). Never stopped for time, idle or battery; started again a minute after a crash."""
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>ClarityNet server, made by claritynet --service on. Remove it with: claritynet --service off (as administrator)</Description>
+    <URI>\\{TASK}</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <BootTrigger><Enabled>true</Enabled><Delay>PT1M</Delay></BootTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author"><UserId>{escape(user)}</UserId><LogonType>S4U</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>10</Count></RestartOnFailure>
+  </Settings>
+  <Actions Context="Author">
+    <Exec><Command>{escape(cmd[0])}</Command><Arguments>{escape(subprocess.list2cmdline(cmd[1:]))}</Arguments></Exec>
+  </Actions>
+</Task>
+"""
+
+
+def schtasks(*args):
+    """Run schtasks; ScanError naming the step when it fails."""
+    code, _ = run(["schtasks", *args], timeout=60)
+    if code != 0:
+        raise ScanError(f"Windows refused schtasks {args[0]}. See Problems and fixes in the server guide.")
+
+
+def set_task(on, port):
+    """Windows --service on|off (as administrator): the scheduled task TASK (task_xml). On: the sign-in start goes
+    (one or the other) and the server starts now."""
+    if not on:
+        if not boot_server():
+            return ["ClarityNet doesn't run at boot."]
+        run(["schtasks", "/end", "/tn", TASK], timeout=60)       # not running: fine
+        schtasks("/delete", "/tn", TASK, "/f")
+        return ["Removed the ClarityNet server at boot.", f"Your data stays in {cache_dir()}."]
+    cmd, user = boot_command(cache_dir(), port), windows_user()
+    if any(ord(char) < 32 for part in cmd for char in part):
+        raise ScanError("ClarityNet's folder name has a line break in it. Move ClarityNet to another folder.")
+    handle, name = tempfile.mkstemp(suffix=".xml")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-16", newline="\r\n") as file:   # schtasks reads UTF-16 with its BOM
+            file.write(task_xml(cmd, user))
+        run(["schtasks", "/end", "/tn", TASK], timeout=60)       # a second run: the old one stops (none: fine)
+        schtasks("/create", "/tn", TASK, "/xml", name, "/f")
+    finally:
+        os.unlink(name)
+    schtasks("/run", "/tn", TASK)
+    return [*sign_in_start_off(startup_file()), "ClarityNet runs as a server now. It starts at every boot, before anyone signs in.",
+            f"It runs as {user} (no password stored), with your data in {cache_dir()}.", *after_on(port),
+            *([] if program()[0] == "frozen" else [f"Windows Firewall may block phones: allow {cmd[0]} on private networks."])]
+
+
+def mac_user():
+    """macOS under sudo: (name, home folder) of the person who typed sudo, whom the daemon runs as."""
+    name = os.environ.get("SUDO_USER", "")
+    if not name or name == "root":
+        raise ScanError("Run this with sudo from your own account, so ClarityNet runs as you.")
+    import pwd                                    # macOS and Linux only
+    try:
+        return name, Path(pwd.getpwnam(name).pw_dir)
+    except KeyError:
+        raise ScanError(f"There is no user {name} on this Mac.") from None
+
+
+def daemon_plist(cmd, user, home):
+    """The macOS LaunchDaemon: at every boot, as `user` (never root), with that user's home; started again after a
+    crash (not after a clean stop: --quit, or an update that starts itself again)."""
+    return plistlib.dumps({"Label": DAEMON_LABEL, "ProgramArguments": cmd, "UserName": user, "RunAtLoad": True,
+                           "KeepAlive": {"SuccessfulExit": False}, "ThrottleInterval": 30, "WorkingDirectory": str(home),
+                           "EnvironmentVariables": {"HOME": str(home)}}).decode("utf-8")
+
+
+def set_daemon(on, port):
+    """macOS --service on|off (with sudo): the LaunchDaemon DAEMON (daemon_plist). On: the person's sign-in start goes
+    (one or the other) and the server starts now."""
+    user, home = mac_user()
+    data = home / "Library" / "Caches" / "claritynet"              # vendors.default_dir() of that user
+    run(["launchctl", "bootout", f"system/{DAEMON_LABEL}"], timeout=60)   # stops a running one cleanly (SIGTERM); none: fine
+    if not on:
+        if not DAEMON.is_file():
+            return ["ClarityNet doesn't run at boot."]
+        DAEMON.unlink()
+        return ["Removed the ClarityNet server at boot.", f"Your data stays in {data}."]
+    with DAEMON.open("w", encoding="utf-8", newline="") as file:
+        file.write(daemon_plist(boot_command(data, port), user, home))
+    os.chmod(DAEMON, 0o644)
+    code, _ = run(["launchctl", "bootstrap", "system", str(DAEMON)], timeout=60)
+    if code != 0:
+        DAEMON.unlink()
+        raise ScanError("macOS didn't start it (launchctl bootstrap). Nothing changed.")
+    agent = home / "Library" / "LaunchAgents" / "com.lucidarasoft.claritynet.plist"    # startup_file() of that user
+    return [*sign_in_start_off(agent), "ClarityNet runs as a server now. It starts at every boot, before anyone signs in.",
+            f"It runs as {user}, with your data in {data}.", *after_on(port)]
+
+
+def sign_in_start_off(entry):
+    """The server at boot replaces the sign-in start: remove it, and say so (nothing when there was none)."""
+    if not entry.exists():
+        return []
+    entry.unlink()
+    return ["Turned off the start at sign-in: the server at boot replaces it."]
+
+
+def after_on(port):
+    return [f"Dashboard: {dashboard_address(port)}",
+            f"First time? Set the password at http://127.0.0.1:{port} on this computer (no setup code needed here)."]
+
+
+def boot_server():
+    """Windows or macOS: the server at boot is set up (--service on)."""
+    if SYSTEM == "Windows":
+        return run(["schtasks", "/query", "/tn", TASK], timeout=30)[0] == 0
+    return SYSTEM == "Darwin" and DAEMON.is_file()
+
+
+def boot_status():
+    """Windows and macOS --service status: (lines to print, whether the dashboard answers)."""
+    if SYSTEM == "Windows":
+        code, text = run(["schtasks", "/query", "/tn", TASK, "/xml"], timeout=30)
+        found = TASK_PORT.search(text)
+        port = int(found.group(1)) if found else DEFAULT_PORT
+        start = "Start it: restart the computer, or run schtasks /run /tn ClarityNet as administrator."
+        add = "Add it with: claritynet --service on (in a terminal opened as administrator)"
+    else:
+        try:
+            args = plistlib.loads(DAEMON.read_bytes()).get("ProgramArguments") or []
+            code = 0
+        except (OSError, ValueError, AttributeError):    # not there (plistlib.InvalidFileException is a ValueError)
+            args, code = [], 1
+        port = next((int(value) for flag, value in zip(args, args[1:]) if flag == "--port" and str(value).isdigit()), DEFAULT_PORT)
+        start = f"Start it: sudo launchctl kickstart system/{DAEMON_LABEL}"
+        add = "Add it with: sudo claritynet --service on"
+    if code != 0:
+        return [f"ClarityNet doesn't run at boot. {add}"], False
+    running = knock("127.0.0.1", port, timeout=1.0)[0] == "open"
+    lines = [f"ClarityNet server at boot: {'running' if running else 'not running'}", f"Port: {port}"]
+    if running:
+        return [*lines, f"Dashboard: {dashboard_address(port)}"], True
+    return [*lines, start], False
 
 
 def wake(mac, broadcast):

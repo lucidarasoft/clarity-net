@@ -917,6 +917,62 @@ class SignIn(Signed):
         self.assertTrue(set(words) <= set(server.words()))
 
 
+class AlertAction(Signed):
+    """#44: "It's mine" on a phone alert: /api/alert-action {"code"}, no session; each code once, for its device."""
+    TV = "aa:bb:cc:dd:ee:01"
+
+    def setUp(self):
+        super().setUp()
+        self.scanner.alerts = Alerts(self.scanner.store, server=True)
+        self.scanner.store.seen([support.found(NAS, ip="192.168.1.50"), support.found(self.TV, ip="192.168.1.60")],
+                                time.time(), "net", "192.168.1.0/24")
+        self.auth.set(GOOD)
+
+    def tap(self, code, headers=None):
+        status, _, raw = self.client.call("POST", "/api/alert-action", {"code": code}, headers=headers)
+        return status, json.loads(raw)
+
+    def test_marks_only_its_device_known_once_without_a_session(self):
+        code = self.scanner.alerts._code_for(NAS)
+        self.assertEqual(self.tap(code), (200, {"ok": True}))
+        self.assertTrue(self.scanner.store.get(NAS).get("known"))
+        self.assertFalse(self.scanner.store.get(self.TV).get("known"))         # device B is never touched
+        self.assertEqual(self.tap(code), (410, {"error": "Already done.", "field": ""}))
+        entry = self.auth.security.page()[0][0]
+        self.assertEqual((entry["event"], entry["who"], entry["what"]), ("alert_known", "", "Living-Room-TV"))
+        self.scanner.store.update(self.TV, {"known": True})                    # marked in the dashboard first: fine
+        self.assertEqual(self.tap(self.scanner.alerts._code_for(self.TV)), (200, {"ok": True}))
+
+    def test_too_old_gone_and_unreadable(self):
+        old = self.scanner.alerts._code_for(NAS)
+        with mock.patch.object(auth.time, "time", return_value=time.time() + auth.ACTION_LIFE + 1):
+            self.assertEqual(self.tap(old), (410, {"error": "This alert is too old.", "field": ""}))
+        gone = self.scanner.alerts._code_for(self.TV)
+        self.scanner.store.forget(self.TV)
+        self.assertEqual(self.tap(gone), (410, {"error": "That device is gone.", "field": ""}))
+        self.assertEqual(self.tap(gone)[0], 410)                               # used up
+        for body in ({"code": 5}, {}, {"code": ""}):
+            self.assertEqual(self.client.call("POST", "/api/alert-action", body)[0], 400, body)
+        self.assertEqual(self.client.call("POST", "/api/alert-action", {"code": "x"}, api=False)[0], 403)   # no X-ClarityNet
+        self.assertEqual(self.client.call("POST", "/api/alert-action", {"code": "x"}, headers={"Origin": "https://ntfy.sh"})[0], 403)
+
+    def test_wrong_codes_are_throttled_and_logged(self):
+        for _ in range(auth.FREE_TRIES - 1):
+            self.assertEqual(self.tap("guess")[0], 410)
+        status, _, raw = self.client.call("POST", "/api/alert-action", {"code": "guess"})
+        self.assertEqual(status, 410)                                          # the 5th starts a wait
+        status, headers, raw = self.client.call("POST", "/api/alert-action", {"code": self.scanner.alerts._code_for(NAS)})
+        self.assertEqual((status, headers["Retry-After"]), (429, str(auth.FIRST_WAIT)))
+        self.assertFalse(self.scanner.store.get(NAS).get("known"))
+        self.assertIn("action_failed", [e["event"] for e in self.auth.security.page()[0]])
+
+    def test_desktop_mode_has_no_such_route(self):
+        dashboard, port, _ = serve(Scanner(store=Store(None)))
+        self.addCleanup(dashboard.server_close)
+        self.addCleanup(dashboard.shutdown)
+        self.assertEqual(Client(port).post("/api/alert-action", {"code": "x"})[0], 404)
+
+
 class SecurityActivity(Signed):
     """#35: Settings > Security > Activity (/api/security-log), owner only, 20 at a time; what the routes log."""
 

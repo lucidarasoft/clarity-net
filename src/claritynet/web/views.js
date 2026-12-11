@@ -6,9 +6,13 @@ let view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : kee
    Read before showView() puts the view in the address. A link opened while the page is open opens it at once. */
 const deviceHash = () => { try { const m = /^#device=(.+)$/.exec(location.hash); return m ? decodeURIComponent(m[1]) : ""; } catch (err) { return ""; } };
 let linkedDevice = SNAPSHOT ? "" : deviceHash();
+/* An alert about several new devices links to /#filter=new: the list opens on New, where "Mark all known" is. */
+const newHash = () => location.hash === "#filter=new";
+if (!SNAPSHOT && newHash()) { filter = "new"; view = "devices"; }
 if (!SNAPSHOT) addEventListener("hashchange", () => {
   const key = deviceHash();
   if (key && shownAt !== null) openDevice(key); else if (key) linkedDevice = key;
+  else if (newHash()) { filter = "new"; showView("devices"); render(true); history.replaceState(null, "", location.pathname); }
 });
 
 function showView(next, focus) {

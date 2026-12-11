@@ -5,7 +5,7 @@ This guide sets up ClarityNet on a computer that stays on, so you can open the d
 laptop at home and get alerts on your phone. It takes about 10 minutes.
 
 Contents: [Pick a way](#pick-a-way) | [Docker in 3 steps](#docker-in-3-steps) |
-[Linux service](#linux-service) | [First sign-in](#first-sign-in) | [Move your data](#move-your-data) | [Phone alerts](#phone-alerts) | [Away from home](#away-from-home) |
+[Linux service](#linux-service) | [Windows or Mac at boot](#windows-or-mac-at-boot) | [First sign-in](#first-sign-in) | [Move your data](#move-your-data) | [Phone alerts](#phone-alerts) | [Away from home](#away-from-home) |
 [HTTPS](#https) | [NAS notes](#nas-notes) | [Problems and fixes](#problems-and-fixes) | [Updates](#updates) |
 [Security in short](#security-in-short)
 
@@ -15,7 +15,7 @@ Contents: [Pick a way](#pick-a-way) | [Docker in 3 steps](#docker-in-3-steps) |
 |---|---|
 | A Raspberry Pi, NAS or Linux server with Docker | [Docker](#docker-in-3-steps) (easiest) |
 | A Linux computer without Docker (Raspberry Pi OS, Debian, Ubuntu) | The [Linux service](#linux-service): one command |
-| A Windows PC or Mac that stays on | Install ClarityNet as usual, then run `claritynet --server` in a terminal. Start at boot comes in a later version |
+| A Windows PC or Mac that stays on | Install ClarityNet as usual, then [run it at boot](#windows-or-mac-at-boot): one command, or a tick in the Windows installer |
 
 Docker works on **Linux hosts only**. Docker Desktop on Windows and macOS runs containers inside a small virtual
 machine, so ClarityNet can't see your devices there. Use the normal install on those systems.
@@ -155,6 +155,56 @@ two rights: ping, and hearing the names phones give when they join.
 - **"This system doesn't use systemd"**: use [Docker](#docker-in-3-steps), or start `claritynet --server` with your
   system's own start-up tool.
 
+## Windows or Mac at boot
+
+A family PC or a Mac mini that stays on can run ClarityNet from every start, even before anyone signs in. It runs
+as you, keeps your data in your normal ClarityNet folder, and has no tray icon: open it in a browser.
+
+**Windows installer:** on the **Select Additional Tasks** page, tick **Run ClarityNet as a server all the time**.
+Windows asks for administrator approval once. The last page says whether it worked.
+
+**Windows, from a terminal:** open Terminal as administrator (right-click it, then **Run as administrator**) and run:
+
+```
+claritynet --service on
+```
+
+(The installed app: `"%LOCALAPPDATA%\Programs\ClarityNet\ClarityNet.exe" --service on`; for an install for everyone,
+`"C:\Program Files\ClarityNet\ClarityNet.exe" --service on`.) It adds a scheduled task that starts ClarityNet a minute
+after Windows starts. Windows keeps no password for it, so changing your Windows password changes nothing.
+
+**Mac:**
+
+```
+sudo claritynet --service on
+```
+
+It adds a LaunchDaemon that starts ClarityNet at every boot, as you (never as root).
+
+Then, on that computer, open `http://127.0.0.1:8765` and choose the owner password (no setup code is needed on the
+computer itself). On your phone, open the address it printed (for example `http://192.168.1.20:8765`); Settings >
+About shows it too.
+
+| Command | What it does |
+|---|---|
+| `claritynet --service status` | Is it running, on which port |
+| `claritynet --service on --port 9000` | Another port (run it again any time) |
+| `claritynet --service off` | Remove it (as administrator, or with `sudo` on a Mac). Your data stays |
+
+**Good to know**
+
+- Server and sign-in start are one or the other: `--service on` turns off **Start at sign-in**, and turning sign-in
+  start on removes the server at boot.
+- The computer must not sleep: Windows Settings > System > Power > **Never** (when plugged in); on a Mac, System
+  Settings > Energy > **Prevent automatic sleeping**.
+- Windows Firewall: the installer's rule (ticked during install) lets phones in. Running from Python (`pip`, `.pyz`)
+  instead? Allow that `python.exe` on private networks, or phones can't open the dashboard.
+- Updates: the Windows app installed **for me only** updates itself at night. An install **for everyone** needs an
+  administrator to approve each update, which nobody can do at night: Settings shows a download link instead. On a
+  Mac, the `.pyz` or `pip` copy updates itself at night.
+- The Windows task runs without your password, so it can't open shared folders on other computers. ClarityNet
+  doesn't need them.
+
 ## First sign-in
 
 ![Setting up the owner password](server-setup.png)
@@ -211,7 +261,10 @@ what it needs). With [ntfy](https://ntfy.sh), a free app:
 For a NAS, camera or printer: open the device, turn on **Important** and pick 5, 15 or 60 minutes. A place set to
 **Only important** gets just those alerts, the internet and scan problems.
 
-Tapping an alert opens that device in the dashboard. **Dashboard address for links** must be an address your phone
+Tapping an alert opens that device in the dashboard. In ntfy, an alert about one new device also has two buttons:
+**Open** shows the device, and **It's mine** marks it known without opening anything (each button works once, for
+24 hours, and Settings > Security > Activity notes it). When several devices join at once, **Open** shows all new
+devices, where **Mark as known** does them in one tap. **Dashboard address for links** must be an address your phone
 can open (at home, or over a VPN). Webhooks for Home Assistant and others: see the README,
 [Phone alerts](../README.md#phone-alerts).
 
@@ -372,6 +425,13 @@ only HTTPS now: open `https://` instead of `http://`.
 **The log says "HTTPS can't start: ..."** ClarityNet can't read the certificate or the key, or they don't belong
 together. Check both paths (in Docker, the paths inside the container) and that the key has no password.
 
+**Windows: "Windows refused schtasks /create."** Run the terminal as administrator. On a work computer, a policy may
+block tasks that run while nobody is signed in; ask the person who manages it.
+
+**Windows or Mac: `--service status` says "not running".** Restart the computer, or start it now: on Windows
+`schtasks /run /tn ClarityNet` (as administrator), on a Mac `sudo launchctl kickstart system/com.lucidarasoft.claritynet.server`.
+Another program on port 8765? Use `--service on --port 9000`.
+
 **Something else.** `docker logs claritynet` shows what happened. Open an
 [issue](https://github.com/lucidarasoft/clarity-net/issues) with the step and the message you saw.
 
@@ -401,6 +461,10 @@ that doesn't start is put back (the `.pyz`). To update now: `sudo claritynet --u
 `journalctl -u claritynet-update`.
 
 **The one file (`.pyz`) or `pip` in your own environment.** It updates itself, in the same place, at night.
+
+**Windows or Mac at boot.** The Windows app installed for one user updates itself at night and starts again. An install
+for everyone shows a download link (an update needs an administrator's approval). See
+[Windows or Mac at boot](#windows-or-mac-at-boot).
 
 **pipx in your home folder.** Settings shows the command: `pipx upgrade claritynet`, then start ClarityNet again.
 
