@@ -203,6 +203,14 @@ class Ntfy(Base):
         self.alerts.deliver(place["id"], ALERT)
         self.assertEqual((len(self.fake.got), self.alerts.results[place["id"]]["ok"]), (2, True))
 
+    def test_results_are_counted_for_metrics(self):
+        place = self.add()
+        self.alerts.deliver(place["id"], ALERT)
+        self.fake.answers = [403]
+        self.alerts.deliver(place["id"], ALERT)
+        self.alerts.deliver(place["id"], ALERT)
+        self.assertEqual(self.alerts.counts(), {("ntfy", "sent"): 1, ("ntfy", "failed"): 2})
+
     def test_403_is_not_tried_again(self):
         place = self.add()
         self.fake.answers = [403]

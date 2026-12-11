@@ -309,7 +309,8 @@ class Store:
         self._loose = {"devices": {}, "events": []}   # devices before the first scan (and a 1.0 file's set-up ones)
         self.settings, self._fresh = {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask",   # asked: "Keep watching" was answered
                                       "gone": 10, "updates": True, **UPDATE_FIELDS, "places": [], "alert_link": "",
-                                      "rules": {}, "quiet": dict(QUIET), "summary": dict(SUMMARY)}, []   # rules: the owner's choices only (RULES has the rest)
+                                      "rules": {}, "quiet": dict(QUIET), "summary": dict(SUMMARY),
+                                      "metrics": False}, []   # rules: the owner's choices only (RULES has the rest); metrics: /metrics on
         self._saved, self._dirty = float("-inf"), False   # _saved: time.monotonic() of the last write (never yet)
         self._introduced = {}                       # mac -> (name, system) heard from devices not seen yet
 
@@ -365,7 +366,7 @@ class Store:
         for name, choices, usual in (("every", INTERVALS, 0), ("keep", KEEP_DAYS, 30), ("gone", GONE_AFTER, 10)):
             if type(self.settings[name]) is not int or self.settings[name] not in choices:
                 self.settings[name] = usual
-        for name in ("notify", "asked"):
+        for name in ("notify", "asked", "metrics"):
             self.settings[name] = self.settings[name] is True
         if self.settings["new_net"] not in NEW_NET:
             self.settings["new_net"] = "ask"
@@ -749,7 +750,7 @@ class Store:
     def configure(self, changes):
         """Settings from the dashboard: background scan interval, desktop alerts, how long to keep devices,
         whether the "Keep watching" offer was answered (choosing a background scan answers it too), who the
-        internet check pings, the alerts of networks joined later (NEW_NET), automatic updates (on or off), and how
+        internet check pings, the alerts of networks joined later (NEW_NET), automatic updates and /metrics (on or off), and how
         long a device may be missing before it counts as gone (GONE_AFTER, minutes), which events send alerts
         ({"rules": {name: bool}}, RULES; the ones not sent stay as they are), quiet hours and the daily summary
         (alerts.timing). A bad internet target, rule or time raises ValueError before anything changes (quiet hours
@@ -775,6 +776,8 @@ class Store:
                 self.settings["new_net"] = changes["new_net"]
             if isinstance(changes.get("updates"), bool):
                 self.settings["updates"] = changes["updates"]
+            if isinstance(changes.get("metrics"), bool):
+                self.settings["metrics"] = changes["metrics"]
             if changes.get("gone") in GONE_AFTER and isinstance(changes.get("gone"), int):
                 self.settings["gone"] = changes["gone"]
         self.save()

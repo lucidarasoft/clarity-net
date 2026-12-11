@@ -78,6 +78,47 @@ work again (`scans_failing`, `scans_ok`).
 Wrong tokens count like wrong passwords, from that address only. Only devices on your home network get an answer
 (see `--allow-from` in the [server guide](server.md)). With HTTPS on, use `https://`.
 
+## Prometheus metrics
+
+`GET /metrics` gives counts and answer times in the Prometheus text format. It is off until you turn it on:
+
+1. Settings > **Integrations** > turn on **Prometheus metrics**. The scrape address shows under it, with Copy.
+2. Press **Make a token** and copy it (a read-only token named `Prometheus`, valid for 1 year; any token works).
+3. Add a scrape job to `prometheus.yml`:
+
+```yaml
+scrape_configs:
+  - job_name: claritynet
+    scrape_interval: 60s
+    authorization:
+      credentials: cn_...            # or credentials_file: /etc/prometheus/claritynet-token
+    static_configs:
+      - targets: ["192.168.1.20:8765"]
+    # scheme: https                  # with HTTPS on
+```
+
+With metrics off, `/metrics` answers 404; without a token (or with a wrong one) 401. A session cookie is not enough.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `claritynet_devices` | gauge | `state`: `online`, `quiet`, `away`, `new` | Devices in the list by state, as the dashboard's filters count them (new devices also count in their state) |
+| `claritynet_device_up` | gauge | `key`, `name`, `kind` | 1 when the device was in the last scan, else 0 |
+| `claritynet_device_answer_ms` | gauge | `key`, `name`, `kind` | How fast the device answered in the last scan (missing when it did not answer) |
+| `claritynet_internet_answer_ms` | gauge | | How fast the internet check answered (Settings > Internet check on) |
+| `claritynet_scan_seconds` | gauge | | How long the last scan took |
+| `claritynet_last_scan_timestamp_seconds` | gauge | | When the last scan ended (seconds since 1970) |
+| `claritynet_scans_failed_total` | counter | | Scans that failed since ClarityNet started |
+| `claritynet_alerts_sent_total` | counter | `place` (`ntfy`, `telegram`, ...), `result` (`sent`, `failed`) | Alerts handed to alert places since ClarityNet started |
+| `claritynet_build_info` | gauge | `version`, `build` | Always 1; the version that runs |
+
+Only devices you named, marked as known, watch or chose as important get their own `claritynet_device_*` series
+(this server and the router are always known), so visitors never fill Prometheus. Renaming a device starts a new
+series under the new name; `key` stays the same.
+
+**Grafana panels to start with:** a time series of `claritynet_devices{state="online"}`; a state timeline of
+`claritynet_device_up` (legend `{{name}}`); `claritynet_internet_answer_ms` as a line; and a stat panel with
+`time() - claritynet_last_scan_timestamp_seconds` (seconds since the last scan, red above 900).
+
 ## Home Assistant example
 
 A sensor with the number of devices online, in `configuration.yaml`:

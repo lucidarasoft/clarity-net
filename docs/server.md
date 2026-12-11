@@ -169,7 +169,9 @@ two rights: ping, and hearing the names phones give when they join.
 <img src="server-sign-in.png" alt="Signing in on a phone" width="300">
 
 **On the phone's home screen:** open the dashboard, then on iPhone choose Share > **Add to Home Screen**; on
-Android choose the menu (three dots) > **Add to Home screen**.
+Android choose the menu (three dots) > **Add to Home screen** (over HTTPS: **Install app**). ClarityNet then opens
+full screen with its own icon. After the first sign-in on a phone, a tip shows these steps once; **Got it** hides it
+for good on that phone. Over plain HTTP the phone makes a shortcut that works the same; there is no offline mode.
 
 Settings > Security lists every signed-in device. Sign out any you don't know.
 

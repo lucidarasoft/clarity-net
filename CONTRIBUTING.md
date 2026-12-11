@@ -18,6 +18,8 @@ The Windows installer needs two build tools, here only: `pip install "pyinstalle
 [Inno Setup 6](https://jrsoftware.org/isdl.php). The app icon is `tools/installer/icon.svg`;
 `src/claritynet/web/claritynet.ico` holds it drawn at sizes 16 to 256 (the installer, the program and the tray icon use it).
 The installer's side picture is `tools/installer/wizard.svg`; `wizard-side-*.png` and `wizard-icon-*.png` are drawn from it and the icon.
+The phone home screen icons (`src/claritynet/web/icon-*.png`, `apple-touch-icon.png`) are drawn from the app icon by
+`python tools/make_icons.py` (it uses Edge, Chrome or Chromium in headless mode; run it again when the icon changes).
 
 Every change in behaviour gets a test in the module's file in `tests/`; a bug fix gets a test that fails
 without the fix.
@@ -30,6 +32,7 @@ clarity-net/
 ├── pyproject.toml         # package details, the claritynet command
 ├── tools/build_pyz.py     # builds the one-file version
 ├── tools/version.py       # shows the version; CI writes the release version and build ID into it
+├── tools/make_icons.py    # draws the home screen icons from the app icon
 ├── tools/installer/       # the Windows installer: PyInstaller + Inno Setup script, the app icon
 ├── tests/                 # python -m unittest discover -s tests
 ├── docs/                  # pictures for the README

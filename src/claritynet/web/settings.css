@@ -202,6 +202,8 @@
 .tk-code .btn svg{width:14px;height:14px}
 .tk-how{display:block;margin-top:10px;color:var(--muted);font-size:12.5px;line-height:1.5}
 .tk-how code{font:500 12px ui-monospace,SFMono-Regular,Consolas,monospace}
+.tk-how a{color:var(--navy);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.tk-how a:hover{color:var(--ink)}
 .sl-row{min-height:46px}
 .sl-row b span{white-space:normal;overflow-wrap:anywhere}
 .sl-row .ss-ico{width:30px;height:30px;border-radius:9px}

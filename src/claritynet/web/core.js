@@ -65,6 +65,8 @@ const I = {
   code:    glyph(`<path d="M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5M13.5 5l-3 14"/>`, 18, 1.8),
   gauge:   glyph(`<path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l3.5-5"/><circle cx="12" cy="17" r="1.2" fill="currentColor" stroke="none"/>`, 15, 1.8),
   flag:    glyph(`<path d="M6 20.5V4M6 4.5h11.5l-2.3 4.25 2.3 4.25H6"/>`, 15, 1.8),
+  share:   glyph(`<path d="M12 3.5v11M8.5 7l3.5-3.5L15.5 7M9 10H7a1 1 0 0 0-1 1v8.5a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V11a1 1 0 0 0-1-1h-2"/>`, 15, 1.8),
+  dots:    glyph(`<circle cx="12" cy="5.5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="18.5" r="1.4"/>`, 15, 1.4),
   find:    glyph(`<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12l6-6"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>`, 17, 1.8),
 };
 
@@ -182,6 +184,8 @@ const TIPS = {
   reset: "Deletes every remembered device, name, group, note and all history. Settings stay.",
   backup: "A file with your networks, device names, groups and notes. Load it on another ClarityNet to keep them. Passwords and alert secrets are never in it.",
   restore: "Load a backup file, for example from your old laptop. You see what is in it first. Add to what's here: names, groups and notes fill only empty ones, and history is joined. Replace everything: the backup's list takes the place of this one.",
+  metrics: "Lets Prometheus read counts and answer times. Needs a read-only access token.",
+  homescreen: "Over plain HTTP your phone makes a shortcut. Over HTTPS it can install ClarityNet as an app.",
   restoresettings: "Also take the backup's settings: scan times, alert rules, quiet hours and the like. Alert places, passwords and sign-ins are never in a backup: set them again here.",
   keys: () => "<kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>Devices, Insights, Activity\n<kbd>/</kbd>Search\n"
     + (SNAPSHOT ? "" : "<kbd>R</kbd>Scan now\n<kbd>N</kbd>Name devices\n<kbd>F</kbd>Find a device\n<kbd>,</kbd>Settings\n") + "<kbd>Esc</kbd>Close or clear",

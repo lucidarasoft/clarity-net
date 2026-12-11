@@ -110,6 +110,7 @@ class Scanner:
         self.idle.set()
         self.failing = {"scans": [0, 0.0, False], "internet": [0, 0.0, False]}   # in a row, since, alert sent
         self.wake = threading.Event()                             # set: the schedule's next round runs now (a setting changed)
+        self.took, self.failed = None, 0                          # the last scan's seconds, failed scans since start (/metrics)
 
     def listen(self):
         """Hear the names devices give themselves as they join (not in the demo)."""
@@ -180,7 +181,7 @@ class Scanner:
     def run(self):
         """One complete scan. Never raises; problems end up in `self.error`."""
         self.scanning = True
-        found, error, alerts = None, "", []
+        found, error, alerts, began = None, "", [], time.monotonic()
         try:
             found = self._demo_scan() if self.demo else self._scan()
         except ScanError as problem:
@@ -198,6 +199,7 @@ class Scanner:
                 alerts = self._alert(fresh, self.store.important({d["mac"] or d["ip"] for d in found}, now), now)
             alerts += self._alert_health(error, found is not None, now)
             self.error, self.finished, self.progress = error, now, 1.0
+            self.took, self.failed = round(time.monotonic() - began, 3), self.failed + bool(error)
             self._done_at = time.monotonic()
             self.scans += 1
             self.scanning = False
@@ -351,6 +353,12 @@ class Scanner:
         """The dashboard address alerts link to: the owner's choice, else the first address this copy prints."""
         chosen = self.store.settings.get("alert_link")
         return chosen or ((self.addresses[0] if self.server and self.addresses else self.address) or "").rstrip("/")
+
+    def counters(self):
+        """What /metrics counts beyond the snapshot (metrics.render)."""
+        with self.lock:
+            took, failed = self.took, self.failed
+        return {"scan_seconds": took, "scans_failed": failed, "alerts": self.alerts.counts() if self.alerts else {}}
 
     def busy(self):
         """A scan or a "Find it" watch runs (an automatic update waits for it)."""

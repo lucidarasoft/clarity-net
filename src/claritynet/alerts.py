@@ -828,6 +828,7 @@ class Alerts:
             pass
         self.waiting = queue.Queue(WAITING_MOST)
         self.results = {}                         # place id -> {"ok", "at", "text"} of the last real send
+        self.sent = {}                            # (place kind, "sent" | "failed") -> alerts since start (/metrics)
         self.stop = threading.Event()             # set: a wait between tries ends at once, with no more tries
         self.lock = threading.Lock()
         self.worker = None
@@ -1093,10 +1094,18 @@ class Alerts:
                 if not problem.again or tried == len(WAITS) or self.stop.wait(WAITS[tried]):
                     return self._note(config, {"ok": False, "at": round(time.time()), "text": str(problem)})
 
+    def counts(self):
+        """Alerts handed to the places since start, by kind and result (metrics.render)."""
+        with self.lock:
+            return dict(self.sent)
+
     def _note(self, config, result):
-        """Keep a place's last result; the log says when sending to it stops or starts working again."""
+        """Keep a place's last result and count it; the log says when sending to it stops or starts working again."""
         before = self.results.get(config["id"])
         self.results[config["id"]] = result
+        with self.lock:
+            key = (config["kind"], "sent" if result["ok"] else "failed")
+            self.sent[key] = self.sent.get(key, 0) + 1
         if not result["ok"] and (before is None or before["ok"]):
             say(f"Alert to {label(config)} failed: {result['text']}", "WARN")
         elif result["ok"] and before is not None and not before["ok"]:
