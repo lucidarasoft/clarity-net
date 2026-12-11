@@ -110,6 +110,49 @@ def _stay(sessions, now, days, gap):
     return [stay for stay in sessions if stay[1] >= now - days * 86400]
 
 
+# ---- uptime of important devices: from the stays kept already, nothing more is stored ----
+
+UPTIME_OUTAGES = 50                               # outages of the last 7 days the page gets per device (newest)
+
+
+def _clip(stays, start, end):
+    """The parts of sorted [start, end] stays inside start..end."""
+    return [[max(a, start), min(b, end)] for a, b in stays if min(b, end) > max(a, start)]
+
+
+def _minus(stays, cuts):
+    """The parts of sorted stays that sorted `cuts` don't cover."""
+    left = []
+    for a, b in stays:
+        for c, d in cuts:
+            if c >= b:
+                break
+            if d > a:
+                if c > a:
+                    left.append([a, c])
+                a = max(a, d)
+        if a < b:
+            left.append([a, b])
+    return left
+
+
+def uptime(sessions, watched, first, end, grace):
+    """How much of the time ClarityNet watched the network a device was there, in the last day and the last 7 days
+    before `end` (the last scan): {"day", "week": percent, or None when not watched (no data), "outages": the times
+    it was missing while watched, newest first, "at": end}. Time not watched, or before the device was first seen
+    (`first`), is no data and does not count. A gap shorter than `grace` (the "Gone after" time) is no outage:
+    `sessions` join over shorter gaps (Store.seen)."""
+    week = _clip(watched, max(end - 7 * 86400, first or 0), end)
+    down = [gap for gap in _minus(week, sessions) if gap[1] - gap[0] >= grace]
+    shown = {"at": end, "outages": down[::-1][:UPTIME_OUTAGES]}
+    for name, days in (("day", 1), ("week", 7)):
+        start = end - days * 86400
+        seen = sum(b - a for a, b in _clip(week, start, end))
+        lost = sum(b - a for a, b in _clip(down, start, end))
+        shown[name] = round(100 * (1 - lost / seen), 1) if seen else None
+    return shown
+
+
 # ---- reading a backup: each field of a device or network is checked and tidied, or the file is refused ----
 
 def _finite(value):
@@ -920,13 +963,17 @@ class Store:
         with self.lock:
             return [key for key in keys if now - self.devices.get(key, {}).get("ports_at", 0) >= PORT_RECHECK]
 
-    def checked(self, net, key, ports, now):
-        """Remember what a port check of device `key` on network `net` found."""
+    def checked(self, net, key, ports, knocked, now):
+        """Remember what a port check of device `key` on network `net` found: `ports` open of the `knocked` ones.
+        Ports it did not knock keep what an earlier check found (a daily check keeps what "Check more ports" found).
+        Returns the device's open ports now."""
         with self.lock:
             rec = self.networks.get(net, {}).get("devices", {}).get(key)
-            if rec is not None:
-                rec.update(ports=sorted(ports), ports_at=round(now))
-                self._dirty = True
+            if rec is None:
+                return sorted(ports)
+            rec.update(ports=sorted(set(rec.get("ports", [])) - set(knocked) | set(ports)), ports_at=round(now))
+            self._dirty = True
+            return list(rec["ports"])
 
     def update(self, key, changes):
         """Apply what a person changed (the fields of CLEAN). Empty values remove the setting.

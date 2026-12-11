@@ -783,11 +783,12 @@ class Handler(BaseHTTPRequestHandler):
             self.scanner.plan_checks()            # turned on here: check this network's devices now, slowly
 
     def services(self):
-        """Check what one device offers, now (slowly, in the background): {"key"}."""
-        key = self.body().get("key")
-        if not valid_key(key):
+        """Check what one device offers, now (slowly, in the background): {"key", "deep"?: true for about 100 ports}."""
+        data = self.body()
+        key, deep = data.get("key"), data.get("deep", False)
+        if not valid_key(key) or not isinstance(deep, bool):
             raise ValueError
-        self.scanner.check_services([key])
+        self.scanner.check_services([key], deep)
 
     def password_in(self, data):
         password = data.get("password")

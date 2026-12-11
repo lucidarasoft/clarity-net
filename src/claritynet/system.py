@@ -298,7 +298,43 @@ SERVICES = {    # the well-known doors that get one knock each
     631: "Printing", 1400: "Sonos", 3389: "Remote desktop", 5900: "Screen sharing", 7000: "AirPlay",
     8009: "Chromecast", 8060: "Roku", 8080: "Web page on port 8080", 9100: "Printing", 62078: "iPhone or iPad sync",
 }
-WEB_PAGES = ((80, "http://{}/"), (443, "https://{}/"), (8080, "http://{}:8080/"))
+# "Check more ports" (only when a person asks, never in background checks): about 100 well-known TCP doors,
+# the 15 above included, knocked in port order, PORT_GAP apart like every port check.
+MORE_SERVICES = dict(sorted({
+    **SERVICES,
+    21: "File transfer (FTP)", 23: "Remote login (Telnet)", 25: "Mail sending (SMTP)", 53: "Name server (DNS)",
+    81: "Web page on port 81", 88: "Sign-in server (Kerberos)", 110: "Mail (POP3)", 111: "Remote calls (RPC)",
+    135: "Windows remote calls", 139: "Old file sharing (NetBIOS)", 143: "Mail (IMAP)", 389: "Directory (LDAP)",
+    465: "Secure mail sending", 502: "Machine control (Modbus)", 515: "Printing (LPD)", 548: "Apple file sharing",
+    587: "Mail sending", 636: "Secure directory (LDAPS)", 853: "Private name server (DNS over TLS)",
+    873: "File sync (rsync)", 990: "Secure file transfer (FTPS)", 993: "Secure mail (IMAP)", 995: "Secure mail (POP3)",
+    1080: "Proxy (SOCKS)", 1194: "VPN (OpenVPN)", 1433: "Database (SQL Server)", 1521: "Database (Oracle)",
+    1723: "VPN (PPTP)", 1883: "Smart home messages (MQTT)", 1935: "Live video (RTMP)", 2049: "File sharing (NFS)",
+    2222: "Remote login on port 2222", 2375: "Docker, without a password", 2376: "Docker", 2869: "Media sharing (UPnP)",
+    3000: "Web app on port 3000", 3001: "Web app on port 3001", 3128: "Proxy (Squid)", 3260: "Disk sharing (iSCSI)",
+    3306: "Database (MySQL)", 3478: "Calls (STUN)", 3689: "Music sharing (iTunes)", 4070: "Spotify Connect",
+    5000: "Web page on port 5000", 5001: "Secure web page on port 5001", 5060: "Phone calls (SIP)", 5222: "Chat (XMPP)",
+    5357: "Windows device discovery", 5432: "Database (PostgreSQL)", 5555: "Android debugging", 5672: "Message queue (AMQP)",
+    5800: "Screen sharing in the browser", 5985: "Windows remote control", 6000: "Remote display (X11)",
+    6379: "Database (Redis)", 6443: "Kubernetes", 6466: "Android TV remote", 6600: "Music player (MPD)",
+    6668: "Smart plug (Tuya)", 7547: "Router remote management (TR-069)", 8000: "Web page on port 8000",
+    8001: "Samsung TV control", 8002: "Samsung TV control (secure)", 8008: "Cast device", 8081: "Web page on port 8081",
+    8086: "Database (InfluxDB)", 8088: "Web page on port 8088", 8096: "Media server (Jellyfin or Emby)",
+    8123: "Home Assistant", 8291: "MikroTik router (Winbox)", 8384: "File sync (Syncthing)",
+    8443: "Secure web page on port 8443", 8554: "Video stream on port 8554", 8581: "Homebridge",
+    8728: "MikroTik router (API)", 8880: "Web page on port 8880", 8883: "Secure smart home messages (MQTT)",
+    8888: "Web page on port 8888", 9000: "Web page on port 9000", 9090: "Web page on port 9090",
+    9091: "Downloads (Transmission)", 9200: "Search database (Elasticsearch)", 9443: "Secure web page on port 9443",
+    10000: "Server admin (Webmin)", 10001: "Ubiquiti device", 11211: "Cache (Memcached)", 32400: "Media server (Plex)",
+    49152: "Device control (UPnP)", 51827: "HomeKit accessory",
+}.items()))
+# Where a found port is a web page a person can open: the first of these found is the device's "Web page".
+WEB_PAGES = ((80, "http://{}/"), (443, "https://{}/"), (8080, "http://{}:8080/"), (8443, "https://{}:8443/"),
+             (8123, "http://{}:8123/"), (5000, "http://{}:5000/"), (5001, "https://{}:5001/"), (32400, "http://{}:32400/web/"),
+             (8096, "http://{}:8096/"), (8581, "http://{}:8581/"), (8384, "http://{}:8384/"), (9443, "https://{}:9443/"),
+             (81, "http://{}:81/"), (3000, "http://{}:3000/"), (3001, "http://{}:3001/"), (5800, "http://{}:5800/"),
+             (8000, "http://{}:8000/"), (8081, "http://{}:8081/"), (8088, "http://{}:8088/"), (8880, "http://{}:8880/"),
+             (8888, "http://{}:8888/"), (9000, "http://{}:9000/"), (9090, "http://{}:9090/"), (10000, "https://{}:10000/"))
 # A scan knocks at most these two (phones and web pages answer them) and only on devices that ignore ping:
 # a burst of knocks on many ports looks like an attack to security software on the device.
 QUICK_PORTS = (62078, 80)

@@ -193,7 +193,7 @@ class Pipeline(unittest.TestCase):
             return fake_knock(ip, port, 2)
         sweep.checking[key] = [0, len(scanner.SERVICES)]
         with mock.patch.object(scanner, "knock", knock), no_sleep() as slept:
-            sweep._check_one(net, key, NAS)
+            sweep._check_one(net, key, NAS, tuple(scanner.SERVICES))
         self.assertEqual(knocked, list(scanner.SERVICES))
         self.assertEqual([c.args for c in slept.call_args_list], [(scanner.PORT_GAP,)] * (len(scanner.SERVICES) - 1))
         self.assertEqual(sweep.checking, {})
@@ -202,11 +202,69 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(([s["port"] for s in shown["services"]], shown["checking"], bool(shown["checked"])), ([80, 443], None, True))
         self.assertEqual(self.rescan(sweep)[NAS]["ports"], [80, 443])       # later scans keep what the check found
 
+    def test_check_more_ports_knocks_about_100_one_at_a_time_and_keeps_them(self):
+        sweep, _ = self.scan()
+        net, key, knocked = sweep.network["id"], "00:11:32:d4:90:6a", []
+        self.assertTrue(90 <= len(scanner.MORE_SERVICES) <= 110)
+        self.assertEqual(list(scanner.MORE_SERVICES), sorted(scanner.MORE_SERVICES))
+        self.assertLessEqual(scanner.SERVICES.items(), scanner.MORE_SERVICES.items())      # today's 15, same labels
+
+        def knock(ip, port, timeout):
+            knocked.append(port)
+            return ("open", 1.0) if port in (443, 8123) else ("closed", 0.5)
+        with mock.patch.object(scanner.threading, "Thread") as thread:
+            sweep.check_services([key], deep=True)
+        self.assertEqual(sweep.checking[key], [0, len(scanner.MORE_SERVICES)])
+        ports = thread.call_args.kwargs["args"][2]
+        self.assertEqual(ports, tuple(scanner.MORE_SERVICES))
+        with mock.patch.object(scanner, "knock", knock), no_sleep() as slept:
+            sweep._check_one(net, key, NAS, ports)
+        self.assertEqual(knocked, list(scanner.MORE_SERVICES))
+        self.assertEqual([c.args for c in slept.call_args_list], [(scanner.PORT_GAP,)] * (len(scanner.MORE_SERVICES) - 1))
+        shown = next(d for d in sweep.snapshot()["devices"] if d["ip"] == NAS)
+        self.assertEqual(shown["services"], [{"label": "Secure web page", "port": 443, "url": f"https://{NAS}/"},
+                                             {"label": "Home Assistant", "port": 8123, "url": f"http://{NAS}:8123/"}])
+        self.assertEqual(shown["web"], f"https://{NAS}/")
+        sweep.checking[key] = [0, len(scanner.SERVICES)]
+        with mock.patch.object(scanner, "knock", fake_knock), no_sleep():
+            sweep._check_one(net, key, NAS, tuple(scanner.SERVICES))           # the daily check: only its 15 change
+        self.assertEqual(sweep.store.get(key)["ports"], [443, 8123])
+
+    def test_a_check_ends_early_when_the_device_leaves_and_keeps_what_it_found(self):
+        sweep, _ = self.scan()
+        net, key = sweep.network["id"], "00:11:32:d4:90:6a"
+        sweep.checking[key] = [0, len(scanner.MORE_SERVICES)]
+
+        def knock(ip, port, timeout):
+            if port == 80:                                                    # the next scan no longer finds it
+                sweep.devices = [d for d in sweep.devices if d["ip"] != NAS]
+            return ("open", 1.0) if port in (22, 80) else (None, None)
+        with mock.patch.object(scanner, "knock", knock), no_sleep():
+            sweep._check_one(net, key, NAS, tuple(scanner.MORE_SERVICES))
+        self.assertEqual(sweep.store.get(key)["ports"], [22, 80])
+        self.assertEqual(sweep.checking, {})
+
+    def test_only_important_devices_carry_uptime(self):
+        sweep, _ = self.scan()
+        sweep.store.update("00:11:32:d4:90:6a", {"important": 15})
+        shown = {d["ip"]: d for d in sweep.snapshot()["devices"]}
+        self.assertEqual(set(shown[NAS]["uptime"]), {"at", "day", "week", "outages"})
+        self.assertNotIn("uptime", shown[PHONE])
+        first = sweep.snapshot()
+        self.assertEqual(first, sweep.snapshot())                           # the same until the next scan: polls stay 204
+
+    def test_background_checks_never_check_more_ports(self):
+        sweep, _ = self.scan()
+        with mock.patch.object(scanner.threading, "Thread") as thread:
+            sweep.plan_checks()
+        self.assertEqual(thread.call_args.kwargs["args"][2], tuple(scanner.SERVICES))
+        self.assertTrue(all(of == len(scanner.SERVICES) for _, of in sweep.checking.values()))
+
     def test_checks_run_on_their_own_only_where_port_checks_are_on_and_due(self):
         sweep, _ = self.scan()
         net = sweep.network["id"]
         self.assertTrue(sweep.store.port_checks(net))                       # the first network: on
-        sweep.store.checked(net, "00:11:32:d4:90:6a", [80], time.time())    # checked just now: not due
+        sweep.store.checked(net, "00:11:32:d4:90:6a", [80], [80], time.time())   # checked just now: not due
         with mock.patch.object(sweep, "check_services") as check:
             sweep.plan_checks()
         due = check.call_args.args[0]

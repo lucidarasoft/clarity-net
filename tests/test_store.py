@@ -13,7 +13,7 @@ from unittest import mock
 import support
 from claritynet import alerts, store as store_mod
 from claritynet.devices import away_device, describe
-from claritynet.store import EVENTS, HISTORY, Store, internet_target
+from claritynet.store import EVENTS, HISTORY, Store, internet_target, uptime
 from claritynet.system import ScanError
 from support import DAY, NET, found
 
@@ -160,12 +160,20 @@ class Scans(unittest.TestCase):
         store.set_networks(["cafe"], {"ports": True})
         self.assertTrue(store.port_checks("cafe"))
         self.assertEqual(store.due([A], T + 60), [A])                         # never checked
-        store.checked("cafe", A, [443, 80], T + 60)
+        self.assertEqual(store.checked("cafe", A, [443, 80], [80, 443, 22], T + 60), [80, 443])
         self.assertEqual((store.get(A)["ports"], store.get(A)["ports_at"]), ([80, 443], T + 60))
         self.assertEqual(store.due([A], T + 3600), [])                        # checked an hour ago
         self.assertEqual(store.due([A], T + 60 + 86400), [A])                 # a day later: again
         self.assertNotIn("ports", store.networks["home"]["devices"][A])       # each network keeps its own
-        store.checked("nowhere", A, [80], T)                                  # a network forgotten meanwhile: nothing breaks
+        self.assertEqual(store.checked("nowhere", A, [80], [80], T), [80])    # a network forgotten meanwhile: nothing breaks
+
+    def test_a_check_changes_only_the_ports_it_knocked(self):
+        store = Store(None)
+        store.seen([found(A)], T, "home", NET)
+        store.checked("home", A, [80, 8123], [22, 80, 443, 8123], T)          # "Check more ports" found 8123
+        self.assertEqual(store.checked("home", A, [443], [22, 80, 443], T + 86400), [443, 8123])   # the daily check keeps it
+        self.assertEqual(store.get(A)["ports_at"], T + 86400)
+        self.assertEqual(store.checked("home", A, [], [22, 80, 443, 8123], T + 90000), [])
 
     def test_new_networks_ask_alert_or_stay_quiet(self):
         store = Store(None)
@@ -374,6 +382,53 @@ class Important(unittest.TestCase):
         self.scan(T + 900, A)
         self.scan(T + 2400, A, B)
         self.assertEqual([e for e in self.store.events if e[2] in ("offline", "online")], [[T, B, "offline"], [T + 2400, B, "online"]])
+
+
+class Uptime(unittest.TestCase):
+    """uptime(): from a device's stays and its network's watched stays, nothing else (H = one hour)."""
+    H = 3600
+
+    def test_always_there_is_100_and_no_outages(self):
+        end = T + 10 * DAY
+        self.assertEqual(uptime([[end - 9 * DAY, end]], [[end - 9 * DAY, end]], 0, end, GONE),
+                         {"at": end, "day": 100.0, "week": 100.0, "outages": []})
+
+    def test_outages_count_only_while_watched_newest_first(self):
+        H, end = self.H, T + 10 * DAY
+        watched = [[end - 8 * DAY, end - 2 * DAY], [end - DAY, end]]        # ClarityNet was off for a day
+        stays = [[end - 8 * DAY, end - 3 * DAY], [end - 3 * DAY + H, end - 6 * H], [end - 5 * H, end]]
+        got = uptime(stays, watched, 0, end, GONE)
+        self.assertEqual(got["outages"], [[end - 6 * H, end - 5 * H], [end - 3 * DAY, end - 3 * DAY + H]])
+        self.assertEqual(got["day"], round(100 * (1 - 1 / 24), 1))
+        self.assertEqual(got["week"], round(100 * (1 - 2 / (6 * 24)), 1))   # 2 hours lost in 6 watched days (1 off)
+
+    def test_the_window_edge_cuts_an_outage_and_no_data_is_none(self):
+        H, end = self.H, T + 10 * DAY
+        watched = [[end - 9 * DAY, end]]
+        stays = [[end - 9 * DAY, end - 7 * DAY - H], [end - 7 * DAY + H, end]]   # away across the 7-day edge
+        got = uptime(stays, watched, 0, end, GONE)
+        self.assertEqual(got["outages"], [[end - 7 * DAY, end - 7 * DAY + H]])
+        self.assertEqual(got["day"], 100.0)
+        self.assertEqual(uptime(stays, [[end - 9 * DAY, end - 2 * DAY]], 0, end, GONE)["day"], None)   # not watched: no data
+        self.assertEqual(uptime(stays, [], 0, end, GONE), {"at": end, "day": None, "week": None, "outages": []})
+
+    def test_short_gaps_and_time_before_first_seen_are_not_outages(self):
+        H, end = self.H, T + 10 * DAY
+        watched = [[end - 9 * DAY, end]]
+        missing_now = uptime([[end - 2 * H, end - 300]], watched, end - 2 * H, end, GONE)   # gone 5 min: under "Gone after"
+        self.assertEqual((missing_now["outages"], missing_now["day"], missing_now["week"]), ([], 100.0, 100.0))
+        still_out = uptime([[end - 2 * H, end - H]], watched, end - 2 * H, end, GONE)
+        self.assertEqual((still_out["outages"], still_out["day"]), ([[end - H, end]], 50.0))
+
+    def test_from_the_stays_a_store_keeps_and_the_file_gains_nothing(self):
+        store = Store(None)
+        for minute in range(0, 60, 5):
+            store.seen([found(A), found(B)] if minute < 30 or minute > 50 else [found(B)], T + minute * 60, "home", NET)
+        before = json.dumps(store.devices[A], sort_keys=True)
+        store.update(A, {"important": 15})
+        shown = store_mod.uptime(store.devices[A]["sessions"], store.watched("home"), store.devices[A]["first_seen"], T + 55 * 60, store.grace())
+        self.assertEqual(shown["outages"], [[T + 25 * 60, T + 55 * 60]])
+        self.assertEqual(json.dumps({k: v for k, v in store.devices[A].items() if k != "important"}, sort_keys=True), before)
 
 
 class Calm(unittest.TestCase):

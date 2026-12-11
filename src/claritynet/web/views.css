@@ -41,13 +41,16 @@
 .ins-watched:empty{display:none}
 .ins-new{display:block;margin-top:12px}
 .ins-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px}
-.ins-day{grid-column:span 8}.ins-week{grid-column:span 4}.ins-top{grid-column:span 7}.ins-mix{grid-column:span 5}
+.ins-day{grid-column:span 8}.ins-week{grid-column:span 4}.ins-top{grid-column:span 7}.ins-mix{grid-column:span 5}.ins-up{grid-column:1/-1}
+.up-list .ubar{margin-top:0;height:7px}
+.up-list em{min-width:58px;text-align:right}
+.anim .ubar{animation:reveal 1.1s var(--ease) .35s backwards}
 .bars .hbar b{transition:height .8s var(--ease)}
 .hbar small:empty{display:none}
-.top .tn i::after{transition:width .8s var(--ease)}
+.top .tn>i::after{transition:width .8s var(--ease)}
 .anim .card{animation:rise .6s var(--ease) backwards;animation-delay:calc(var(--i,0)*80ms)}
 .anim .hbar b{animation:grow-y .9s var(--ease) backwards;animation-delay:calc(var(--i)*22ms + .2s)}
-.anim .top .tn i::after{animation:grow 1s var(--ease) backwards;animation-delay:calc(var(--i)*90ms + .35s)}
+.anim .top .tn>i::after{animation:grow 1s var(--ease) backwards;animation-delay:calc(var(--i)*90ms + .35s)}
 
 /* ---------- activity view ---------- */
 .tools.act-tools{position:static}
@@ -104,7 +107,7 @@
 .view.enter .events li{animation:rise .45s var(--ease) backwards;animation-delay:calc(var(--i)*30ms + .1s)}
 
 @media (max-width:900px){
-  .ins-day,.ins-week,.ins-top,.ins-mix{grid-column:1/-1}
+  .ins-day,.ins-week,.ins-top,.ins-mix,.ins-up{grid-column:1/-1}
 }
 @media (max-width:760px){
   .views-mini{display:none}
