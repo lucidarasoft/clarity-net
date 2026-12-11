@@ -88,7 +88,7 @@ class Scanner:
 
     def __init__(self, subnet=None, demo=False, on_done=None, store=None, updater=None, server=False, env=(), alerts=None, mqtt=None):
         self.subnet, self.demo, self.on_done, self.updater = subnet, demo, on_done, updater
-        self.alerts = alerts                                      # the alert places (alerts.Alerts), or None (--save, tests)
+        self.alerts = alerts                                      # the alert channels (alerts.Alerts), or None (--save, tests)
         self.mqtt = mqtt                                          # Home Assistant presence (mqtt.Mqtt, server mode), or None
         self.server, self.address = server, ""                    # server mode (--server), and its address on this computer
         self.addresses = []                                       # server mode: where other devices open it (DashboardServer.urls)
@@ -347,7 +347,7 @@ class Scanner:
 
     def new_version(self, latest):
         """The updater found a new version (once each): an alert when the "update" rule is on, and always for a
-        security fix. To the alert places only (the updater gives the desktop its own notice)."""
+        security fix. To the alert channels only (the updater gives the desktop its own notice)."""
         critical = latest["level"] == "critical"
         if self.demo or not (critical or self.store.rule("update", self.server)) or not self.alerts:
             return
@@ -448,7 +448,7 @@ class Scanner:
                 "kinds": list(KIND_NAMES), "devices": devices, "events": store.recent() if viewing == here else [],
                 "networks": store.networks_list(), "viewing": viewing, "watched": watched,
                 "settings": {k: v for k, v in store.settings.items() if k not in OWN_STATE}, "platform": SYSTEM,
-                "alerts": {"places": self.alerts.state() if self.alerts else [], "link": store.settings["alert_link"],
+                "alerts": {"channels": self.alerts.state() if self.alerts else [], "link": store.settings["alert_link"],
                            "auto": "" if store.settings["alert_link"] else self.link_base(), "rules": store.rules(self.server)},
                 "startup": None if self.demo or self.server else startup_enabled(), "data": store.facts(),
                 "version": self.updater.shown_version if self.updater else __version__,

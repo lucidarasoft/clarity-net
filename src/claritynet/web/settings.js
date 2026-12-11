@@ -1,7 +1,7 @@
 /* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
 /* ---------- settings panel (the gear): a short list of categories, each one a page; every form is a page of its own ----------
    Narrow (under 1100 px): one page at a time, pushed in from the right. Wide: the list is a rail on the left and the
-   page sits beside it. setStack holds the pages that are open, the list first: ["", "alerts", "alerts/place"]. Each
+   page sits beside it. setStack holds the pages that are open, the list first: ["", "alerts", "alerts/channel"]. Each
    level is one history entry ({settings: stack, depth}), so Back (the button, Escape, the browser, a phone's gesture)
    goes up one level; popstate shows exactly the state it gets, so a resize or a reload never leaves Back out of step.
    Family view and saved reports have one short flat page (flat), with no list. */
@@ -35,9 +35,9 @@ const catTitle = key => key === "about" && !S.update ? "About" : CATS.find(([k])
 /* The pages under a category. `form`: drawn once on entry, never by a poll, and asks before what was typed is lost.
    `ok`: the page still has what it shows (else Settings goes to its parent). */
 const SUBS = {
-  "alerts/add": {title: () => "Add a place"},
-  "alerts/place": {title: () => placeForm.id ? "Edit place" : "Add " + PLACE_KINDS[placeForm.kind].name, form: true,
-                   ok: () => !!placeForm && (!placeForm.id || !!placeOf(placeForm.id))},
+  "alerts/add": {title: () => "Add a channel"},
+  "alerts/channel": {title: () => channelForm.id ? "Edit channel" : "Add " + CHANNEL_KINDS[channelForm.kind].name, form: true,
+                   ok: () => !!channelForm && (!channelForm.id || !!channelOf(channelForm.id))},
   "family/password": {title: () => famMade ? "Share with family" : famForm === "on" ? "Turn on family view" : "New family password", form: true, ok: () => !!(famForm || famMade)},
   "security/password": {title: () => noPassword() ? "Set password" : "Change password", form: true, ok: () => pwOpen},
   "security/two-step": {title: () => "Two-step verification", form: true, ok: () => !!(twoSetup || twoCodes || twoOff || twoAsk)},
@@ -187,7 +187,7 @@ function leaveGone(next) {
 /* A form page closes: what was typed or shown in it is gone (the page draws it again from nothing next time). */
 function leavePage(path) {
   if (isForm(path)) formDirty = false;
-  if (path === "alerts/place") placeForm = null;
+  if (path === "alerts/channel") channelForm = null;
   else if (path === "family/password") famForm = famMade = "";
   else if (path === "security/password") pwOpen = false;
   else if (path === "security/two-step") { twoSetup = twoCodes = null; twoOff = twoAsk = false; }
@@ -338,7 +338,7 @@ function fillForm(layer, path) {
   layer.innerHTML = `<div class="pg-in">${FORMS[path]()}</div>`;
   if ($("pw-new")) authLength($("pw-new"));
   if ($("fv-pass")) authLength($("fv-pass"));
-  if (path === "alerts/place") placeSubscribe();
+  if (path === "alerts/channel") channelSubscribe();
 }
 /* A form page moves on a step (QR code, then recovery codes; form, then the new token): drawn again, focus on `to`. */
 function redrawForm(to) {
@@ -385,12 +385,12 @@ const THEME_NAME = {auto: "Auto theme", light: "Light theme", dark: "Dark theme"
 const dataSize = bytes => !bytes ? "" : bytes < 1048576 ? Math.max(1, Math.round(bytes / 1024)) + " KB" : (bytes / 1048576).toFixed(1) + " MB";
 const count = (n, one, many) => `${n} ${plural(n, one, many)}`;
 function rootSummary(key) {
-  const c = cfg(), nets = S.networks || [], places = (S.alerts || {}).places || [];
+  const c = cfg(), nets = S.networks || [], channels = (S.alerts || {}).channels || [];
   if (key === "general") return S.server ? ((S.addresses || [])[0] || "").replace(/^https?:\/\//, "").replace(/\/+$/, "") || "Running as a server"
     : [THEME_NAME[theme] || "Auto theme", S.startup ? "Starts at sign-in" : ""].filter(Boolean).join(" · ");
   if (key === "scanning") return [c.every ? `Every ${c.every / 60} min` : "Background scan off", c.internet ? "Internet check on" : "Internet check off"].join(" · ");
   if (key === "alerts") {
-    const q = quietOf(c), where = places.length ? count(places.length, "place", "places") : c.notify && !S.server ? "This computer" : "";
+    const q = quietOf(c), where = channels.length ? count(channels.length, "channel", "channels") : c.notify && !S.server ? "This computer" : "";
     return !where ? "Not set up" : where + (q.on ? ` · Quiet ${hm(q.from)} to ${hm(q.to)}` : "");
   }
   if (key === "networks") return count(nets.length, "network", "networks") + (hasBells() ? ` · ${nets.filter(n => n.alerts).length} with alerts` : "");
@@ -405,7 +405,7 @@ function rootSummary(key) {
 /* A chip says what needs a look, in words (never a colour alone). */
 function rootChip(key) {
   const t = S.two_step || {}, u = upd(), m = S.mqtt;
-  const failed = key === "alerts" ? ((S.alerts || {}).places || []).filter(p => p.last && !p.last.ok).length : 0;
+  const failed = key === "alerts" ? ((S.alerts || {}).channels || []).filter(p => p.last && !p.last.ok).length : 0;
   if (failed) return `<em class="sr-chip bad">${failed} failed</em>`;
   if (key === "security" && t.on && t.left <= 2) return `<em class="sr-chip warn">${count(t.left, "code", "codes")} left</em>`;
   if (key === "apps" && m && m.on && (m.status || {}).state === "error") return `<em class="sr-chip bad">Error</em>`;
@@ -483,7 +483,7 @@ const PAGES = {
 };
 /* Form pages, drawn once each time they open. */
 const FORMS = {
-  "alerts/place": () => placeFormHTML(placeForm.id ? placeOf(placeForm.id) : null),
+  "alerts/channel": () => channelFormHTML(channelForm.id ? channelOf(channelForm.id) : null),
   "family/password": () => famMade ? familyShareHTML() : familyFormHTML(),
   "security/password": () => passwordForm(),
   "security/two-step": () => twoStepPage(),
@@ -638,7 +638,7 @@ function backupAction(button) {
 /* ---------- events (one listener each, on the whole drawer) ---------- */
 $("settings").addEventListener("submit", event => {
   const id = event.target.id;
-  const send = {"pw-form": savePassword, "pl-form": savePlace, "mq-form": saveMqtt, "tk-form": makeToken, "fv-form": saveFamily, "ts-form": confirmTwoStep, "ts-off": turnOffTwoStep,
+  const send = {"pw-form": savePassword, "pl-form": saveChannel, "mq-form": saveMqtt, "tk-form": makeToken, "fv-form": saveFamily, "ts-form": confirmTwoStep, "ts-off": turnOffTwoStep,
                 "ts-ask": form => beginTwoStep(form.querySelector(".ts-go")), "mx-ask": form => makeMetricsToken(form.querySelector(".mx-go"))}[id];
   if (!send) return;
   event.preventDefault();
@@ -649,7 +649,7 @@ $("settings").addEventListener("input", event => {
   if (isForm(curPath()) && event.target.closest("form")) formDirty = true;
   if (id.startsWith("pl-") && id !== "pl-link") {
     authSay(event.target, "");
-    if (id === "pl-server" || id === "pl-topic") placeSubscribe();
+    if (id === "pl-server" || id === "pl-topic") channelSubscribe();
     if ($("pl-said")) { $("pl-said").className = "pl-said"; $("pl-said").textContent = ""; }   // a result says nothing about the new values
     return;
   }
@@ -730,7 +730,7 @@ $("settings").addEventListener("click", event => {
     const seg = prio.parentElement, before = (seg.querySelector('[aria-pressed="true"]') || {dataset: {}}).dataset.pick;
     seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b === prio)));
     if (isForm(curPath())) formDirty = true;
-    if (seg.dataset.field === "security" && before !== prio.dataset.pick) placeSecurity(before, prio.dataset.pick);
+    if (seg.dataset.field === "security" && before !== prio.dataset.pick) channelSecurity(before, prio.dataset.pick);
     if (seg.dataset.field === "tls" && before !== prio.dataset.pick) mqttTls(before, prio.dataset.pick);
     if (seg.dataset.field === "restore") $("bk-hint").textContent = RESTORE_HINT[prio.dataset.pick];
     return;
@@ -748,7 +748,7 @@ $("settings").addEventListener("click", event => {
   const bk = event.target.closest("[data-bk]");
   if (bk) return backupAction(bk);
   const pl = event.target.closest("[data-pl]");
-  if (pl) return placeAction(pl);
+  if (pl) return channelAction(pl);
   const sec = event.target.closest("[data-sec]"), end = event.target.closest("[data-end]");
   if (sec) return securityAction(sec);
   if (end) return endSession(end);

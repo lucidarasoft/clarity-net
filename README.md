@@ -132,7 +132,7 @@ sites. ClarityNet aims to be the easiest to start on any computer, and calm to l
 ## Privacy and security
 
 Your device list stays on your computer or server. ClarityNet asks GitHub once a day for a signed update (no names,
-no ID; `--no-update-check` stops it), and sends alerts only to the places you add.
+no ID; `--no-update-check` stops it), and sends alerts only to the channels you add.
 To report a security problem privately, see [SECURITY.md](https://github.com/lucidarasoft/clarity-net/blob/main/SECURITY.md).
 
 ## Contributing

@@ -194,7 +194,7 @@
 .nets-bulk{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
 .nets-bulk h3{margin:0 0 4px;color:var(--muted);font:600 11px/1.2 var(--sans);letter-spacing:.09em;text-transform:uppercase}
 .nets-bulk .set-row b{font-weight:500}
-/* Settings > Alerts: where alerts go, one row each, and the inline form to add, edit and test a place */
+/* Settings > Alerts: where alerts go, one row each, and the inline form to add, edit and test a channel */
 .pl-list{margin:0;padding:0;list-style:none}
 .pl-row{display:flex;align-items:center;gap:12px;min-height:52px;padding:7px 0;border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
 .pl-row>div{flex:1;min-width:0}
@@ -220,6 +220,7 @@
 .pl-head{display:flex;align-items:center;gap:10px;padding-top:12px;min-width:0;font-size:14.5px}
 .pl-head b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 .pl-form .a-label{margin-top:12px;font-size:13.5px}
+.a-opt{margin-left:5px;color:var(--muted);font-weight:400}
 .pl-form .a-field input{height:42px;background:var(--panel)}
 .pl-form .a-show{top:5px}
 .a-field input.pl-plain{padding-right:14px}
@@ -233,7 +234,7 @@
 .pl-warn{display:flex;align-items:flex-start;gap:6px;margin:8px 0 0;font-size:13px;line-height:1.4;animation:rise .25s var(--ease)}
 .pl-warn[hidden]{display:none}
 .pl-warn svg{flex:none;width:16px;height:16px;margin-top:1px;color:var(--star-a)}
-/* "Tell me when": one compact switch row per event, under the places */
+/* "Tell me when": one compact switch row per event, under the channels */
 .rl-head{border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
 .rl-list{margin:-4px 0 4px;padding:0;list-style:none}
 .rl-row{display:flex;align-items:center;gap:12px;min-height:42px;padding:3px 0 3px 2px}

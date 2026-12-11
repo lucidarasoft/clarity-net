@@ -33,7 +33,7 @@ def state_of(device):
 
 def render(snapshot, counters):
     """The text Prometheus reads. `snapshot`: Scanner.snapshot() of the network scanned now. `counters`:
-    {"scan_seconds": the last scan's time or None, "scans_failed": failed scans since start, "alerts": {(place kind,
+    {"scan_seconds": the last scan's time or None, "scans_failed": failed scans since start, "alerts": {(channel kind,
     "sent" | "failed"): count}} (Scanner.counters)."""
     out = []
 
@@ -62,8 +62,8 @@ def render(snapshot, counters):
            [({}, snapshot.get("finished"))])
     metric("claritynet_scans_failed_total", "counter", "Scans that failed since ClarityNet started.",
            [({}, counters.get("scans_failed", 0))])
-    metric("claritynet_alerts_sent_total", "counter", "Alerts handed to each kind of alert place since ClarityNet started, by result.",
-           [({"place": place, "result": result}, count) for (place, result), count in sorted(counters.get("alerts", {}).items())])
+    metric("claritynet_alerts_sent_total", "counter", "Alerts handed to each kind of alert channel since ClarityNet started, by result.",
+           [({"channel": channel, "result": result}, count) for (channel, result), count in sorted(counters.get("alerts", {}).items())])
     metric("claritynet_build_info", "gauge", "The ClarityNet version and build that runs (always 1).",
            [({"version": snapshot.get("version", ""), "build": snapshot.get("build", "")}, 1)])
     return "\n".join(out) + "\n"

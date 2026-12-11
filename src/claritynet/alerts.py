@@ -1,11 +1,11 @@
 # ClarityNet by LucidaraSoft (https://lucidarasoft.com)
 # Author: Oshan Pitigala
 # SPDX-License-Identifier: Apache-2.0
-"""Alerts sent to places the owner adds: phone apps (ntfy, Pushover, Gotify, Telegram), chats (Discord, Slack,
+"""Alerts sent to channels the owner adds: phone apps (ntfy, Pushover, Gotify, Telegram), chats (Discord, Slack,
 Microsoft Teams), email and webhooks. These are the only requests ClarityNet sends on its own. One worker thread sends
 them, so scans and the page never wait. Tokens, passwords and webhook addresses live in secrets.json (only this user
-may read it), never in the page. Each place class only formats and posts one alert; sending, tries and the test button
-are shared. When alerts go out is planned by plan(): one message per scan, at most HOUR_MOST an hour per place, quiet
+may read it), never in the page. Each channel class only formats and posts one alert; sending, tries and the test button
+are shared. When alerts go out is planned by plan(): one message per scan, at most HOUR_MOST an hour per channel, quiet
 hours and a daily summary."""
 
 import hashlib
@@ -35,12 +35,12 @@ from .log import log, plain, say
 from .system import ScanError
 
 KINDS = ("ntfy", "pushover", "gotify", "telegram", "discord", "slack", "teams", "email", "webhook")
-MOST_PLACES = 10                                  # alert places at most
+MOST_CHANNELS = 10                                  # alert channels at most
 TIMEOUT = 10                                      # seconds one try may take
 WAITS = (2, 8)                                    # seconds before the 2nd and 3rd try (network errors and 5xx only)
 TEST_WAIT = 11                                    # "Send a test" answers within this, whatever the network does
-WAITING_MOST = 200                                # alerts waiting to be sent at most (a place down for long)
-HOUR_MOST = 10                                    # messages per place in one local clock hour (summaries don't count)
+WAITING_MOST = 200                                # alerts waiting to be sent at most (a channel down for long)
+HOUR_MOST = 10                                    # messages per channel in one local clock hour (summaries don't count)
 HELD_MOST = 200                                   # alerts kept for the end of quiet hours at most (the rest are counted)
 LATE_MOST = 3 * 3600                              # a daily summary missed while ClarityNet was off is sent up to this late
 MESSAGE_MOST = 4000                               # bytes of text in one message at most (ntfy takes 4 KB)
@@ -48,16 +48,16 @@ HELD_BACK = "More alerts held back. Open the dashboard to see them."
 QUIET = {"on": False, "from": "23:00", "to": "07:00", "new_break": False}   # quiet hours (local clock times)
 SUMMARY = {"on": False, "at": "08:00", "since": 0}                          # daily summary; since: when it was set
 CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")                      # a time of day, "07:30"
-DESKTOP = {"id": "desktop", "kind": "desktop", "send": "all"}               # this computer's desktop notices, as a place
+DESKTOP = {"id": "desktop", "kind": "desktop", "send": "all"}               # this computer's desktop notices, as a channel
 NTFY = "https://ntfy.sh"
 TELEGRAM = "https://api.telegram.org"
 PUSHOVER = "https://api.pushover.net"
 SECRET_FIELDS = {"ntfy": ("token",), "webhook": ("url", "secret"), "gotify": ("token",), "discord": ("url",), "slack": ("url",),
                  "teams": ("url",), "telegram": ("token",), "pushover": ("user", "token"), "email": ("password",)}
-HOOKS = ("webhook", "discord", "slack", "teams")  # places known only by a secret address (shown as its site)
+HOOKS = ("webhook", "discord", "slack", "teams")  # channels known only by a secret address (shown as its site)
 PRIORITIES = {"ntfy": (3, (1, 2, 3, 4, 5)),       # kind -> (usual priority, the ones the page offers)
               "gotify": (5, (2, 5, 8)), "pushover": (0, (-1, 0, 1))}
-SENDS = ("all", "important")                      # a place gets every alert, or only the important ones (offline, internet, scans)
+SENDS = ("all", "important")                      # a channel gets every alert, or only the important ones (offline, internet, scans)
 SECURITY = {"starttls": 587, "ssl": 465, "none": 25}   # email security -> its usual port
 MASK = "•" * 4                               # "••••" before the last 4 characters of a secret
 TOPIC = re.compile(r"[-_A-Za-z0-9]{1,64}")        # what ntfy accepts as a topic
@@ -307,7 +307,7 @@ def level_of(alerts):
 
 
 def one(alerts, link):
-    """One message for one place about the alerts of one scan: the alert itself, new devices together, or a group."""
+    """One message for one channel about the alerts of one scan: the alert itself, new devices together, or a group."""
     if len(alerts) == 1:
         return alerts[0]
     level, at = level_of(alerts), max(alert["time"] for alert in alerts)
@@ -367,12 +367,12 @@ def daily_lines(day):
     return lines
 
 
-def summary(place, held, more, sent, day, now, link):
-    """The message that ends quiet hours for one place (the held alerts it takes, and how many were sent meanwhile),
-    with the daily summary in it when `day` is given (to "All alerts" places only); or the daily summary alone. None:
-    nothing to tell this place."""
-    everything = place.get("send", "all") == "all"
-    part = [alert for alert in held if takes(place, alert)]
+def summary(channel, held, more, sent, day, now, link):
+    """The message that ends quiet hours for one channel (the held alerts it takes, and how many were sent meanwhile),
+    with the daily summary in it when `day` is given (to "All alerts" channels only); or the daily summary alone. None:
+    nothing to tell this channel."""
+    everything = channel.get("send", "all") == "all"
+    part = [alert for alert in held if takes(channel, alert)]
     more = more if everything else 0
     daily = daily_lines(day) if day is not None and everything else []
     count = len(part) + more
@@ -397,7 +397,7 @@ def summary(place, held, more, sent, day, now, link):
 
 
 def _count(hours, pid, hour):
-    """One more message to place `pid` in this hour: "send", "notice" (the first one over the limit) or "" (no more)."""
+    """One more message to channel `pid` in this hour: "send", "notice" (the first one over the limit) or "" (no more)."""
     count = hours.setdefault(pid, [hour, 0, False])
     if count[1] < HOUR_MOST:
         count[1] += 1
@@ -413,24 +413,24 @@ def allowed(alert, rules):
     return not alert.get("rule") or rules.get(alert["rule"], True)
 
 
-def plan(batch, state, settings, rules, places, now, local, day, link=""):
-    """What goes out now, and where: ([(place id, message)], the new state). Pure, so every case is a plain test: `now`
+def plan(batch, state, settings, rules, channels, now, local, day, link=""):
+    """What goes out now, and where: ([(channel id, message)], the new state). Pure, so every case is a plain test: `now`
     is the time (epoch seconds) and `local` the matching time.localtime(now). `batch`: the alerts of one scan, or none
     (the clock tick, every 2 seconds). `state`: what calm_state() keeps (alerts.json). `settings`: {"quiet", "summary"}.
-    `places`: the places' settings (the desktop as DESKTOP). `day(since, until)`: what the daily summary tells
+    `channels`: the channels' settings (the desktop as DESKTOP). `day(since, until)`: what the daily summary tells
     (store.Store.day), asked only when one is due. `link`: the dashboard address.
-    - One message per scan and place: the alerts that place takes (all, or only important ones) together.
-    - At most HOUR_MOST messages per place in one local clock hour; the next one is HELD_BACK, then nothing until the
+    - One message per scan and channel: the alerts that channel takes (all, or only important ones) together.
+    - At most HOUR_MOST messages per channel in one local clock hour; the next one is HELD_BACK, then nothing until the
       hour ends. Alerts over the limit are never sent later (they stay in Activity and in the daily summary).
     - Quiet hours: nothing is pushed (new devices are, when "new_break" is on; they count to the limit). The rest is
-      held, and when quiet hours end each place gets one summary (it does not count to the limit).
-    - The daily summary, once a day, to "All alerts" places; inside quiet hours (or on their end) it joins the
+      held, and when quiet hours end each channel gets one summary (it does not count to the limit).
+    - The daily summary, once a day, to "All alerts" channels; inside quiet hours (or on their end) it joins the
       end-of-quiet summary. Missed while ClarityNet was off: sent up to LATE_MOST late, else skipped.
     - An alert whose rule is off is dropped, held ones too."""
     state = {"held": list(state["held"]), "more": state["more"], "sent": {pid: list(v) for pid, v in state["sent"].items()},
              "hours": {pid: list(v) for pid, v in state["hours"].items()}, "summary": state["summary"]}   # a copy
     hour = now - (local.tm_min * 60 + local.tm_sec)  # the epoch of this local hour's start (+05:30 and DST hours too)
-    ids = {place["id"] for place in places}
+    ids = {channel["id"] for channel in channels}
     state["hours"] = {pid: count for pid, count in state["hours"].items() if pid in ids and count[0] == hour}
     state["sent"] = {pid: sent for pid, sent in state["sent"].items() if pid in ids}
     state["held"] = [alert for alert in state["held"] if allowed(alert, rules)]
@@ -439,15 +439,15 @@ def plan(batch, state, settings, rules, places, now, local, day, link=""):
     batch = [alert for alert in batch if allowed(alert, rules)]
     loud = [alert for alert in batch if not hush or (quiet["new_break"] and alert["event"] == "joined")]
     out = []
-    for place in places:
-        part = [alert for alert in loud if takes(place, alert)]
-        what = _count(state["hours"], place["id"], hour) if part else ""
+    for channel in channels:
+        part = [alert for alert in loud if takes(channel, alert)]
+        what = _count(state["hours"], channel["id"], hour) if part else ""
         if what == "send":
-            out.append((place["id"], one(part, link)))
+            out.append((channel["id"], one(part, link)))
             if hush:
-                state["sent"].setdefault(place["id"], [0, now])[0] += 1
+                state["sent"].setdefault(channel["id"], [0, now])[0] += 1
         elif what == "notice":
-            out.append((place["id"], {"event": "held_back", "time": now, "device": None, "link": link, "level": level_of(part)}))
+            out.append((channel["id"], {"event": "held_back", "time": now, "device": None, "link": link, "level": level_of(part)}))
     if hush:
         pushed = {id(alert) for alert in loud}
         kept = [alert for alert in batch if id(alert) not in pushed]
@@ -462,11 +462,11 @@ def plan(batch, state, settings, rules, places, now, local, day, link=""):
     ending = not hush and bool(state["held"] or state["more"])
     if ending or moment is not None:
         facts = day(now - 86400, now) if moment is not None else None
-        for place in places:
-            message = summary(place, state["held"] if ending else [], state["more"] if ending else 0,
-                              state["sent"].get(place["id"]), facts, now, link)
+        for channel in channels:
+            message = summary(channel, state["held"] if ending else [], state["more"] if ending else 0,
+                              state["sent"].get(channel["id"]), facts, now, link)
             if message:
-                out.append((place["id"], message))
+                out.append((channel["id"], message))
         if moment is not None:
             state["summary"] = moment
     if not hush:
@@ -476,7 +476,7 @@ def plan(batch, state, settings, rules, places, now, local, day, link=""):
 
 def calm_state(saved=None):
     """The timing state (alerts.json), every field there and tidied: "held" alerts waiting for the end of
-    quiet hours (and "more" not kept), "sent" during quiet hours per place [count, first], "hours" per place
+    quiet hours (and "more" not kept), "sent" during quiet hours per channel [count, first], "hours" per channel
     [hour start, messages, notice sent] and "summary" (the moment of the last daily summary handled). A missing or
     hand-edited file starts fresh."""
     saved = saved if isinstance(saved, dict) else {}
@@ -558,8 +558,8 @@ def as_json(data):
     return json.dumps(data, ensure_ascii=False).encode("utf-8")
 
 
-class Place:
-    """One place an alert goes: `config` its settings, `secret` its secrets. A subclass formats and posts (send)."""
+class Channel:
+    """One channel an alert goes: `config` its settings, `secret` its secrets. A subclass formats and posts (send)."""
     title = ""                                    # how answers name the service ("Pushover answered 400: ...")
     hints = {}                                    # HTTP status -> what to check
 
@@ -579,7 +579,7 @@ def one_device(alert):
     return device.get("key", "") if alert["event"] == "joined" and alert.get("count", 1) == 1 else ""
 
 
-class Ntfy(Place):
+class Ntfy(Channel):
     """An ntfy topic: JSON to the server's root (so names in any language arrive whole), Markdown off. A message with
     a link has an "Open" button; one about a single new device also "It's mine" when it carries a one-time code
     ("code", Alerts.deliver): the phone's ntfy app posts it to /api/alert-action, which marks that device known."""
@@ -602,7 +602,7 @@ class Ntfy(Place):
         post(self.config["server"] + "/", json.dumps(data).encode("utf-8"), {"Authorization": f"Bearer {token}"} if token else {}, self)
 
 
-class Pushover(Place):
+class Pushover(Channel):
     """Pushover: the app token and the user key with each message (plain text, HTML off)."""
     title = "Pushover"
     hints = {400: "check the user key and the app token", 401: "check the app token", 429: "this month's messages are used up"}
@@ -616,7 +616,7 @@ class Pushover(Place):
         post(PUSHOVER + "/1/messages.json", as_json(data), {}, self)
 
 
-class Gotify(Place):
+class Gotify(Channel):
     """A Gotify server: its app token in a header (never in the address), shown as plain text, a tap opens the link."""
     title = "Gotify"
     hints = {400: "check the app token", 401: "check the app token", 403: "check the app token", 404: "check the server address"}
@@ -630,7 +630,7 @@ class Gotify(Place):
         post(self.config["server"] + "/message", as_json(data), {"X-Gotify-Key": self.secret.get("token", "")}, self)
 
 
-class Telegram(Place):
+class Telegram(Channel):
     """A Telegram bot writes to a chat: sendMessage with no parse mode, so names show as typed. The bot token is part
     of the address, which never reaches a message or the log."""
     title = "Telegram"
@@ -645,8 +645,8 @@ class Telegram(Place):
         post(f"{TELEGRAM}/bot{self.secret.get('token', '')}/sendMessage", as_json(data), {}, self)
 
 
-class Hook(Place):
-    """A place known by a secret address (webhooks and chats): named by its host, never by the address."""
+class Hook(Channel):
+    """A channel known by a secret address (webhooks and chats): named by its host, never by the address."""
 
     def name(self):
         return host_of(self.secret.get("url", "")) or self.title
@@ -713,7 +713,7 @@ class Webhook(Hook):
         post(url, body, signed, self)
 
 
-class Email(Place):
+class Email(Channel):
     """Email by SMTP: STARTTLS or SSL with the server's certificate checked (or, chosen on purpose, none). Plain text plus
     a simple HTML part with the same words, every name escaped."""
 
@@ -773,19 +773,19 @@ class Email(Place):
 
 
 def takes(config, alert):
-    """A place takes this alert: it takes all of them, or only important ones and this is one. The desktop never takes
+    """A channel takes this alert: it takes all of them, or only important ones and this is one. The desktop never takes
     a new version (the updater shows its own notice there)."""
     if config["kind"] == "desktop" and alert["event"] == "update":
         return False
     return config.get("send", "all") == "all" or alert.get("level") == "important"
 
 
-PLACES = {"ntfy": Ntfy, "pushover": Pushover, "gotify": Gotify, "telegram": Telegram, "discord": Discord, "slack": Slack,
+CHANNELS = {"ntfy": Ntfy, "pushover": Pushover, "gotify": Gotify, "telegram": Telegram, "discord": Discord, "slack": Slack,
           "teams": Teams, "email": Email, "webhook": Webhook}
 
 
 def where(config):
-    """The host a place sends to, for the page, messages and the log: never a topic, a path or a token."""
+    """The host a channel sends to, for the page, messages and the log: never a topic, a path or a token."""
     kind = config["kind"]
     if kind == "email":
         return config.get("host", "")
@@ -793,23 +793,23 @@ def where(config):
 
 
 def label(config):
-    """How a place is named in the log: its kind and host."""
+    """How a channel is named in the log: its kind and host."""
     return f"{config['kind']} ({where(config)})"
 
 
 class Secrets:
-    """secrets.json in the data folder: each place's token, secret or webhook address, by place id. Kept in memory
+    """secrets.json in the data folder: each channel's token, secret or webhook address, by channel id. Kept in memory
     and written at once on a change (only this user may read the file). `path` None keeps them in memory only."""
 
     def __init__(self, path):
         self.path, self.lock, self.data = path, threading.Lock(), {}
         try:
             saved = json.loads(path.read_text(encoding="utf-8")) if path else {}
-        except (OSError, ValueError):             # missing or broken: places then ask for their secrets again
+        except (OSError, ValueError):             # missing or broken: channels then ask for their secrets again
             saved = {}
-        places = saved.get("places") if isinstance(saved, dict) else None
-        if isinstance(places, dict):
-            self.data = {str(k): {f: v for f, v in s.items() if isinstance(v, str)} for k, s in places.items() if isinstance(s, dict)}
+        channels = saved.get("channels") if isinstance(saved, dict) else None
+        if isinstance(channels, dict):
+            self.data = {str(k): {f: v for f, v in s.items() if isinstance(v, str)} for k, s in channels.items() if isinstance(s, dict)}
 
     def get(self, pid):
         with self.lock:
@@ -835,16 +835,16 @@ class Secrets:
         if not self.path:
             return
         try:
-            private_write(self.path, json.dumps({"version": 1, "places": self.data}, indent=1))
+            private_write(self.path, json.dumps({"version": 1, "channels": self.data}, indent=1))
         except OSError as problem:
             raise ScanError(f"Couldn't save {self.path} ({problem.strerror}).") from None
 
 
 class Alerts:
-    """The alert places. Their settings (no secrets) live in the store, settings["places"]; their secrets in
-    Secrets. send() plans when alerts go out (plan()) and queues the messages for the places (all alerts, or only
+    """The alert channels. Their settings (no secrets) live in the store, settings["channels"]; their secrets in
+    Secrets. send() plans when alerts go out (plan()) and queues the messages for the channels (all alerts, or only
     important ones) and this computer's desktop notices; one worker thread sends them, each up to 3 tries with growing
-    waits for network errors and 5xx, and keeps the last result of each place for the page. An alert whose rule
+    waits for network errors and 5xx, and keeps the last result of each channel for the page. An alert whose rule
     (store.RULES) is turned off meanwhile is dropped. `server`: server mode, where the scan-problem rule starts on and
     there is no desktop. `state_path`: alerts.json, the timing state and the alert buttons' codes (None keeps them in
     memory only)."""
@@ -859,38 +859,38 @@ class Alerts:
         self.calm = calm_state(saved)
         self.codes = ActionCodes(saved.get("codes") if isinstance(saved, dict) else None)    # "It's mine" buttons
         self.waiting = queue.Queue(WAITING_MOST)
-        self.results = {}                         # place id -> {"ok", "at", "text"} of the last real send
-        self.sent = {}                            # (place kind, "sent" | "failed") -> alerts since start (/metrics)
+        self.results = {}                         # channel id -> {"ok", "at", "text"} of the last real send
+        self.sent = {}                            # (channel kind, "sent" | "failed") -> alerts since start (/metrics)
         self.stop = threading.Event()             # set: a wait between tries ends at once, with no more tries
         self.lock = threading.Lock()
         self.worker = None
 
-    # ---- places, as the page sees them ----
+    # ---- channels, as the page sees them ----
 
-    def places(self):
+    def channels(self):
         with self.store.lock:
-            return [dict(p) for p in self.store.settings.get("places") or []
+            return [dict(p) for p in self.store.settings.get("channels") or []
                     if isinstance(p, dict) and p.get("kind") in KINDS and isinstance(p.get("id"), str)]
 
-    def place(self, pid):
-        found = next((p for p in self.places() if p["id"] == pid), None)
+    def channel(self, pid):
+        found = next((p for p in self.channels() if p["id"] == pid), None)
         if found is None:
-            raise Invalid("That alert place is gone. Close the form and look again.")
+            raise Invalid("That alert channel is gone. Close the form and look again.")
         return found
 
     def state(self):
-        """The places for the page: secrets only as "••••" and their last 4 characters, and each one's last send."""
+        """The channels for the page: secrets only as "••••" and their last 4 characters, and each one's last send."""
         shown = []
-        for config in self.places():
+        for config in self.channels():
             secret = self.secrets.get(config["id"])
             shown.append(dict(config, **{field: mask(secret.get(field, "")) for field in SECRET_FIELDS[config["kind"]]},
                               where=where(config), last=self.results.get(config["id"])))
         return shown
 
     def act(self, data, link, told=None):
-        """/api/places: {"action": "add" | "edit" | "remove" | "test" | "link", ...}. Test returns {"ok", "text"};
+        """/api/channels: {"action": "add" | "edit" | "remove" | "test" | "link", ...}. Test returns {"ok", "text"};
         the others return None (the page gets the new state). `link`: the dashboard address alerts open.
-        `told(what, config)`: called after a place is added, changed or removed (the security log)."""
+        `told(what, config)`: called after a channel is added, changed or removed (the security log)."""
         action = data.get("action")
         if action == "link":
             value = data.get("link")
@@ -899,28 +899,28 @@ class Alerts:
             self._keep(alert_link=web_address(value, "link") if value.strip() else "")
             return None
         if action == "remove":
-            config = self.place(data.get("id"))
-            self._keep(places=[p for p in self.places() if p["id"] != config["id"]])
+            config = self.channel(data.get("id"))
+            self._keep(channels=[p for p in self.channels() if p["id"] != config["id"]])
             self.secrets.drop(config["id"])
             self.results.pop(config["id"], None)
             self._told("removed", config, told)
             return None
-        old = self.place(data["id"]) if action in ("edit", "test") and data.get("id") else None
+        old = self.channel(data["id"]) if action in ("edit", "test") and data.get("id") else None
         if action not in ("add", "edit", "test") or (action == "edit" and old is None):
             raise ValueError
         config, secret = self.clean(data, old)
         if action == "test":
             return self.test(config, secret, link)
         if action == "add":
-            if len(self.places()) >= MOST_PLACES:
-                raise Invalid(f"{MOST_PLACES} alert places at most. Remove one first.")
+            if len(self.channels()) >= MOST_CHANNELS:
+                raise Invalid(f"{MOST_CHANNELS} alert channels at most. Remove one first.")
             config["id"] = secrets.token_hex(4)
             self.secrets.put(config["id"], secret)
-            self._keep(places=self.places() + [config])
+            self._keep(channels=self.channels() + [config])
         else:
             self.secrets.put(config["id"], secret)
-            self._keep(places=[config if p["id"] == config["id"] else p for p in self.places()])
-            self.results.pop(config["id"], None)  # a changed place starts fresh
+            self._keep(channels=[config if p["id"] == config["id"] else p for p in self.channels()])
+            self.results.pop(config["id"], None)  # a changed channel starts fresh
         self._told("added" if action == "add" else "changed", config, told)
         return None
 
@@ -930,12 +930,12 @@ class Alerts:
     @staticmethod
     def _told(what, config, told):
         if logs.server:                           # server mode's log; the desktop terminal keeps to the device list
-            log("INFO", f"Alert place {what}: {label(config)}")
+            log("INFO", f"Alert channel {what}: {label(config)}")
         if told:
             told(what, config)
 
     def clean(self, data, old):
-        """(settings, secrets) of a place from what the page sent, checked; secret fields not sent keep their saved
+        """(settings, secrets) of a channel from what the page sent, checked; secret fields not sent keep their saved
         value (the page never has it), an empty one removes it. Raises Invalid or ValueError."""
         kind = old["kind"] if old else data.get("kind")
         if kind not in KINDS:
@@ -1035,11 +1035,11 @@ class Alerts:
 
     def test(self, config, secret, link):
         """Send a test alert now, with what the form holds: {"ok", "text"} within TEST_WAIT seconds."""
-        place, result = PLACES[config["kind"]](config, secret), {}
+        channel, result = CHANNELS[config["kind"]](config, secret), {}
 
         def run():
             try:
-                place.send({"event": "test", "time": time.time(), "device": None, "link": link})
+                channel.send({"event": "test", "time": time.time(), "device": None, "link": link})
                 result.update(ok=True, text="Sent")
             except SendError as problem:
                 result.update(ok=False, text=str(problem))
@@ -1050,17 +1050,17 @@ class Alerts:
         return dict(result) or {"ok": False, "text": f"{host} did not answer in {TIMEOUT} seconds"}
 
     def targets(self):
-        """Every place an alert may go: the alert places, and this computer's desktop notices when they are on."""
-        places = self.places()
+        """Every channel an alert may go: the alert channels, and this computer's desktop notices when they are on."""
+        channels = self.channels()
         with self.store.lock:
             desktop = not self.server and self.store.settings.get("notify")
-        return places + [DESKTOP] if desktop else places
+        return channels + [DESKTOP] if desktop else channels
 
     def send(self, alerts=(), link="", now=None):
         """Plan the alerts of one scan (or none: the clock tick, Scanner.schedule) with plan(), keep the timing state
         (alerts.json, written at once when it changes) and hand out the messages due now. `link`: the dashboard
-        address. Never waits: the desktop notice runs in the background and places get the worker's queue (when that
-        is full, places down for long, the rest is dropped)."""
+        address. Never waits: the desktop notice runs in the background and channels get the worker's queue (when that
+        is full, channels down for long, the rest is dropped)."""
         now = time.time() if now is None else now
         with self.calm_lock:
             with self.store.lock:
@@ -1130,30 +1130,30 @@ class Alerts:
         return not alert.get("rule") or self.store.rule(alert["rule"], self.server)
 
     def deliver(self, pid, alert):
-        """Send one alert to one place: up to 3 tries, waiting WAITS between them, for problems worth another try.
-        A place removed meanwhile, or one now set to take only important alerts, gets nothing; nor does an alert whose
+        """Send one alert to one channel: up to 3 tries, waiting WAITS between them, for problems worth another try.
+        A channel removed meanwhile, or one now set to take only important alerts, gets nothing; nor does an alert whose
         rule was turned off meanwhile. In server mode an ntfy message about one new device gets its "It's mine" code
         now, as the message goes out (one code for all its tries)."""
         for tried in range(len(WAITS) + 1):
-            config = next((p for p in self.places() if p["id"] == pid), None)
+            config = next((p for p in self.channels() if p["id"] == pid), None)
             if config is None or not takes(config, alert) or not self.wanted(alert):
                 return
             if not tried and self.server and config["kind"] == "ntfy" and one_device(alert) and alert.get("link"):
                 alert = dict(alert, code=self._code_for(one_device(alert)))
             try:
-                PLACES[config["kind"]](config, self.secrets.get(pid)).send(alert)
+                CHANNELS[config["kind"]](config, self.secrets.get(pid)).send(alert)
                 return self._note(config, {"ok": True, "at": round(time.time()), "text": "Sent"})
             except SendError as problem:
                 if not problem.again or tried == len(WAITS) or self.stop.wait(WAITS[tried]):
                     return self._note(config, {"ok": False, "at": round(time.time()), "text": str(problem)})
 
     def counts(self):
-        """Alerts handed to the places since start, by kind and result (metrics.render)."""
+        """Alerts handed to the channels since start, by kind and result (metrics.render)."""
         with self.lock:
             return dict(self.sent)
 
     def _note(self, config, result):
-        """Keep a place's last result and count it; the log says when sending to it stops or starts working again."""
+        """Keep a channel's last result and count it; the log says when sending to it stops or starts working again."""
         before = self.results.get(config["id"])
         self.results[config["id"]] = result
         with self.lock:

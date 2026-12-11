@@ -1,7 +1,7 @@
 # ClarityNet by LucidaraSoft (https://lucidarasoft.com)
 # Author: Oshan Pitigala
 # SPDX-License-Identifier: Apache-2.0
-"""alerts.py: every kind of place (ntfy, Pushover, Gotify, Telegram, Discord, Slack, Teams, email, webhooks), retries,
+"""alerts.py: every kind of channel (ntfy, Pushover, Gotify, Telegram, Discord, Slack, Teams, email, webhooks), retries,
 the test button, rules and levels, secrets.json and the log. Every request goes to a fake server on this computer (HTTP,
 or SMTP built from socketserver), never to the internet."""
 
@@ -161,7 +161,7 @@ class Base(unittest.TestCase):
 
     def add(self, **fields):
         self.alerts.act(dict({"action": "add", "kind": "ntfy", "server": self.fake.url, "topic": "claritynet-abcdefgh12345678"}, **fields), "")
-        return self.alerts.places()[-1]
+        return self.alerts.channels()[-1]
 
     def hook(self, **fields):
         return self.add(**dict({"kind": "webhook", "url": self.fake.url + "/hooks/private-path"}, **fields))
@@ -169,8 +169,8 @@ class Base(unittest.TestCase):
 
 class Ntfy(Base):
     def test_sends_plain_json_with_title_priority_link_and_token(self):
-        place = self.add(token=TOKEN, priority=4)
-        self.alerts.deliver(place["id"], ALERT)
+        channel = self.add(token=TOKEN, priority=4)
+        self.alerts.deliver(channel["id"], ALERT)
         sent = self.fake.got[0]
         self.assertEqual(sent["path"], "/")
         self.assertEqual(sent["headers"]["Authorization"], f"Bearer {TOKEN}")
@@ -178,11 +178,11 @@ class Ntfy(Base):
             "topic": "claritynet-abcdefgh12345678", "title": "New device on your network",
             "message": f"{NAME}\n192.168.1.9 · Apple", "priority": 4, "markdown": False, "click": ALERT["link"],
             "actions": [{"action": "view", "label": "Open", "url": ALERT["link"], "clear": True}]})   # desktop mode: no "It's mine"
-        self.assertEqual(self.alerts.results[place["id"]]["text"], "Sent")
+        self.assertEqual(self.alerts.results[channel["id"]]["text"], "Sent")
 
     def test_no_token_no_authorization(self):
-        place = self.add()
-        self.alerts.deliver(place["id"], dict(ALERT, event="left", link=""))
+        channel = self.add()
+        self.alerts.deliver(channel["id"], dict(ALERT, event="left", link=""))
         sent = self.fake.got[0]
         self.assertNotIn("Authorization", sent["headers"])
         body = json.loads(sent["body"])
@@ -191,48 +191,48 @@ class Ntfy(Base):
         self.assertNotIn("actions", body)
 
     def test_retries_5xx_with_growing_waits_then_gives_up(self):
-        place = self.add()
+        channel = self.add()
         self.fake.answers = [503]
-        self.alerts.deliver(place["id"], ALERT)
+        self.alerts.deliver(channel["id"], ALERT)
         self.assertEqual(len(self.fake.got), 3)
         self.assertEqual(self.alerts.stop.waits, list(alerts.WAITS))
-        last = self.alerts.results[place["id"]]
+        last = self.alerts.results[channel["id"]]
         self.assertEqual((last["ok"], last["text"]), (False, "ntfy answered 503: the server has a problem"))
 
     def test_a_5xx_then_success(self):
-        place = self.add()
+        channel = self.add()
         self.fake.answers = [502, 200]
-        self.alerts.deliver(place["id"], ALERT)
-        self.assertEqual((len(self.fake.got), self.alerts.results[place["id"]]["ok"]), (2, True))
+        self.alerts.deliver(channel["id"], ALERT)
+        self.assertEqual((len(self.fake.got), self.alerts.results[channel["id"]]["ok"]), (2, True))
 
     def test_results_are_counted_for_metrics(self):
-        place = self.add()
-        self.alerts.deliver(place["id"], ALERT)
+        channel = self.add()
+        self.alerts.deliver(channel["id"], ALERT)
         self.fake.answers = [403]
-        self.alerts.deliver(place["id"], ALERT)
-        self.alerts.deliver(place["id"], ALERT)
+        self.alerts.deliver(channel["id"], ALERT)
+        self.alerts.deliver(channel["id"], ALERT)
         self.assertEqual(self.alerts.counts(), {("ntfy", "sent"): 1, ("ntfy", "failed"): 2})
 
     def test_403_is_not_tried_again(self):
-        place = self.add()
+        channel = self.add()
         self.fake.answers = [403]
-        self.alerts.deliver(place["id"], ALERT)
+        self.alerts.deliver(channel["id"], ALERT)
         self.assertEqual(len(self.fake.got), 1)
-        self.assertEqual(self.alerts.results[place["id"]]["text"], "ntfy answered 403: check the access token")
+        self.assertEqual(self.alerts.results[channel["id"]]["text"], "ntfy answered 403: check the access token")
 
     def test_redirects_are_not_followed(self):
-        place = self.add()
+        channel = self.add()
         self.fake.answers = [302]
-        self.alerts.deliver(place["id"], ALERT)
+        self.alerts.deliver(channel["id"], ALERT)
         self.assertEqual(len(self.fake.got), 1)
-        self.assertEqual(self.alerts.results[place["id"]]["text"], "ntfy answered 302")
+        self.assertEqual(self.alerts.results[channel["id"]]["text"], "ntfy answered 302")
 
     def test_unreachable_and_timeout(self):
-        place = self.add(server="http://ntfy.example.com")
+        channel = self.add(server="http://ntfy.example.com")
         refused = urllib.error.URLError(ConnectionRefusedError())        # quicker than a closed port (Windows tries again)
         with mock.patch.object(alerts.OPENER, "open", side_effect=refused):
-            self.alerts.deliver(place["id"], ALERT)
-        self.assertEqual(self.alerts.results[place["id"]]["text"], "Can't reach ntfy.example.com")
+            self.alerts.deliver(channel["id"], ALERT)
+        self.assertEqual(self.alerts.results[channel["id"]]["text"], "Can't reach ntfy.example.com")
         self.assertEqual(len(self.alerts.stop.waits), 2)                 # a network problem is tried 3 times
         self.fake.delay = 1.0
         with mock.patch.object(alerts, "TIMEOUT", 0.2):
@@ -259,8 +259,8 @@ class Ntfy(Base):
 
 class Webhook(Base):
     def test_json_body_and_signature(self):
-        place = self.hook(secret="s3cret")
-        self.alerts.deliver(place["id"], ALERT)
+        channel = self.hook(secret="s3cret")
+        self.alerts.deliver(channel["id"], ALERT)
         sent = self.fake.got[0]
         self.assertEqual(sent["path"], "/hooks/private-path")
         body = json.loads(sent["body"])
@@ -270,19 +270,19 @@ class Webhook(Base):
         self.assertEqual(sent["headers"]["X-ClarityNet-Signature"], expected)
 
     def test_unsigned_without_secret_and_grouped(self):
-        place = self.hook()
+        channel = self.hook()
         many = [dict(ALERT["device"], key=str(n), name=f"Device {n}") for n in range(5)]
-        self.alerts.deliver(place["id"], {"event": "joined", "time": 1, "device": many[0], "devices": many, "count": 5, "link": "x"})
+        self.alerts.deliver(channel["id"], {"event": "joined", "time": 1, "device": many[0], "devices": many, "count": 5, "link": "x"})
         sent = self.fake.got[0]
         self.assertNotIn("X-ClarityNet-Signature", sent["headers"])
         body = json.loads(sent["body"])
         self.assertEqual((body["count"], len(body["devices"]), body["device"]["name"]), (5, 5, "Device 0"))
 
     def test_404_says_check_the_address(self):
-        place = self.hook()
+        channel = self.hook()
         self.fake.answers = [404]
-        self.alerts.deliver(place["id"], ALERT)
-        self.assertEqual(self.alerts.results[place["id"]]["text"], "127.0.0.1 answered 404: check the address")
+        self.alerts.deliver(channel["id"], ALERT)
+        self.assertEqual(self.alerts.results[channel["id"]]["text"], "127.0.0.1 answered 404: check the address")
 
     def test_grouped_words(self):
         many = [{"name": f"D{n}"} for n in range(12)]
@@ -299,8 +299,8 @@ class Webhook(Base):
         """#35: "Someone signed in from a new device", by ntfy (words) and webhook (its own field)."""
         alert = {"event": "signin", "time": 1, "device": None, "signin": {"device": "Chrome on Android", "address": "192.168.1.23"}, "link": "x"}
         self.assertEqual(alerts.words(alert), ("New sign-in to ClarityNet", "Chrome on Android · 192.168.1.23"))
-        place = self.hook()
-        self.alerts.deliver(place["id"], alert)
+        channel = self.hook()
+        self.alerts.deliver(channel["id"], alert)
         body = json.loads(self.fake.got[0]["body"])
         self.assertEqual((body["event"], body["device"], body["signin"]), ("signin", None, alert["signin"]))
 
@@ -311,10 +311,10 @@ class Webhook(Base):
         self.assertEqual(alerts.page_of(link), "http://192.168.1.20:8765")
         self.assertEqual(alerts.sessions_link(""), "")                       # no address known: no link
 
-    def test_changes_to_places_are_told(self):
+    def test_changes_to_channels_are_told(self):
         told = mock.Mock()
         self.alerts.act({"action": "add", "kind": "webhook", "name": "HA", "url": self.fake.url + "/h"}, "", told=told)
-        pid = self.alerts.places()[0]["id"]
+        pid = self.alerts.channels()[0]["id"]
         self.alerts.act({"action": "edit", "id": pid, "name": "Home"}, "", told=told)
         self.alerts.act({"action": "test", "id": pid}, "", told=told)            # a test changes nothing
         self.alerts.act({"action": "remove", "id": pid}, "", told=told)
@@ -322,25 +322,25 @@ class Webhook(Base):
 
 
 class Kinds(Base):
-    """#41: each place sends the same content (title, name, address, maker, link), plain, to the exact request."""
+    """#41: each channel sends the same content (title, name, address, maker, link), plain, to the exact request."""
 
-    def place(self, kind, **fields):
+    def channel(self, kind, **fields):
         self.alerts.act(dict({"action": "add", "kind": kind}, **fields), "")
-        place = self.alerts.places()[-1]
-        self.alerts.deliver(place["id"], ALERT)
-        self.assertEqual(self.alerts.results[place["id"]], {"ok": True, "at": mock.ANY, "text": "Sent"})
+        channel = self.alerts.channels()[-1]
+        self.alerts.deliver(channel["id"], ALERT)
+        self.assertEqual(self.alerts.results[channel["id"]], {"ok": True, "at": mock.ANY, "text": "Sent"})
         sent = self.fake.got[-1]
         return sent, json.loads(sent["body"])
 
     def test_pushover(self):
         with mock.patch.object(alerts, "PUSHOVER", self.fake.url):
-            sent, body = self.place("pushover", user=USER_KEY, token=APP_TOKEN, priority=1)
+            sent, body = self.channel("pushover", user=USER_KEY, token=APP_TOKEN, priority=1)
         self.assertEqual(sent["path"], "/1/messages.json")
         self.assertEqual(body, {"token": APP_TOKEN, "user": USER_KEY, "title": "New device on your network", "priority": 1,
                                 "message": f"{NAME}\n192.168.1.9 · Apple", "url": ALERT["link"], "url_title": "Open ClarityNet"})
 
     def test_gotify_keeps_its_token_in_a_header(self):
-        sent, body = self.place("gotify", server=self.fake.url, token="AbCdEf.123")
+        sent, body = self.channel("gotify", server=self.fake.url, token="AbCdEf.123")
         self.assertEqual((sent["path"], sent["headers"]["X-Gotify-Key"]), ("/message", "AbCdEf.123"))
         self.assertEqual(body, {"title": "New device on your network", "message": f"{NAME}\n192.168.1.9 · Apple", "priority": 5,
                                 "extras": {"client::display": {"contentType": "text/plain"},
@@ -348,21 +348,21 @@ class Kinds(Base):
 
     def test_telegram_sends_plain_text_and_never_says_the_token(self):
         with mock.patch.object(alerts, "TELEGRAM", self.fake.url):
-            sent, body = self.place("telegram", token=BOT, chat="-1001234567890")
+            sent, body = self.channel("telegram", token=BOT, chat="-1001234567890")
             self.assertEqual(sent["path"], f"/bot{BOT}/sendMessage")
             self.assertEqual(body, {"chat_id": -1001234567890, "text": f"New device on your network\n{NAME}\n192.168.1.9 · Apple\n{ALERT['link']}",
                                     "link_preview_options": {"is_disabled": True}})          # no parse_mode: names show as typed
             self.fake.answers = [401]
-            place = self.alerts.places()[-1]
-            self.alerts.deliver(place["id"], ALERT)
-        self.assertEqual(self.alerts.results[place["id"]]["text"], "Telegram answered 401: check the bot token")
+            channel = self.alerts.channels()[-1]
+            self.alerts.deliver(channel["id"], ALERT)
+        self.assertEqual(self.alerts.results[channel["id"]]["text"], "Telegram answered 401: check the bot token")
         self.assertNotIn(BOT.split(":")[1], json.dumps(self.alerts.state()))
         self.assertEqual(self.alerts.state()[0]["where"], "api.telegram.org")
 
     def test_discord_pings_nobody_and_escapes_markdown(self):
         everyone = dict(ALERT, device=dict(ALERT["device"], name="@everyone **x** [a](http://evil)"))
         self.alerts.act({"action": "add", "kind": "discord", "url": self.fake.url + "/api/webhooks/1/secret-key"}, "")
-        self.alerts.deliver(self.alerts.places()[0]["id"], everyone)
+        self.alerts.deliver(self.alerts.channels()[0]["id"], everyone)
         body = json.loads(self.fake.got[0]["body"])
         self.assertEqual(body["allowed_mentions"], {"parse": []})
         self.assertEqual(body["content"], "**New device on your network**\n@everyone \\*\\*x\\*\\* \\[a\\]\\(http://evil\\)\n"
@@ -370,12 +370,12 @@ class Kinds(Base):
         self.assertEqual(self.alerts.state()[0]["url"], "••••-key")                         # the address is a secret
 
     def test_slack_plain_text(self):
-        _, body = self.place("slack", url=self.fake.url + "/services/T0/B0/xyz")
+        _, body = self.channel("slack", url=self.fake.url + "/services/T0/B0/xyz")
         self.assertEqual(body, {"text": f"New device on your network\n**bold** &lt;b&gt;x&lt;/b&gt;\n192.168.1.9 · Apple\n{ALERT['link']}",
                                 "mrkdwn": False})
 
     def test_teams_adaptive_card_with_plain_text_runs(self):
-        _, body = self.place("teams", url=self.fake.url + "/workflows/abc/triggers/manual/paths/invoke?sig=" + "s" * 300)
+        _, body = self.channel("teams", url=self.fake.url + "/workflows/abc/triggers/manual/paths/invoke?sig=" + "s" * 300)
         card = body["attachments"][0]["content"]
         self.assertEqual((body["type"], body["attachments"][0]["contentType"]), ("message", "application/vnd.microsoft.card.adaptive"))
         self.assertEqual([block["inlines"][0]["text"] for block in card["body"]], ["New device on your network", f"{NAME}\n192.168.1.9 · Apple"])
@@ -402,7 +402,7 @@ class Kinds(Base):
                 self.alerts.act(dict({"action": "add"}, **wrong), "")
         self.alerts.act({"action": "add", "kind": "email", "host": "SMTP.Example.com", "user": "me@example.com", "password": "pw",
                          "to": "a@example.com, b@example.com"}, "")
-        self.assertEqual({k: self.alerts.places()[0][k] for k in ("host", "port", "security", "from", "to", "send")},
+        self.assertEqual({k: self.alerts.channels()[0][k] for k in ("host", "port", "security", "from", "to", "send")},
                          {"host": "smtp.example.com", "port": 587, "security": "starttls", "from": "me@example.com",
                           "to": "a@example.com, b@example.com", "send": "all"})
         self.assertNotIn('"pw"', self.store.path.read_text(encoding="utf-8"))
@@ -463,22 +463,22 @@ class Email(Base):
 
 
 class Levels(Base):
-    """#42: a place takes all alerts or only important ones; an alert whose rule is turned off is dropped."""
+    """#42: a channel takes all alerts or only important ones; an alert whose rule is turned off is dropped."""
 
-    def test_only_important_places_skip_normal_alerts(self):
+    def test_only_important_channels_skip_normal_alerts(self):
         everything, urgent = self.add(), self.add(send="important")
         self.alerts.worker = mock.Mock()                                 # no sending thread: look at the queue
         self.alerts.send([dict(ALERT, level="normal", rule="new"), dict(ALERT, event="offline", since=1, level="important", rule="important")])
         queued = [(pid, alert["event"]) for pid, alert in list(self.alerts.waiting.queue)]
-        self.assertEqual(queued, [(everything["id"], "group"), (urgent["id"], "offline")])      # one message per scan and place
+        self.assertEqual(queued, [(everything["id"], "group"), (urgent["id"], "offline")])      # one message per scan and channel
 
     def test_rule_turned_off_drops_queued_alerts(self):
-        place = self.add()
-        self.alerts.deliver(place["id"], dict(ALERT, rule="new", level="normal"))
+        channel = self.add()
+        self.alerts.deliver(channel["id"], dict(ALERT, rule="new", level="normal"))
         self.store.configure({"rules": {"new": False}})
-        self.alerts.deliver(place["id"], dict(ALERT, rule="new", level="normal"))
-        self.alerts.act({"action": "edit", "id": place["id"], "send": "important"}, "")
-        self.alerts.deliver(place["id"], dict(ALERT, event="left", rule="watch", level="normal"))
+        self.alerts.deliver(channel["id"], dict(ALERT, rule="new", level="normal"))
+        self.alerts.act({"action": "edit", "id": channel["id"], "send": "important"}, "")
+        self.alerts.deliver(channel["id"], dict(ALERT, event="left", rule="watch", level="normal"))
         self.assertEqual(len(self.fake.got), 1)
         self.alerts.worker = mock.Mock()
         self.alerts.send([dict(ALERT, rule="new", level="important")])
@@ -498,39 +498,39 @@ class Levels(Base):
         self.assertEqual([alerts.span(s) for s in (5, 60, 3600, 3660, 3 * 86400)], ["1 min", "1 min", "1 h", "1 h 1 min", "3 days"])
 
     def test_webhook_carries_level_and_details(self):
-        place = self.hook()
-        self.alerts.deliver(place["id"], {"event": "online", "time": 100, "since": 10, "gone": 90, "level": "important", "device": ALERT["device"], "link": ""})
+        channel = self.hook()
+        self.alerts.deliver(channel["id"], {"event": "online", "time": 100, "since": 10, "gone": 90, "level": "important", "device": ALERT["device"], "link": ""})
         body = json.loads(self.fake.got[0]["body"])
         self.assertEqual((body["level"], body["since"], body["gone"]), ("important", "1970-01-01T00:00:10Z", 90))
 
 
-class Places(Base):
+class Channels(Base):
     def test_secrets_stay_in_secrets_json_and_show_masked(self):
-        place = self.hook(secret="hmac-key-9876", name="  Home   Assistant ")
+        channel = self.hook(secret="hmac-key-9876", name="  Home   Assistant ")
         ntfy = self.add(token=TOKEN)
         saved = self.store.path.read_text(encoding="utf-8")
         for secret in (TOKEN, "private-path", "hmac-key-9876"):
             self.assertNotIn(secret, saved)
-        self.assertEqual(json.loads(self.secrets_file.read_text(encoding="utf-8"))["places"][ntfy["id"]], {"token": TOKEN})
+        self.assertEqual(json.loads(self.secrets_file.read_text(encoding="utf-8"))["channels"][ntfy["id"]], {"token": TOKEN})
         if os.name == "posix":
             self.assertEqual(self.secrets_file.stat().st_mode & 0o777, 0o600)
         shown = {p["id"]: p for p in self.alerts.state()}
         self.assertEqual(shown[ntfy["id"]]["token"], "••••abcd")
-        self.assertEqual((shown[place["id"]]["url"], shown[place["id"]]["secret"], shown[place["id"]]["site"], shown[place["id"]]["name"]),
+        self.assertEqual((shown[channel["id"]]["url"], shown[channel["id"]]["secret"], shown[channel["id"]]["site"], shown[channel["id"]]["name"]),
                          ("••••path", "••••9876", self.fake.url, "Home Assistant"))
         self.assertNotIn(TOKEN, json.dumps(self.alerts.state()))
         again = Alerts(Store(self.store.path).load(), self.secrets_file)      # after a restart
         self.assertEqual(again.secrets.get(ntfy["id"]), {"token": TOKEN})
 
     def test_edit_keeps_a_secret_not_sent_and_clears_an_empty_one(self):
-        place = self.add(token=TOKEN)
-        self.alerts.act({"action": "edit", "id": place["id"], "topic": "new-topic", "priority": 5}, "")
-        self.assertEqual(self.alerts.secrets.get(place["id"]), {"token": TOKEN})
-        self.assertEqual((self.alerts.places()[0]["topic"], self.alerts.places()[0]["priority"]), ("new-topic", 5))
-        self.alerts.act({"action": "edit", "id": place["id"], "token": ""}, "")
-        self.assertEqual(self.alerts.secrets.get(place["id"]), {})
-        self.alerts.act({"action": "remove", "id": place["id"]}, "")
-        self.assertEqual((self.alerts.places(), self.alerts.secrets.data), ([], {}))
+        channel = self.add(token=TOKEN)
+        self.alerts.act({"action": "edit", "id": channel["id"], "topic": "new-topic", "priority": 5}, "")
+        self.assertEqual(self.alerts.secrets.get(channel["id"]), {"token": TOKEN})
+        self.assertEqual((self.alerts.channels()[0]["topic"], self.alerts.channels()[0]["priority"]), ("new-topic", 5))
+        self.alerts.act({"action": "edit", "id": channel["id"], "token": ""}, "")
+        self.assertEqual(self.alerts.secrets.get(channel["id"]), {})
+        self.alerts.act({"action": "remove", "id": channel["id"]}, "")
+        self.assertEqual((self.alerts.channels(), self.alerts.secrets.data), ([], {}))
 
     def test_checks_what_was_typed(self):
         bad = [({"topic": "has space"}, "topic"), ({"topic": ""}, "topic"), ({"server": "ftp://x"}, "server"),
@@ -553,18 +553,18 @@ class Places(Base):
         self.assertEqual(self.store.settings["alert_link"], "https://nas.home:8765")
         self.alerts.act({"action": "link", "link": " "}, "")
         self.assertEqual(self.store.settings["alert_link"], "")
-        for _ in range(alerts.MOST_PLACES):
+        for _ in range(alerts.MOST_CHANNELS):
             self.add()
         with self.assertRaises(Invalid):
             self.add()
 
-    def test_a_removed_place_gets_nothing(self):
-        place = self.add()
-        self.alerts.act({"action": "remove", "id": place["id"]}, "")
-        self.alerts.deliver(place["id"], ALERT)
+    def test_a_removed_channel_gets_nothing(self):
+        channel = self.add()
+        self.alerts.act({"action": "remove", "id": channel["id"]}, "")
+        self.alerts.deliver(channel["id"], ALERT)
         self.assertEqual(self.fake.got, [])
 
-    def test_send_queues_for_every_place_in_the_background(self):
+    def test_send_queues_for_every_channel_in_the_background(self):
         self.add()
         self.hook()
         done = threading.Event()
@@ -580,17 +580,17 @@ class Places(Base):
         self.assertEqual(sorted(sent["path"] for sent in self.fake.got), ["/", "/hooks/private-path"])
 
     def test_log_names_the_host_never_a_secret(self):
-        place = self.hook(secret="hmac-key-9876")
+        channel = self.hook(secret="hmac-key-9876")
         self.fake.answers = [500]
         out = io.StringIO()
         with mock.patch.object(log, "server", True), mock.patch.object(alerts, "say", log.say), contextlib.redirect_stdout(out):
-            self.alerts.act({"action": "edit", "id": place["id"], "name": "x"}, "")
-            self.alerts.deliver(place["id"], ALERT)
-            self.alerts.deliver(place["id"], ALERT)            # still failing: said once
+            self.alerts.act({"action": "edit", "id": channel["id"], "name": "x"}, "")
+            self.alerts.deliver(channel["id"], ALERT)
+            self.alerts.deliver(channel["id"], ALERT)            # still failing: said once
             self.fake.answers = [200]
-            self.alerts.deliver(place["id"], ALERT)
+            self.alerts.deliver(channel["id"], ALERT)
         text = out.getvalue()
-        self.assertIn("Alert place changed: webhook (127.0.0.1)", text)
+        self.assertIn("Alert channel changed: webhook (127.0.0.1)", text)
         self.assertEqual(text.count("Alert to webhook (127.0.0.1) failed: 127.0.0.1 answered 500"), 1)
         self.assertIn("Alerts to webhook (127.0.0.1) work again", text)
         for secret in ("private-path", "hmac-key-9876", "/hooks"):
@@ -623,7 +623,7 @@ class Calm(unittest.TestCase):
 
     def setUp(self):
         self.state, self.settings = alerts.calm_state(), {"quiet": dict(alerts.QUIET), "summary": dict(alerts.SUMMARY)}
-        self.rules, self.places, self.asked = {}, [PHONE], []
+        self.rules, self.channels, self.asked = {}, [PHONE], []
 
     def day(self, since, until):
         self.asked.append((since, until))
@@ -632,14 +632,14 @@ class Calm(unittest.TestCase):
     def plan(self, batch, when, restart=False):
         if restart:                                   # the state as alerts.json keeps it
             self.state = alerts.calm_state(json.loads(json.dumps(self.state)))
-        out, self.state = alerts.plan(batch, self.state, self.settings, self.rules, self.places, when[0], when[1], self.day, "http://cn")
+        out, self.state = alerts.plan(batch, self.state, self.settings, self.rules, self.channels, when[0], when[1], self.day, "http://cn")
         return out
 
     def titles(self, out):
         return [(pid, alerts.words(message)[0]) for pid, message in out]
 
-    def test_one_message_per_scan_and_place(self):
-        self.places = [PHONE, URGENT]
+    def test_one_message_per_scan_and_channel(self):
+        self.channels = [PHONE, URGENT]
         out = self.plan([joined("Galaxy-Tab"), joined("iPhone"), offline("NAS")], clock(12))
         self.assertEqual(self.titles(out), [("p1", "3 alerts from your network"), ("p2", "NAS is offline")])
         self.assertEqual(alerts.words(out[0][1])[1], "2 new devices: Galaxy-Tab, iPhone\nNAS is offline")
@@ -687,7 +687,7 @@ class Calm(unittest.TestCase):
         self.assertFalse(alerts.in_quiet(dict(quiet, on=False), 60))
 
     def test_held_at_night_one_summary_in_the_morning(self):
-        self.settings, self.places = NIGHT, [PHONE, URGENT]
+        self.settings, self.channels = NIGHT, [PHONE, URGENT]
         self.assertEqual(self.plan([joined("TV", BASE + 1), offline("NAS", BASE + 2)], clock(23, 30)), [])
         self.assertEqual(self.plan([offline("Camera", BASE + 3)], clock(3, day=1), restart=True), [])   # a restart at 03:00 keeps them
         self.assertEqual(self.plan([], clock(6, 59, day=1)), [])
@@ -746,9 +746,9 @@ class Calm(unittest.TestCase):
     def summary_on(self, at="20:00", since=0):
         self.settings = {"quiet": dict(alerts.QUIET), "summary": {"on": True, "at": at, "since": since}}
 
-    def test_daily_summary_once_a_day_to_all_alerts_places_only(self):
+    def test_daily_summary_once_a_day_to_all_alerts_channels_only(self):
         self.summary_on()
-        self.places = [PHONE, URGENT]
+        self.channels = [PHONE, URGENT]
         self.assertEqual(self.plan([], clock(19, 59)), [])
         out = self.plan([], clock(20))
         self.assertEqual(self.titles(out), [("p1", "Your daily summary")])
@@ -797,7 +797,7 @@ class Calm(unittest.TestCase):
         self.assertEqual(self.titles(out), [("p1", "Your daily summary")])
 
     def test_desktop_never_takes_a_new_version(self):
-        self.places = [alerts.DESKTOP]
+        self.channels = [alerts.DESKTOP]
         self.assertEqual(self.plan([{"event": "update", "time": 0, "version": "1.2.0", "level": "important"}], clock(12)), [])
 
     def test_webhook_gets_each_alert_of_a_group(self):
@@ -813,7 +813,7 @@ class CalmFile(Base):
         path = support.SANDBOX / self.id() / "alerts.json"
         self.store.configure({"quiet": {"on": True}})
         first = Alerts(self.store, self.secrets_file, state_path=path)
-        first.places = mock.Mock(return_value=[PHONE])
+        first.channels = mock.Mock(return_value=[PHONE])
         night = support.local_epoch(2026, 12, 11, 2)
         first.send([offline("NAS", night)], now=night)
         saved = json.loads(path.read_text(encoding="utf-8"))
@@ -832,7 +832,7 @@ class CalmFile(Base):
 
 class AlertButtons(Base):
     """#44: ntfy buttons. One new device: "Open" and "It's mine" (server mode, a one-time code made as it is sent);
-    several new devices and summaries: "Open" only; other places get the link only."""
+    several new devices and summaries: "Open" only; other channels get the link only."""
 
     def setUp(self):
         super().setUp()
@@ -844,8 +844,8 @@ class AlertButtons(Base):
         return json.loads(self.fake.got[n]["body"]).get("actions")
 
     def test_one_new_device_gets_open_and_its_mine(self):
-        place = self.add()
-        self.alerts.deliver(place["id"], ALERT)
+        channel = self.add()
+        self.alerts.deliver(channel["id"], ALERT)
         open_it, mine = self.actions()
         self.assertEqual(open_it, {"action": "view", "label": "Open", "url": ALERT["link"], "clear": True})
         self.assertEqual({k: mine[k] for k in ("action", "label", "url", "method", "headers", "clear")}, {
@@ -861,30 +861,30 @@ class AlertButtons(Base):
         self.assertNotIn("code", ALERT)                                 # the shared alert is never changed
 
     def test_one_code_for_all_tries_and_one_per_message(self):
-        place = self.add()
+        channel = self.add()
         self.fake.answers = [503, 200]
-        self.alerts.deliver(place["id"], ALERT)
-        self.alerts.deliver(place["id"], ALERT)
+        self.alerts.deliver(channel["id"], ALERT)
+        self.alerts.deliver(channel["id"], ALERT)
         codes = [json.loads(self.actions(n)[1]["body"])["code"] for n in range(3)]
         self.assertEqual(codes[0], codes[1])
         self.assertNotEqual(codes[1], codes[2])
         self.assertEqual(len(self.alerts.codes.items), 2)
 
     def test_several_new_devices_and_summaries_get_open_only(self):
-        place = self.add()
+        channel = self.add()
         group = alerts.one([joined("TV"), joined("iPhone")], "http://192.168.1.20:8765")
         self.assertEqual(group["link"], "http://192.168.1.20:8765/#filter=new")
-        self.alerts.deliver(place["id"], group)
+        self.alerts.deliver(channel["id"], group)
         self.assertEqual(self.actions(), [{"action": "view", "label": "Open", "url": "http://192.168.1.20:8765/#filter=new", "clear": True}])
         quiet = alerts.summary(PHONE, [joined("TV")], 0, None, None, BASE, "http://192.168.1.20:8765")
-        self.alerts.deliver(place["id"], quiet)
+        self.alerts.deliver(channel["id"], quiet)
         self.assertEqual([a["label"] for a in self.actions(1)], ["Open"])
         self.assertEqual(alerts.one([joined("TV"), offline("NAS")], "http://cn")["link"], "http://cn")   # a mixed group: the page
         self.assertEqual(self.alerts.codes.items, {})
 
-    def test_other_places_get_the_link_only(self):
-        place = self.hook()
-        self.alerts.deliver(place["id"], ALERT)
+    def test_other_channels_get_the_link_only(self):
+        channel = self.hook()
+        self.alerts.deliver(channel["id"], ALERT)
         body = json.loads(self.fake.got[0]["body"])
         self.assertEqual(body["link"], ALERT["link"])
         self.assertNotIn("code", json.dumps(body))

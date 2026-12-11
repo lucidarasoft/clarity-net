@@ -134,7 +134,7 @@ const TIPS = {
     + "When on, ClarityNet also pings one address with each scan to show how fast the internet answers. "
     + "That company (Cloudflare or Google) then sees your public IP address. Nothing else leaves this computer.",
   alerts: "Desktop notifications on this computer, for the events you choose under Tell me when.",
-  places: "Where ClarityNet sends alerts: a phone app, a chat, email or a webhook. Choose what they tell you under Tell me when.",
+  channels: "Channels are where ClarityNet sends alerts: a phone app, a chat, email or a webhook. Choose what they tell you under Tell me when.",
   gotify: "1. In Gotify, open Apps and choose Create application.\n2. Copy its token.\n3. Type your Gotify address, like http://192.168.1.20:8080, and paste the token here.",
   pushover: "1. Sign in at pushover.net and copy Your User Key.\n2. Choose Create an Application, name it ClarityNet, and copy its API token.\n3. Paste both here. The Pushover app on your phone shows the alerts.",
   telegram: "1. In Telegram, open @BotFather, send /newbot and copy the token it gives.\n2. Open your new bot and send it any message.\n"
@@ -146,29 +146,34 @@ const TIPS = {
     + "3. User is usually your email address.\n4. Gmail and Outlook need an app password: make one in your account's security settings.",
   emailsec: "How the connection to the mail server is kept private. STARTTLS (port 587) and SSL (port 465) encrypt it and check the server's certificate. "
     + "None sends everything, the password too, without encryption: only for a mail server on your own network.",
-  placeprio: "How your phone shows the alert. High may sound even in quiet mode, depending on the phone.",
-  send: "All alerts: every event you chose under Tell me when. Only important: important devices offline, the internet and scan problems, for a place that should stay quiet.",
+  channelprio: "How your phone shows the alert. High may sound even in quiet mode, depending on the phone.",
+  send: "All alerts: every event you chose under Tell me when. Only important: important devices offline, the internet and scan problems, for a channel that should stay quiet.",
   rules: "Each switch decides whether that event sends an alert. Device alerts come only from networks whose alerts are on.",
   rulenew: "A device this network has never seen joins. Everything one scan finds comes in one message.",
   rulewatch: "A device you watch comes online or goes away. Turn on Alert on come and go in a device's details.",
   ruleimportant: "For devices that should always be on, like a NAS, camera or printer. Phones sleep often, so they are not good choices. "
     + "Mark a device Important in its details and choose how long it may be offline.",
-  ruleinternet: "The internet check gets no answer twice in a row, and again when it answers. Places at home get this alert at once; "
-    + "places on the internet (like ntfy.sh) get it only when the internet is back.",
+  ruleinternet: "The internet check gets no answer twice in a row, and again when it answers. Channels at home get this alert at once; "
+    + "channels on the internet (like ntfy.sh) get it only when the internet is back.",
   rulescans: "3 scans in a row fail, for example when the network is gone, and again when a scan works.",
   ruleaddress: "A device you marked as known shows up with a new IP address. Useful for printers and servers that should keep theirs.",
   rulesignin: "Someone signs in from a device and address that did not sign in during the last 90 days. The alert opens your signed-in devices, where you can sign it out.",
   ruleupdate: "A new ClarityNet version is out. A version that fixes a security problem always sends an alert.",
   important: "An alert when this device is offline longer than the time you choose, and again when it is back. "
     + "For devices that should always be on, like a NAS, camera or printer. Phones sleep often, so they are not good choices.",
-  ntfy: "ntfy is a free app that shows alerts on your phone. Anyone who knows the topic name can read it, so keep the long random name.",
+  ntfy: "1. Install the free ntfy app on your phone (App Store or Google Play).\n2. The topic is made for you. Keep the long random name: anyone who knows it can read it.\n"
+    + "3. Scan the QR code below with the phone's camera to subscribe, then choose Send a test.\n4. Your own ntfy server: change Server to its address.",
+  ntfytopic: "Anyone who knows the topic name can read its alerts, so keep the long random name.",
+  ntfyserver: "Keep ntfy.sh, the free public server. Change it only when you run your own ntfy server, like https://ntfy.example.com.",
+  ntfytoken: "Only needed for a protected topic: your own ntfy server with sign-in, or a reserved topic on ntfy.sh. "
+    + "Make one in ntfy under Account > Access tokens, or with ntfy token add on your server. It starts with tk_.",
   ntfyprio: "How your phone shows the alert. Normal suits most people. High and Max may sound and vibrate even in quiet mode, depending on the phone.",
   webhook: "ClarityNet sends a short JSON message to this address for each alert. Add a secret to let the receiver check it came from ClarityNet.",
-  whsecret: "With a secret, each message carries X-ClarityNet-Signature: sha256= and an HMAC of the message made with the secret. The receiver makes the same and compares.",
+  whsecret: "With a secret, each message carries X-ClarityNet-Signature: sha256= and an HMAC of the message made with the secret. The receiver makes the same and compares: see Check a webhook signature in the API guide.",
   quiethours: "No alerts are pushed in this time. When it ends, you get one message with what happened.",
   quietbreak: "New devices are still pushed at night, so you hear about strangers at once.",
   summary: "One message a day with devices seen, new devices, outages and internet downtime.",
-  alertlimit: "At most 10 alerts an hour per place, so a busy evening doesn't flood your phone. The rest stay in Activity.",
+  alertlimit: "At most 10 alerts an hour per channel, so a busy evening doesn't flood your phone. The rest stay in Activity.",
   alertactions: "Works when your phone can reach the dashboard (at home, or over a VPN). One new device: Open, and It's mine "
     + "to mark it known (each button works once, within a day). Several new devices: Open shows them all.",
   alertlink: "Alerts link here. Use an address your phone can open. Leave it empty to use the first address ClarityNet shows.",
@@ -209,7 +214,7 @@ const TIPS = {
   mqtttls: "TLS encrypts the connection and checks the broker's certificate. Brokers use port 8883 for it. Plain is fine on your home network.",
   mqttprefix: "Where Home Assistant looks for new devices. Keep homeassistant unless you changed it in Home Assistant's MQTT settings.",
   homescreen: "Over plain HTTP your phone makes a shortcut. Over HTTPS it can install ClarityNet as an app.",
-  restoresettings: "Also take the backup's settings: scan times, alert rules, quiet hours and the like. Alert places, passwords and sign-ins are never in a backup: set them again here.",
+  restoresettings: "Also take the backup's settings: scan times, alert rules, quiet hours and the like. Alert channels, passwords and sign-ins are never in a backup: set them again here.",
   keys: () => "<kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>Devices, Insights, Activity\n<kbd>/</kbd>Search\n"
     + (readOnly() ? "" : "<kbd>R</kbd>Scan now\n<kbd>N</kbd>Name devices\n<kbd>F</kbd>Find a device\n") + (SNAPSHOT ? "" : "<kbd>,</kbd>Settings\n") + "<kbd>Esc</kbd>Close or clear",
   autoupdate: () => (S && S.update && S.update.server
@@ -251,9 +256,9 @@ const cfg = () => (S && S.settings) || {every: 0, notify: false};      // backgr
    readOnly: nothing on the page changes anything, as in a saved report. SNAPSHOT alone still means "no server at all". */
 const viewer = () => !!(S && S.role === "viewer");
 const readOnly = () => !!SNAPSHOT || viewer();
-const alertsAny = () => (!!cfg().notify && !(S && S.server)) || !!(S && S.alerts && S.alerts.places.length);   // desktop notices or a place
+const alertsAny = () => (!!cfg().notify && !(S && S.server)) || !!(S && S.alerts && S.alerts.channels.length);   // desktop notices or a channel
 /* What a toast adds when an alert would reach nobody yet: there is nowhere to send it, or its rule (Tell me when) is off. */
-const alertHint = rule => !alertsAny() ? (S.server ? ". Add a place for alerts in Settings > Alerts" : ". Turn on alerts in Settings > Alerts")
+const alertHint = rule => !alertsAny() ? (S.server ? ". Add a channel for alerts in Settings > Alerts" : ". Turn on alerts in Settings > Alerts")
   : S.alerts && S.alerts.rules && S.alerts.rules[rule] === false ? ". Its alert is off in Settings > Alerts" : "";
 let theme = keep.get("theme", "auto");
 let filter = "all", query = "", order = keep.get("sort", "status"), groupSel = "";

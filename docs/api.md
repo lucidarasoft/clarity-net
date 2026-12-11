@@ -109,7 +109,7 @@ With metrics off, `/metrics` answers 404; without a token (or with a wrong one) 
 | `claritynet_scan_seconds` | gauge | | How long the last scan took |
 | `claritynet_last_scan_timestamp_seconds` | gauge | | When the last scan ended (seconds since 1970) |
 | `claritynet_scans_failed_total` | counter | | Scans that failed since ClarityNet started |
-| `claritynet_alerts_sent_total` | counter | `place` (`ntfy`, `telegram`, ...), `result` (`sent`, `failed`) | Alerts handed to alert places since ClarityNet started |
+| `claritynet_alerts_sent_total` | counter | `channel` (`ntfy`, `telegram`, ...), `result` (`sent`, `failed`) | Alerts handed to alert channels since ClarityNet started |
 | `claritynet_build_info` | gauge | `version`, `build` | Always 1; the version that runs |
 
 Only devices you named, marked as known, watch or chose as important get their own `claritynet_device_*` series
@@ -149,3 +149,20 @@ with urllib.request.urlopen(request, timeout=10) as answer:
     devices = json.load(answer)["devices"]
 print(sum(device["online"] for device in devices), "devices online")
 ```
+
+## Check a webhook signature
+
+A webhook channel with a **Secret** (Settings > Alerts) signs each alert. The header
+`X-ClarityNet-Signature: sha256=<hex>` holds the HMAC-SHA256 of the raw body bytes, made with the secret as the key.
+Make the same HMAC on your side and compare, in constant time, before you trust the alert:
+
+```python
+import hashlib, hmac
+
+def from_claritynet(body: bytes, header: str, secret: str) -> bool:
+    good = "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(good, header or "")
+```
+
+Use the body exactly as it arrived, before any JSON parsing. The format of the body is in
+[Alerts > Webhook format](alerts.md#webhook-format).

@@ -82,7 +82,7 @@ class Format(unittest.TestCase):
         self.assertEqual(found["claritynet_last_scan_timestamp_seconds", ""], "1767225600.25")
         self.assertEqual(found["claritynet_scans_failed_total", ""], "2")
         self.assertEqual([(k[1], v) for k, v in found.items() if k[0] == "claritynet_alerts_sent_total"],
-                         [('{place="ntfy",result="failed"}', "1"), ('{place="ntfy",result="sent"}', "5"), ('{place="telegram",result="sent"}', "3")])
+                         [('{channel="ntfy",result="failed"}', "1"), ('{channel="ntfy",result="sent"}', "5"), ('{channel="telegram",result="sent"}', "3")])
         self.assertEqual(found["claritynet_build_info", '{version="1.1.3",build="261116-0231-run57.1"}'], "1")
 
     def test_nothing_measured_yet(self):

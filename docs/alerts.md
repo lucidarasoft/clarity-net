@@ -13,7 +13,7 @@ Contents: [Phone alerts in 2 minutes](#phone-alerts-in-2-minutes) | [Where alert
 With [ntfy](https://ntfy.sh), a free phone app:
 
 1. Install ntfy on your phone (App Store or Google Play).
-2. In ClarityNet: Settings > Alerts > **Add a place** > **ntfy**.
+2. In ClarityNet: Settings > Alerts > **Add a channel** > **ntfy**.
 3. Scan the QR code with your phone's camera (or open the link on it) to subscribe. Keep the long random topic
    name: anyone who knows a topic on ntfy.sh can read it.
 4. Choose **Send a test**. Your phone shows it in a few seconds.
@@ -22,10 +22,10 @@ With [ntfy](https://ntfy.sh), a free phone app:
 
 ## Where alerts go
 
-**Send alerts to** lists the places. **This computer** gives desktop notices (not in server mode). Each place has
+**Send alerts to** lists the channels. **This computer** gives desktop notices (not in server mode). Each channel has
 **Send a test**, and its form says how to get what it needs.
 
-| Place | What you need |
+| Channel | What you need |
 |---|---|
 | ntfy | Nothing: the topic is made for you. Your own ntfy server works too (change the server address) |
 | Pushover | Your user key and an app token |
@@ -35,8 +35,13 @@ With [ntfy](https://ntfy.sh), a free phone app:
 | Email | Your mail server, with STARTTLS (port 587) or SSL (465). Gmail and Outlook need an app password |
 | Webhook | Any address that takes JSON, for Home Assistant, n8n and others ([format](#webhook-format)) |
 
-Each place takes **All alerts** or **Only important** (important devices, the internet and scan problems).
-Sending never holds up a scan: each alert is tried 3 times, and the place shows the last problem. Tokens,
+ntfy **Access token** (optional): only for a protected topic, on your own ntfy server with sign-in or a reserved
+topic on ntfy.sh. Make one in ntfy under Account > Access tokens (or `ntfy token add` on your server); it starts with
+`tk_`. See ntfy's [access tokens](https://docs.ntfy.sh/config/#access-tokens). Your own ntfy server: change **Server**
+to its address, like `https://ntfy.example.com`.
+
+Each channel takes **All alerts** or **Only important** (important devices, the internet and scan problems).
+Sending never holds up a scan: each alert is tried 3 times, and the channel shows the last problem. Tokens,
 passwords and webhook addresses stay in `secrets.json` in the data folder; the page shows only their last 4
 characters, and they never go into logs, saved reports or backups.
 
@@ -66,11 +71,11 @@ Insights shows them all in one card.
 
 ## Calm alerts
 
-For every place, and for desktop notices too:
+For every channel, and for desktop notices too:
 
 - Everything one scan finds comes as one message ("3 new devices: Galaxy-Tab, iPhone, Unknown (Espressif)").
-- At most 10 messages an hour per place. Then one "More alerts held back", and the rest wait for the summary.
-- **Quiet hours** (for example 23:00 to 07:00): nothing is sent. When they end, each place gets one message with what
+- At most 10 messages an hour per channel. Then one "More alerts held back", and the rest wait for the summary.
+- **Quiet hours** (for example 23:00 to 07:00): nothing is sent. When they end, each channel gets one message with what
   happened. **New devices still alert** lets strangers through at once.
 - **Daily summary** at a time you pick: devices seen, new devices, outages and internet downtime.
 
@@ -114,4 +119,4 @@ ClarityNet sends JSON with `POST`:
 | `test` | From **Send a test** |
 
 `level` is `normal` or `important`. With a secret, the header `X-ClarityNet-Signature: sha256=<hex>` holds an
-HMAC-SHA256 of the body made with that secret.
+HMAC-SHA256 of the body made with that secret. [How to check it](api.md#check-a-webhook-signature).

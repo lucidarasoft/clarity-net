@@ -11,7 +11,7 @@ from unittest import mock
 import support  # noqa: F401  (sandbox and path first)
 import claritynet
 from claritynet import alerts as alerting, scanner
-from claritynet.alerts import Alerts as Places
+from claritynet.alerts import Alerts as Channels
 from claritynet.scanner import Scanner
 from claritynet.store import Store
 from claritynet.system import ScanError
@@ -459,7 +459,7 @@ class Alerts(unittest.TestCase):
         store.devices = {"a": {"label": "TV"}, "b": {"label": "NAS"}, "c": {"label": "Sam's phone"}}
         for key in watch:
             store.devices[key]["watch"] = True
-        sweep = Scanner(demo=demo, store=store, server=server, alerts=Places(store, server=server))
+        sweep = Scanner(demo=demo, store=store, server=server, alerts=Channels(store, server=server))
         with mock.patch.object(alerting, "desktop_notify") as notify_mock:
             sweep.alerts.send(sweep._alert(fresh))
         return [call.args for call in notify_mock.call_args_list]
@@ -482,7 +482,7 @@ class Alerts(unittest.TestCase):
         self.assertEqual(self.alerts([[1, "a", "joined"], [1, "c", "left"]], watch=["c"], server=True), [])   # a server has no desktop
 
     def sent(self, fresh, network=True, demo=False, server=True, link="http://192.168.1.20:8765"):
-        """What _alert hands to the alert places (a fake sender with one place)."""
+        """What _alert hands to the alert channels (a fake sender with one channel)."""
         store = Store(None)
         store.enter("other", support.NET, 0)
         store.enter("first", support.NET, 0)
@@ -490,12 +490,12 @@ class Alerts(unittest.TestCase):
         store.devices = {"a": {"label": "TV", "ip": "192.168.1.5", "mac": "a", "vendor": "Sony"},
                          "c": {"label": "Sam's phone", "watch": True, "ip": "192.168.1.7"}}
         sender = mock.Mock()
-        sender.places.return_value = [{"id": "p1", "kind": "ntfy"}]
+        sender.channels.return_value = [{"id": "p1", "kind": "ntfy"}]
         sweep = Scanner(demo=demo, store=store, server=server, alerts=sender)
         sweep.addresses = [link]
         return sweep._alert(fresh)
 
-    def test_places_get_each_new_device_and_watched_ones(self):
+    def test_channels_get_each_new_device_and_watched_ones(self):
         got = self.sent([[5, "a", "joined"], [6, "c", "left"], [7, "b", "left"]])
         self.assertEqual(got, [
             {"event": "joined", "time": 5, "link": "http://192.168.1.20:8765/#device=a", "rule": "new", "level": "normal",
@@ -524,7 +524,7 @@ class Alerts(unittest.TestCase):
             sweep.run()
         self.assertEqual(held, [(False, 2, "http://127.0.0.1:8765")])
 
-    def test_places_quiet_when_the_network_or_demo_says_so(self):
+    def test_channels_quiet_when_the_network_or_demo_says_so(self):
         self.assertEqual(self.sent([[5, "a", "joined"]], network=False), [])
         self.assertEqual(self.sent([[5, "a", "joined"]], demo=True), [])
         self.assertEqual(self.sent([[5, "a", "joined"]], link="")[0]["link"], "")     # no address known yet: no link
@@ -541,7 +541,7 @@ class Alerts(unittest.TestCase):
             sweep.network = {"cidr": support.NET, "id": "home"}
             return [dict(device) for device in rounds.pop(0)]
         told, shots = [], []
-        sweep.alerts = Places(store)
+        sweep.alerts = Channels(store)
         with mock.patch.object(sweep, "_scan", side_effect=scan), mock.patch.object(sweep, "plan_checks"), \
                 mock.patch.object(alerting, "desktop_notify", side_effect=lambda *a: told.append(a)):
             for n in range(3):
@@ -562,7 +562,7 @@ class Alerts(unittest.TestCase):
 
 class Rules(unittest.TestCase):
     """#42: which events send alerts (store.RULES), important devices, the internet and scan problems. Fake time: each
-    scan is run() at the time given; the alert places are a fake sender with one place."""
+    scan is run() at the time given; the alert channels are a fake sender with one channel."""
 
     NAS_MAC, TV_MAC = "00:11:32:d4:90:6a", "b0:a7:37:c1:08:5d"
 
@@ -570,7 +570,7 @@ class Rules(unittest.TestCase):
         self.store = Store(None)
         self.store.configure({"every": 300, "internet": "1.1.1.1"})
         self.sender = mock.Mock()
-        self.sender.places.return_value = [{"id": "p1", "kind": "ntfy"}]
+        self.sender.channels.return_value = [{"id": "p1", "kind": "ntfy"}]
         self.sweep = Scanner(store=self.store, server=True, alerts=self.sender)
         self.sweep.addresses = ["http://192.168.1.20:8765"]
         self.problem, self.online = None, True
@@ -687,7 +687,7 @@ class Rules(unittest.TestCase):
         t, told = 1_000_000, []
         store = Store(None)
         store.configure({"notify": True})
-        sweep = Scanner(store=store, alerts=Places(store))
+        sweep = Scanner(store=store, alerts=Channels(store))
         devices = [[self.NAS_MAC, self.TV_MAC], [self.TV_MAC]]
 
         def fake():
@@ -744,14 +744,14 @@ class Schedule(unittest.TestCase):
     def test_the_tick_ends_quiet_hours_with_background_scans_off(self):
         store = Store(None)
         store.configure({"notify": True, "quiet": {"on": True, "from": "23:00", "to": "07:00"}})
-        places = Places(store)
-        sweep = Scanner(store=store, alerts=places)
+        channels = Channels(store)
+        sweep = Scanner(store=store, alerts=channels)
         sweep.wake, told = Wake(rounds=2), []
         night, morning = support.local_epoch(2026, 12, 11, 2, 0), support.local_epoch(2026, 12, 11, 7, 0)
         alert = {"event": "offline", "time": night, "since": night - 900, "rule": "important", "level": "important",
                  "device": {"name": "NAS"}, "link": ""}
         with mock.patch.object(alerting, "desktop_notify", side_effect=lambda *a: told.append(a)):
-            places.send([alert], now=night)
+            channels.send([alert], now=night)
             self.assertEqual(told, [])                                           # quiet hours: held
             clock = iter([morning - 60])                                         # the first round still in quiet hours
             with mock.patch.object(alerting.time, "time", side_effect=lambda: next(clock, morning)), \
