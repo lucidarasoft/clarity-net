@@ -183,7 +183,7 @@ def page_for(snapshot=None, nonce=None, base=""):
 
 @functools.lru_cache(maxsize=1)
 def words():
-    """The passphrase words (web/words.txt): short, common English words, one per line, under a # header."""
+    """The passphrase words (web/words.txt, the EFF short word list): one per line, under a # header."""
     return [line for line in read_web("words.txt").splitlines() if line and not line.startswith("#")]
 
 
@@ -956,20 +956,35 @@ class Handler(BaseHTTPRequestHandler):
         entries, more = self.server.auth.security.page(before)
         return {"entries": entries, "more": more}
 
+    def owner_again(self, data):
+        """A change that lets someone in (a new access token, a family password, two-step on) needs the owner password
+        again, {"current"} (ASVS 7.5.1), so a browser left signed in can't hand out a way back in. Home Assistant's
+        panel with no password yet has none to ask (Home Assistant signed the owner in)."""
+        auth = self.server.auth
+        if self.base and auth.needed():
+            return
+        current = data.get("current")
+        if not (isinstance(current, str) and current):
+            raise signin.Refused(400, "Type your password.", "current")
+        auth.confirm(current, str(self.client_ip()), self.device())
+
     def family_view(self):
-        """Settings > Security > Family view: {"password"} turns it on (or sets a new family password), {"off": true}
-        turns it off. Either way every family device is signed out."""
+        """Settings > Security > Family view: {"password", "current"} turns it on (or sets a new family password),
+        {"off": true} turns it off. Either way every family device is signed out."""
         data = self.body()
         password = None if data.get("off") is True else self.password_in(data)
+        if password is not None:
+            self.owner_again(data)
         self.server.auth.set_viewer(password, str(self.client_ip()), self.device())
 
     def two_step(self):
-        """Settings > Security > Two-step sign-in: {"action": "begin"} -> the secret and its otpauth:// address (the
-        page draws the QR code); {"action": "confirm", "code"} -> the recovery codes, shown once; {"action": "off",
-        "password"}."""
+        """Settings > Security > Two-step sign-in: {"action": "begin", "current"} -> the secret and its otpauth://
+        address (the page draws the QR code); {"action": "confirm", "code"} -> the recovery codes, shown once;
+        {"action": "off", "password"}."""
         data, auth = self.body(), self.server.auth
         action, address, device = data.get("action"), str(self.client_ip()), self.device()
         if action == "begin":
+            self.owner_again(data)
             secret = auth.two_step_begin()
             return {"secret": secret, "uri": signin.otp_uri(secret, socket.gethostname().split(".")[0])}
         if action == "confirm" and isinstance(data.get("code"), str):
@@ -983,8 +998,9 @@ class Handler(BaseHTTPRequestHandler):
         return {"tokens": self.server.auth.tokens.public()}
 
     def new_token(self):
-        """{"name", "rights": "read" | "change", "days": 30 | 90 | 365 | 0} -> the token, shown this one time."""
+        """{"name", "rights": "read" | "change", "days": 30 | 90 | 365 | 0, "current"} -> the token, shown this one time."""
         data, tokens = self.body(), self.server.auth.tokens
+        self.owner_again(data)
         token, made = tokens.make(data.get("name"), data.get("rights"), data.get("days"))
         self.note("token_new", made["name"])
         return {"token": token, "id": made["id"], "tokens": tokens.public()}

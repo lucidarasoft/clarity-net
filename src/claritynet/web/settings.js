@@ -7,8 +7,8 @@ let sessionRows = null, sessionsAll = false, pwOpen = false, securityFrozen = ""
 let tokenRows = null, tokenForm = false, tokenMade = null, activity = null, activityMore = false;
 /* Family view and two-step sign-in (security.js part below): famForm: the family password form is open ("on" or "change");
    famMade: the password just set, shown once to share; twoSetup: {secret, uri} while the QR code shows; twoCodes: the
-   recovery codes, shown once; twoOff: the "Turn off" form (it asks for the password). */
-let famForm = "", famMade = "", twoSetup = null, twoCodes = null, twoOff = false;
+   recovery codes, shown once; twoOff: the "Turn off" form (it asks for the password); twoAsk: the password before the QR code. */
+let famForm = "", famMade = "", twoSetup = null, twoCodes = null, twoOff = false, twoAsk = false;
 const SESSIONS_SHOWN = 5;
 
 /* `nets`: open straight on Settings > Networks (from the network menu), searching for `query`. */
@@ -233,10 +233,28 @@ function goneNote(c) {
 
 /* Home Assistant's panel signs the owner in by itself: the password, for ClarityNet's own address, may not be set yet. */
 const noPassword = () => !!S.ingress && S.password === false;
+/* A change that lets someone in (a new token, a family password, two-step on) asks for the owner's password again, so
+   nobody can do it on a device left signed in. In that panel with no password yet there is none to ask (nor does the server). */
+const againHTML = id => noPassword() ? "" : authPassword(id, `Your password${info("again")}`, "current-password");
+const againSent = id => $(id) ? {current: $(id).value} : {};
+function againMissing(id) {
+  const field = $(id);
+  if (!field || field.value) return false;
+  authSay(field, "Type your password.");
+  field.focus();
+  return true;
+}
+/* A refused change: about the password (or a wait after wrong ones) under its box, anything else under `other`. */
+function againSay(answer, id, other, go) {
+  const field = (answer.field === "current" || answer.wait) && $(id) ? $(id) : other;
+  if (answer.wait) return authWait(field, go, answer.wait, "throttle");
+  authSay(field, answer.error);
+  field.focus();
+}
 /* Security: the password (Change opens a form in place), every signed-in device (this one first), access tokens and
    the activity log. While a form is open (or a new token shows) the section is not redrawn, so what is typed, shown and
    said in it stays. */
-const securityBusy = () => pwOpen || tokenForm || !!tokenMade || !!famForm || !!famMade || !!twoSetup || !!twoCodes || twoOff;
+const securityBusy = () => pwOpen || tokenForm || !!tokenMade || !!famForm || !!famMade || !!twoSetup || !!twoCodes || twoOff || twoAsk;
 function securityBody() {
   if (securityBusy() && securityFrozen) return securityFrozen;
   const rows = sessionRows || [], shown = sessionsAll ? rows : rows.slice(0, SESSIONS_SHOWN), more = rows.length - shown.length;
@@ -284,6 +302,7 @@ function tokenFormHTML() {
     <p class="a-err" id="tk-name-err" aria-live="polite"></p>
     <p class="a-label">It can${info("tokenrights")}</p>${tokenSeg("rights", "It can", RIGHTS, "read")}
     <p class="a-label">Ends</p>${tokenSeg("days", "Ends", TOKEN_DAYS, 365)}
+    ${againHTML("tk-cur")}
     <div class="pw-acts"><button class="btn sm" type="button" data-tok="cancel">Cancel</button><button class="btn sm solid tk-go" type="submit">Make token</button></div>
   </form>`;
 }
@@ -315,12 +334,13 @@ async function makeToken(form) {
   const name = $("tk-name"), go = form.querySelector(".tk-go");
   if (go.disabled) return;
   if (!name.value.trim()) { authSay(name, "Give the token a name, like Home Assistant."); return name.focus(); }
+  if (againMissing("tk-cur")) return;
   const pick = what => form.querySelector(`[data-tk="${what}"][aria-pressed="true"]`).dataset.value;
   authBusy(go, "Making…");
-  const answer = await authPost("/api/tokens/new", {name: name.value.trim(), rights: pick("rights"), days: +pick("days")});
+  const answer = await authPost("/api/tokens/new", {name: name.value.trim(), rights: pick("rights"), days: +pick("days"), ...againSent("tk-cur")});
   authBusy(go);
   if (answer.status === 401) return signedOut();
-  if (!answer.ok) { authSay(name, answer.error); return name.focus(); }
+  if (!answer.ok) return againSay(answer, "tk-cur", name, go);
   tokenRows = answer.body.tokens;
   tokenForm = false;
   tokenMade = {name: tokenRows.find(t => t.id === answer.body.id).name, token: answer.body.token};
@@ -364,37 +384,66 @@ function integrationsBody() {
   return mqttRows() + metricsRows();
 }
 
+/* "Make a token" asks for the password first (mxAsk); while that form is open the rows are not redrawn. */
+let mxAsk = false, mxFrozen = "";
 function metricsRows() {
+  if (mxAsk && mxFrozen) return mxFrozen;
   const on = !!cfg().metrics, url = metricsAddress(), made = (tokenRows || []).filter(t => t.name.startsWith("Prometheus"));
   const last = made[0], note = !made.length ? "Read only, for Prometheus"
     : `${last.name} · ${last.used ? "Used " + ago(last.used) : "Not used yet"}`;
-  return setRow("Prometheus metrics", "metrics", setSwitch("metrics", on, "Prometheus metrics"), on ? "Counts and answer times at /metrics" : "Off")
+  const html = setRow("Prometheus metrics", "metrics", setSwitch("metrics", on, "Prometheus metrics"), on ? "Counts and answer times at /metrics" : "Off")
     + (on ? `<div class="set-path mx-url"><span title="${esc(url)}">${esc(url)}</span>`
       + `<button class="copy" type="button" data-copy="${esc(url)}" data-said="the address" aria-label="Copy the scrape address" title="Copy">${I.copy}</button></div>`
-      + (tokenMade && tokenMade.metrics ? tokenMadeHTML()
+      + (tokenMade && tokenMade.metrics ? tokenMadeHTML() : mxAsk ? metricsAskHTML()
         : setRow("Access token", "", '<button class="btn sm" type="button" data-mx="token">Make a token</button>', tokenRows ? note : "Looking…")) : "");
+  return mxAsk ? (mxFrozen = html) : html;
+}
+
+function metricsAskHTML() {
+  return `<form class="pw-form mx-ask" id="mx-ask" novalidate aria-label="Make a token for Prometheus">
+    ${againHTML("mx-cur")}
+    <div class="pw-acts"><button class="btn sm" type="button" data-mx="cancel">Cancel</button><button class="btn sm solid mx-go" type="submit">Make token</button></div>
+  </form>`;
+}
+
+function mxShow(ask, to) {
+  mxAsk = ask;
+  mxFrozen = "";
+  renderSettings();
+  const el = to && $("set-body").querySelector(to);
+  if (el) { el.closest(".pw-form, .set-row").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"}); el.focus({preventScroll: true}); }
 }
 
 async function metricsAction(button) {
-  if (button.dataset.mx === "done") {
+  const what = button.dataset.mx;
+  if (what === "done") {
     tokenMade = null;
     securityFrozen = "";
     renderSettings();
     const to = $("set-body").querySelector('[data-mx="token"]');
     return to && to.focus({preventScroll: true});
   }
-  if (button.disabled) return;
+  if (what === "cancel") return mxShow(false, '[data-mx="token"]');
+  if (!noPassword()) return mxShow(true, "#mx-cur");
+  makeMetricsToken(button);
+}
+
+/* A read-only token named Prometheus (Prometheus 2 ...), shown once. `go`: the button that waits; the password box, if any, is in its form. */
+async function makeMetricsToken(go) {
+  if (go.disabled || againMissing("mx-cur")) return;
   const taken = new Set((tokenRows || []).map(t => t.name));
   let name = "Prometheus";
   for (let n = 2; taken.has(name); n++) name = `Prometheus ${n}`;
-  authBusy(button, "Making…");
-  const answer = await authPost("/api/tokens/new", {name, rights: "read", days: 365});
-  authBusy(button);
+  authBusy(go, "Making…");
+  const answer = await authPost("/api/tokens/new", {name, rights: "read", days: 365, ...againSent("mx-cur")});
+  authBusy(go);
   if (answer.status === 401) return signedOut();
-  if (!answer.ok) return toast(answer.error);
+  if (!answer.ok) return $("mx-cur") ? againSay(answer, "mx-cur", $("mx-cur"), go) : toast(answer.error);
   tokenRows = answer.body.tokens;
   tokenForm = false;
   tokenMade = {name, token: answer.body.token, metrics: true};
+  mxAsk = false;
+  mxFrozen = "";
   securityFrozen = "";
   renderSettings();
   const copyBtn = $("set-body").querySelector(".tk-code [data-copy]");
@@ -623,12 +672,12 @@ function passwordForm() {
 /* ---------- two-step sign-in: a code from an authenticator app after the password ---------- */
 const groupKey = key => key.replace(/(.{4})/g, "$1 ").trim();     // JBSW Y3DP ...: easier to type by hand
 function twoStepBlock() {
-  const t = S.two_step || {on: false, left: 0}, busy = twoSetup || twoCodes || twoOff;
+  const t = S.two_step || {on: false, left: 0}, busy = twoSetup || twoCodes || twoOff || twoAsk;
   const left = t.left <= 2 ? `<b class="ts-low">${t.left} recovery ${plural(t.left, "code", "codes")} left</b>` : `${t.left} recovery codes left`;
-  const note = twoCodes ? "On" : t.on ? `On · ${left}${info("recovery")}` : twoSetup ? "Scan the code, then type what your app shows" : "A code from an app after your password";
+  const note = twoCodes ? "On" : t.on ? `On · ${left}${info("recovery")}` : twoSetup ? "Scan the code, then type what your app shows" : twoAsk ? "Type your password to go on" : "A code from an app after your password";
   const button = busy ? "" : t.on ? '<button class="btn sm" type="button" data-two="off">Turn off</button>' : '<button class="btn sm" type="button" data-two="begin">Turn on</button>';
   return setRow("Two-step sign-in", "twostep", button, note, "ts-head")
-    + (twoCodes ? recoveryHTML() : twoSetup ? twoSetupHTML() : twoOff ? twoOffHTML() : "");
+    + (twoCodes ? recoveryHTML() : twoSetup ? twoSetupHTML() : twoOff ? twoOffHTML() : twoAsk ? twoAskHTML() : "");
 }
 
 function twoSetupHTML() {
@@ -665,11 +714,19 @@ function twoOffHTML() {
   </form>`;
 }
 
+function twoAskHTML() {
+  return `<form class="pw-form ts-ask" id="ts-ask" novalidate aria-label="Turn on two-step sign-in">
+    ${againHTML("ts-cur")}
+    <div class="pw-acts"><button class="btn sm" type="button" data-two="cancel">Cancel</button><button class="btn sm solid ts-go" type="submit">Next</button></div>
+  </form>`;
+}
+
 /* Open or close one of the cards; `to` gets the focus afterwards. */
 function twoShow(changes, to) {
   if ("setup" in changes) twoSetup = changes.setup;
   if ("codes" in changes) twoCodes = changes.codes;
   if ("off" in changes) twoOff = changes.off;
+  if ("ask" in changes) twoAsk = changes.ask;
   securityFrozen = "";
   renderSettings();
   const el = to && $("set-body").querySelector(to);
@@ -678,23 +735,26 @@ function twoShow(changes, to) {
 
 async function twoAction(button) {
   const what = button.dataset.two;
-  if (what === "begin") {
-    if (button.disabled) return;
-    authBusy(button, "Starting…");
-    const answer = await authPost("/api/two-step", {action: "begin"});
-    authBusy(button);
-    if (answer.status === 401) return signedOut();
-    if (!answer.ok) return toast(answer.error);
-    return twoShow({setup: answer.body}, "#ts-code");
-  }
+  if (what === "begin") return noPassword() ? beginTwoStep(button) : twoShow({ask: true}, "#ts-cur");
   if (what === "off") return twoShow({off: true}, "#ts-pass");
-  if (what === "cancel") return twoShow({setup: null, off: false}, '[data-two="begin"], [data-two="off"]');
+  if (what === "cancel") return twoShow({setup: null, off: false, ask: false}, '[data-two="begin"], [data-two="off"]');
   if (what === "download") {
     const text = ["ClarityNet recovery codes", `For ${homeAddress()}`, `Made ${new Date().toLocaleString()}`, "",
       "Each code signs you in once, in place of a code from your app.", "", ...twoCodes.map((code, i) => `${i + 1}. ${code}`), ""].join("\r\n");
     return saveFile(new Blob([text], {type: "text/plain"}), "recovery-codes", "txt", true);
   }
   if (what === "done") return twoShow({codes: null}, '[data-two="off"]');
+}
+
+/* The secret and its QR code (after the password, when there is one). `go`: the button that waits. */
+async function beginTwoStep(go) {
+  if (go.disabled || againMissing("ts-cur")) return;
+  authBusy(go, "Starting…");
+  const answer = await authPost("/api/two-step", {action: "begin", ...againSent("ts-cur")});
+  authBusy(go);
+  if (answer.status === 401) return signedOut();
+  if (!answer.ok) return $("ts-cur") ? againSay(answer, "ts-cur", $("ts-cur"), go) : toast(answer.error);
+  twoShow({setup: answer.body, ask: false}, "#ts-code");
 }
 
 async function confirmTwoStep(form) {
@@ -760,6 +820,7 @@ function familyFormHTML() {
     ${authPassword("fv-again", "Family password again", "new-password")}
     <div class="a-suggest"><button class="a-link" type="button" data-fam="suggest">Suggest a passphrase</button>${info("passphrase")}</div>
     <p class="a-note" id="fv-written" hidden aria-live="polite">You can copy it to share on the next step.</p>
+    ${againHTML("fv-cur")}
     <div class="pw-acts"><button class="btn sm" type="button" data-fam="cancel">Cancel</button><button class="btn sm solid fv-go" type="submit">${famForm === "on" ? "Turn on" : "Save password"}</button></div>
   </form>`;
 }
@@ -815,12 +876,13 @@ async function saveFamily(form) {
   if (go.disabled) return;
   const problem = authNewProblem(pass, again);
   if (problem) { authSay(...problem); return problem[0].focus(); }
+  if (againMissing("fv-cur")) return;
   const changing = famForm === "change";
   authBusy(go, "Saving…");
-  const answer = await authPost("/api/viewer", {password: pass.value});
+  const answer = await authPost("/api/viewer", {password: pass.value, ...againSent("fv-cur")});
   authBusy(go);
   if (answer.status === 401) return signedOut();
-  if (!answer.ok) { authSay(pass, answer.error); return pass.focus(); }
+  if (!answer.ok) return againSay(answer, "fv-cur", pass, go);
   S = answer.body;
   famShow("", pass.value, ".fv-made [data-copy]");
   render(true);
@@ -910,7 +972,8 @@ async function savePassword(form) {
 
 $("settings").addEventListener("submit", event => {
   const id = event.target.id;
-  const send = {"pw-form": savePassword, "pl-form": savePlace, "mq-form": saveMqtt, "tk-form": makeToken, "fv-form": saveFamily, "ts-form": confirmTwoStep, "ts-off": turnOffTwoStep}[id];
+  const send = {"pw-form": savePassword, "pl-form": savePlace, "mq-form": saveMqtt, "tk-form": makeToken, "fv-form": saveFamily, "ts-form": confirmTwoStep, "ts-off": turnOffTwoStep,
+                "ts-ask": form => beginTwoStep(form.querySelector(".ts-go")), "mx-ask": form => makeMetricsToken(form.querySelector(".mx-go"))}[id];
   if (!send) return;
   event.preventDefault();
   send(event.target);
@@ -928,7 +991,7 @@ $("settings").addEventListener("input", event => {
     if ($("mq-said")) { $("mq-said").className = "pl-said"; $("mq-said").textContent = ""; }
     return;
   }
-  if (id === "tk-name" || id === "fv-again" || id === "ts-code" || id === "ts-pass") return authSay(event.target, "");
+  if (["tk-name", "fv-again", "ts-code", "ts-pass", "tk-cur", "fv-cur", "ts-cur", "mx-cur"].includes(id)) return authSay(event.target, "");
   if (id === "fv-pass") { authSay(event.target, ""); authLength(event.target); $("fv-written").hidden = true; return; }
   if (id !== "pw-cur" && id !== "pw-new" && id !== "pw-again") return;
   authSay(event.target, "");
@@ -1036,7 +1099,7 @@ $("settings").addEventListener("click", event => {
     if (name === "nets") return showNetsPage(true);
     if (name === "notify") return change("/api/settings", {notify: !cfg().notify}, cfg().notify ? "Desktop alerts off" : "Desktop alerts on");
     if (name === "goinet") return flashInternet();
-    if (name === "metrics") return change("/api/settings", {metrics: !cfg().metrics}, cfg().metrics ? "Prometheus metrics off" : "Prometheus metrics on");
+    if (name === "metrics") { mxAsk = false; mxFrozen = ""; return change("/api/settings", {metrics: !cfg().metrics}, cfg().metrics ? "Prometheus metrics off" : "Prometheus metrics on"); }
     if (name === "quiet" || name === "quietbreak" || name === "summary") return calmSwitch(name);
     if (name === "theme") { setTheme(value, set); return renderSettings(); }
     if (name === "startup") return change("/api/startup", {on: !S.startup}, S.startup ? "ClarityNet won't start at sign-in" : "ClarityNet will start at sign-in");

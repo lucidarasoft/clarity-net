@@ -30,9 +30,10 @@ def folder_for(test):
 
 
 def fast(test):
-    patcher = mock.patch.object(auth, "SCRYPT", FAST)
-    patcher.start()
-    test.addCleanup(patcher.stop)
+    for name in ("SCRYPT", "RECOVERY_SCRYPT"):
+        patcher = mock.patch.object(auth, name, FAST)
+        patcher.start()
+        test.addCleanup(patcher.stop)
 
 
 class Clock:
@@ -54,8 +55,12 @@ class Rules(unittest.TestCase):
     def test_rules_table(self):
         for password, refused in (("a" * 14 + "b", None), ("abcdefghijklmn", "at least 15"), ("x" * 127 + "y", None),
                                   ("xy" * 64 + "z", "at most 128"), ("aaaaaaaaaaaaaaaaaaaa", "repeat"),
-                                  ("my ClarityNet box 2026", "ClarityNet"), ("PasswordPassword", "too common"),
+                                  ("my ClarityNet box 2026", "ClarityNet"), ("PasswordPassword", "repeat the same part"), ("Password1234567", "too common"),
                                   ("correct horse battery staple", "too common"), ("1234567890123456", "too common"),
+                                  ("abc abc abc abc abc", "repeat the same part"), ("kettlekettlekettle", "repeat the same part"),
+                                  ("ABCDEFGHIJKLMNOPQ", "too common"), ("zyxwvutsrqponml", "too common"), ("9876543210987654", "too common"),
+                                  ("qwertyuiopasdfghj", "too common"), ("1qaz2wsx3edc4rfv5tgb", "too common"), ("azertyuiopqsdfg", "too common"),
+                                  ("kettle meadow lantern", None), ("abcdefghijklmnox", None),
                                   ("ünïcödé wörds ok", None), ("🐱🐶🐭🐹🐰🦊🐻🐼🐨🐯🦁🐮🐷🐸🐵", None),
                                   ("🐱🐶🐭🐹🐰🦊🐻🐼🐨🐯🦁🐮🐷🐸", "at least 15")):
             reason = auth.check_rules(password)
@@ -942,6 +947,17 @@ class TwoStep(unittest.TestCase):
             self.owner.login_code(self.owner.login(GOOD, False, HOME)[1], "", codes[3], HOME)
         self.assertEqual((used.exception.status, used.exception.field), (401, "recovery"))
         self.assertIn("recovery_used", [e["event"] for e in self.owner.security.page()[0]])
+
+    def test_recovery_codes_are_kept_as_salted_hashes(self):
+        _, codes = self.turn_on()
+        kept = Auth(self.folder).two["recovery"]
+        self.assertEqual(len({key.rpartition("$")[0] for key in kept}), 1)              # one salt and set of values
+        kind, params, salt, _ = auth.parse(kept[0])
+        self.assertEqual((kind, params, len(salt)), ("scrypt", auth.RECOVERY_SCRYPT, 16))
+        text = (self.folder / "auth.json").read_text(encoding="utf-8")
+        self.assertFalse(any(code.replace("-", "") in text or auth.digest(code.replace("-", "")) in text for code in codes))
+        self.assertEqual(auth.recovery_hash(codes[0], ["not a hash", *kept]), kept[0].rpartition("$")[2])
+        self.assertEqual(auth.recovery_hash(codes[0], ["0" * 64]), "")                 # unreadable keys: no code matches
 
     def test_a_pending_sign_in_ends(self):
         secret, _ = self.turn_on()
