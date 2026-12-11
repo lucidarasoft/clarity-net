@@ -36,7 +36,7 @@ UPDATE_FIELDS = {"update_checked": 0,             # what the updater remembers (
                  "updated_to": "",                # the version just installed, until the page has shown it,
                  "update_alerted": "",            # the newest version an alert was considered for (once each),
                  "update_result": 0}              # and the Linux service's helper result already shown (its time)
-ALERT_FIELDS = ("places",                         # alert places (alerts.py), without their secrets (secrets.json),
+ALERT_FIELDS = ("channels",                       # alert channels (alerts.py), without their secrets (secrets.json),
                 "alert_link")                     # and the dashboard address alerts link to ("": the first one it prints)
 MQTT = {"on": False, "host": "", "port": 1883, "user": "", "tls": False,   # Home Assistant (MQTT), mqtt.py: the broker
         "prefix": "homeassistant"}               # and Home Assistant's discovery prefix; its password lives in secrets.json
@@ -54,7 +54,7 @@ INTERNET_NAMES = {"cloudflare": "1.1.1.1", "google": "8.8.8.8"}   # short names 
 KIND_NAMES = ("router", "computer", "phone", "tv", "speaker", "printer", "console", "plug", "unknown")
 BACKUP_MOST = 5 * 1024 * 1024                     # the biggest backup file a restore takes (that upload route's own limit)
 BACKUP_SETTINGS = ("every", "notify", "keep", "asked", "internet", "new_net", "gone", "updates", "rules", "quiet", "summary")
-                                                  # the settings a backup holds: never update state, alert places or links
+                                                  # the settings a backup holds: never update state, alert channels or links
 EVENT_KINDS = frozenset(("joined", "back", "left", "offline", "online", "internet_down", "internet_back", "scans_failing", "scans_ok"))
 MOST_STAYS = 2000                                 # stays per device or network a backup may bring
 NOT_BACKUP = "This file isn't a ClarityNet backup."
@@ -355,7 +355,7 @@ class Store:
         self.networks, self.current = {}, ""        # id -> network (see _enter); current: the last scan's network
         self._loose = {"devices": {}, "events": []}   # devices before the first scan (and a 1.0 file's set-up ones)
         self.settings, self._fresh = {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask",   # asked: "Keep watching" was answered
-                                      "gone": 10, "updates": True, **UPDATE_FIELDS, "places": [], "alert_link": "",
+                                      "gone": 10, "updates": True, **UPDATE_FIELDS, "channels": [], "alert_link": "",
                                       "rules": {}, "quiet": dict(QUIET), "summary": dict(SUMMARY),
                                       "metrics": False, "mqtt": dict(MQTT)}, []   # rules: the owner's choices only (RULES has the rest); metrics: /metrics on
         self._saved, self._dirty = float("-inf"), False   # _saved: time.monotonic() of the last write (never yet)
@@ -430,8 +430,8 @@ class Store:
         self.settings["updates"] = self.settings["updates"] is not False
         rules = self.settings["rules"]
         self.settings["rules"] = {k: v for k, v in rules.items() if k in RULES and isinstance(v, bool)} if isinstance(rules, dict) else {}
-        if not isinstance(self.settings["places"], list):                 # a hand-edited file: forget it
-            self.settings["places"] = []
+        if not isinstance(self.settings["channels"], list):                 # a hand-edited file: forget it
+            self.settings["channels"] = []
         if not isinstance(self.settings["alert_link"], str):
             self.settings["alert_link"] = ""
         for name, usual in (("quiet", QUIET), ("summary", SUMMARY)):
@@ -482,7 +482,7 @@ class Store:
 
     def export(self):
         """A backup, as JSON text: every network with its devices and activity, and the normal settings
-        (BACKUP_SETTINGS). Never the update state, alert places or links, and nothing from the other files (passwords,
+        (BACKUP_SETTINGS). Never the update state, alert channels or links, and nothing from the other files (passwords,
         sessions, tokens, alert secrets, the security log). restore() takes it back."""
         with self.lock:
             data = {"version": 2, "backup": {"made": round(time.time()), "app": version_text()},
@@ -838,7 +838,7 @@ class Store:
             self.save()
 
     def set_alerting(self, **fields):
-        """The alert places (checked by alerts.Alerts) or the address alerts link to (ALERT_FIELDS), saved at once."""
+        """The alert channels (checked by alerts.Alerts) or the address alerts link to (ALERT_FIELDS), saved at once."""
         with self.lock:
             self.settings.update({k: v for k, v in fields.items() if k in ALERT_FIELDS})
             self.save()

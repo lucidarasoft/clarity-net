@@ -229,12 +229,12 @@ function mqttFormHTML(m) {
   const tls = m.tls ? "tls" : "plain";
   return `<form class="pl-form mq-form" id="mq-form" novalidate aria-label="Home Assistant (MQTT)">
     <div class="pl-head">${mqttIcon()}<b>MQTT broker</b><span class="pl-howto">How to set it up${info("mqtthow")}</span></div>
-    ${placeField("mq-host", "Broker", m.host, {placeholder: "192.168.1.10", max: 253})}
-    ${placeSeg("tls", "Connection", "mqtttls", [["plain", "Plain"], ["tls", "TLS"]], tls)}
-    ${placeField("mq-port", "Port", m.port, {type: "number", max: 5})}
-    ${placeField("mq-user", "User", m.user, {placeholder: "A Home Assistant user", max: 100})}
-    ${placeField("mq-password", "Password", "", {secret: true, max: 200, placeholder: m.password ? "Saved. Leave empty to keep it" : ""})}
-    ${placeField("mq-prefix", "Discovery prefix", m.prefix, {placeholder: "homeassistant", max: 64, tip: "mqttprefix"})}
+    ${formField("mq-host", "Broker", m.host, {placeholder: "192.168.1.10", max: 253})}
+    ${formSeg("tls", "Connection", "mqtttls", [["plain", "Plain"], ["tls", "TLS"]], tls)}
+    ${formField("mq-port", "Port", m.port, {type: "number", max: 5})}
+    ${formField("mq-user", "User", m.user, {placeholder: "A Home Assistant user", max: 100})}
+    ${formField("mq-password", "Password", "", {secret: true, max: 200, placeholder: m.password ? "Saved. Leave empty to keep it" : ""})}
+    ${formField("mq-prefix", "Discovery prefix", m.prefix, {placeholder: "homeassistant", max: 64, tip: "mqttprefix"})}
     <div class="pl-test"><button class="btn sm" type="button" data-mq="test">Test connection</button><p class="pl-said" id="mq-said" aria-live="polite"></p></div>
     <div class="pw-acts">${m.on ? '<button class="btn sm warn" type="button" data-mq="off">Turn off</button>' : ""}
       <button class="btn sm" type="button" data-mq="cancel">Cancel</button><button class="btn sm solid mq-go" type="submit">${m.on ? "Save" : "Save and turn on"}</button></div>
@@ -341,9 +341,9 @@ const SEC_SAY = {
   password_reset: () => "Password set on the server",
   token_new: e => `Made access token ${e.what}`,
   token_removed: e => `Removed access token ${e.what}`,
-  place_added: e => `Added alert place ${e.what}`,
-  place_changed: e => `Changed alert place ${e.what}`,
-  place_removed: e => `Removed alert place ${e.what}`,
+  channel_added: e => `Added alert channel ${e.what}`,
+  channel_changed: e => `Changed alert channel ${e.what}`,
+  channel_removed: e => `Removed alert channel ${e.what}`,
   backup: () => "Downloaded a backup",
   restore: e => e.what === "replace" ? "Restored a backup in place of everything" : "Restored a backup, added to what was here",
   alert_known: e => `Marked ${e.what || "a device"} known from an alert`,
@@ -355,7 +355,7 @@ function secIcon(e) {
   if (BAD_EVENTS.includes(e.event)) return I.alert;
   if (e.event.startsWith("token")) return I.code;
   if (e.event.startsWith("viewer")) return I.eye;
-  if (e.event.startsWith("place") || e.event === "alert_known") return I.bellSm;
+  if (e.event.startsWith("channel") || e.event === "alert_known") return I.bellSm;
   if (e.event === "mqtt") return I.code;
   if (e.event === "backup" || e.event === "restore") return I.download;
   if (["signin", "signout", "setup"].includes(e.event) && e.device) return sessionIcon(e.device);

@@ -1,19 +1,19 @@
 /* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
-/* ---------- Settings > Alerts: where alerts go, the place forms, Tell me when, quiet times ---------- */
-/* Alerts, all in one place: where they go (this computer's desktop notices, the places the owner adds, and the address
+/* ---------- Settings > Alerts: where alerts go, the channel forms, Tell me when, quiet times ---------- */
+/* Alerts, all in one place: where they go (this computer's desktop notices, the channels the owner adds, and the address
    their links open), and, while any alerts go somewhere, what they tell, when, and from which networks. With nowhere
-   to send them yet, the kinds of place show at once, so the first one is one tap away. */
+   to send them yet, the kinds of channel show at once, so the first one is one tap away. */
 const PLUS = glyph(`<path d="M12 5.5v13M5.5 12h13"/>`, 18, 1.8);
 function alertsPage() {
-  const c = cfg(), a = S.alerts || {}, places = a.places || [], nets = S.networks || [], on = nets.filter(n => n.alerts).length;
-  const empty = !places.length && (S.server || !c.notify);
-  const to = `<ul class="pl-list">${S.server ? "" : desktopRow(c)}${places.map(placeRow).join("")}</ul>`
+  const c = cfg(), a = S.alerts || {}, channels = a.channels || [], nets = S.networks || [], on = nets.filter(n => n.alerts).length;
+  const empty = !channels.length && (S.server || !c.notify);
+  const to = `<ul class="pl-list">${S.server ? "" : desktopRow(c)}${channels.map(channelRow).join("")}</ul>`
     + (empty ? emptyCard("No alerts yet", S.server ? "Add your phone to know when a new device joins." : "Turn on This computer, or add your phone to know when a new device joins.") + addChoice()
-       : goRow('data-go="alerts/add"', "alerts/add", "Add a place", "Phone, chat, email or webhook", `<span class="go-ico">${PLUS}</span>`))
-    + (places.length ? linkRow(a) : "");
+       : goRow('data-go="alerts/add"', "alerts/add", "Add a channel", "Phone, chat, email or webhook", `<span class="go-ico">${PLUS}</span>`))
+    + (channels.length ? linkRow(a) : "");
   const any = alertsAny();
   return [
-    group("to", "Send alerts to", to, "places"),
+    group("to", "Send alerts to", to, "channels"),
     any && group("when", "Tell me when", rulesHTML(c), "rules"),
     any && group("calm", "Quiet times", calmRows(c)),
     any && group("nets", "Which networks",
@@ -21,19 +21,20 @@ function alertsPage() {
       + (nets.length > 1 ? goRow('data-go="networks" data-filter="on"', "networks", "Networks that alert", `${on} of ${nets.length}`) : "")),
   ];
 }
-const placeOf = id => ((S.alerts || {}).places || []).find(p => p.id === id);
+const channelOf = id => ((S.alerts || {}).channels || []).find(p => p.id === id);
 
-/* ---------- alert places: one row each (a tap opens its page: edit, test or remove), and the page to add one ---------- */
-let placeForm = null, placeClear = new Set();
-/* Each kind of place: its name, a short note for the Add list, an example name, whether its form has a "How to get
+/* ---------- alert channels: one row each (a tap opens its page: edit, test or remove), and the page to add one ---------- */
+let channelForm = null, channelClear = new Set();
+/* Each kind of channel: its name, a short note for the Add list, an example name, whether its form has a "How to get
    this" tip (TIPS key = the kind), and its fields: [field, label, options]. Options: `secret` (kept on the server, shown
    as ••••abcd), `saved` (a secret address, shown with its site), `need` (what to say when it is left empty), `seg`
-   (a choice instead of a text box), `value` (what a new form holds), `tip`, `max`, `type`, `placeholder`. */
-const PLACE_KINDS = {
-  ntfy: {name: "ntfy", note: "Free phone app, with a QR code", group: "Phone", example: "My phone", fields: [
-    ["server", "Server", {value: "https://ntfy.sh", placeholder: "https://ntfy.sh"}],
-    ["topic", "Topic", {max: 64, tip: "ntfy"}],
-    ["token", "Access token", {secret: true, max: 200, placeholder: "Only for a protected topic"}]]},
+   (a choice instead of a text box), `opt` (may stay empty: the label says "(optional)"), `value` (what a new form holds),
+   `tip`, `max`, `type`, `placeholder`. */
+const CHANNEL_KINDS = {
+  ntfy: {name: "ntfy", note: "Free phone app, with a QR code", group: "Phone", example: "My phone", how: true, fields: [
+    ["server", "Server", {value: "https://ntfy.sh", placeholder: "https://ntfy.sh", tip: "ntfyserver"}],
+    ["topic", "Topic", {max: 64, tip: "ntfytopic"}],
+    ["token", "Access token", {secret: true, opt: true, max: 200, placeholder: "tk_...", tip: "ntfytoken"}]]},
   pushover: {name: "Pushover", note: "Phone app, paid once", group: "Phone", example: "My phone", how: true, fields: [
     ["user", "User key", {secret: true, max: 30, placeholder: "30 letters and numbers", need: "Paste your user key."}],
     ["token", "App token", {secret: true, max: 30, placeholder: "30 letters and numbers", need: "Paste the app token."}]]},
@@ -53,15 +54,15 @@ const PLACE_KINDS = {
     ["host", "Mail server", {placeholder: "smtp.gmail.com", max: 253, need: "Type the mail server."}],
     ["security", "Security", {seg: [["starttls", "STARTTLS"], ["ssl", "SSL"], ["none", "None"]], value: "starttls", tip: "emailsec"}],
     ["port", "Port", {type: "number", value: 587, max: 5}],
-    ["user", "User", {placeholder: "you@gmail.com", max: 200}],
-    ["password", "Password", {secret: true, max: 200, placeholder: "An app password"}],
-    ["from", "From", {placeholder: "Same as user", max: 254}],
+    ["user", "User", {placeholder: "you@gmail.com", max: 200, opt: true}],
+    ["password", "Password", {secret: true, max: 200, placeholder: "An app password", opt: true}],
+    ["from", "From", {placeholder: "Same as user", max: 254, opt: true}],
     ["to", "To", {placeholder: "you@example.com", max: 600, need: "Type the address alerts go to."}]]},
   webhook: {name: "Webhook", note: "Home Assistant, n8n and other apps", group: "Other", example: "Home Assistant", fields: [
     ["url", "Address", {saved: true, tip: "webhook", max: 2000, placeholder: "https://", need: "Type the address that takes the alerts."}],
-    ["secret", "Secret", {secret: true, tip: "whsecret", max: 200, placeholder: "Optional"}]]},
+    ["secret", "Secret", {secret: true, tip: "whsecret", max: 200, opt: true}]]},
 };
-const PLACE_ICONS = {
+const CHANNEL_ICONS = {
   desktop: KINDS.computer[1], ntfy: KINDS.phone[1],
   pushover: `<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5a2.2 2.2 0 0 0 4 0"/>`,
   gotify: `<rect x="4" y="4" width="16" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="16" height="6.5" rx="1.6"/><path d="M7.5 7.25h1.5M7.5 16.75h1.5"/>`,
@@ -79,41 +80,41 @@ const MAIL_PORT = {starttls: 587, ssl: 465, none: 25};
 const SENT = {ntfy: "Sent. Look at your phone.", pushover: "Sent. Look at your phone.", gotify: "Sent. Look at your phone.",
               telegram: "Sent. Look in Telegram.", discord: "Sent. Look in the channel.", slack: "Sent. Look in the channel.",
               teams: "Sent. Look in the channel.", email: "Sent. Look in your inbox, and in spam.", webhook: "Sent. The address answered."};
-const placeIcon = kind => `<span class="pl-ico">${glyph(PLACE_ICONS[kind], 18, kind === "desktop" || kind === "ntfy" ? 1.5 : 1.7)}</span>`;
-const placeTitle = p => p.name || PLACE_KINDS[p.kind].name;
+const channelIcon = kind => `<span class="pl-ico">${glyph(CHANNEL_ICONS[kind], 18, kind === "desktop" || kind === "ntfy" ? 1.5 : 1.7)}</span>`;
+const channelTitle = p => p.name || CHANNEL_KINDS[p.kind].name;
 const savedText = (p, field, o) => !p ? "" : o.saved ? `${p.site}/${p[field]}` : o.secret ? p[field] || "" : "";
 
 function desktopRow(c) {
-  return `<li class="pl-row pl-here" data-key="desktop">${placeIcon("desktop")}<div><b>This computer${info("alerts")}</b><small>Desktop notices</small></div>${setSwitch("notify", c.notify)}</li>`;
+  return `<li class="pl-row pl-here" data-key="desktop">${channelIcon("desktop")}<div><b>This computer${info("alerts")}</b><small>Desktop notices</small></div>${setSwitch("notify", c.notify)}</li>`;
 }
 
 /* Where it sends (the address for email), whether it takes only important alerts, and the last send: when it worked,
    or when and why it failed. */
-function placeLast(p) {
+function channelLast(p) {
   const host = esc(p.kind === "email" ? p.to : p.where || ""), only = p.send === "important" ? " · Only important" : "";
-  const where = (p.name ? `${PLACE_KINDS[p.kind].name} · ${host}` : host) + only;
+  const where = (p.name ? `${CHANNEL_KINDS[p.kind].name} · ${host}` : host) + only;
   if (!p.last) return `<small>${where}</small>`;
   return p.last.ok ? `<small>${where} · Sent ${clock(p.last.at)}</small>`
     : `<small class="pl-bad">Last send failed at ${clock(p.last.at)}: ${esc(p.last.text)}</small>`;
 }
 
-function placeRow(p) {
-  return `<li data-key="${esc(p.id)}"><button class="pl-row set-go" type="button" data-pl="edit" data-id="${esc(p.id)}" data-opens="alerts/place">${placeIcon(p.kind)}`
-    + `<div><b><span>${esc(placeTitle(p))}</span></b>${placeLast(p)}</div>${I.next}</button></li>`;
+function channelRow(p) {
+  return `<li data-key="${esc(p.id)}"><button class="pl-row set-go" type="button" data-pl="edit" data-id="${esc(p.id)}" data-opens="alerts/channel">${channelIcon(p.kind)}`
+    + `<div><b><span>${esc(channelTitle(p))}</span></b>${channelLast(p)}</div>${I.next}</button></li>`;
 }
 
 /* The Add list: every kind, in three short groups. A pick opens its form. */
 function addChoice() {
-  const groups = ["Phone", "Chat", "Other"].map(group => `<p class="pl-group">${group}</p>` + Object.entries(PLACE_KINDS).filter(([, k]) => k.group === group)
-    .map(([kind, k]) => `<button class="pl-pick" type="button" data-pl="new" data-kind="${kind}">${placeIcon(kind)}<span><b>${k.name}</b><small>${k.note}</small></span>${I.next}</button>`).join(""));
-  return `<div class="pl-add" role="group" aria-label="Add a place for alerts">${groups.join("")}</div>`;
+  const groups = ["Phone", "Chat", "Other"].map(group => `<p class="pl-group">${group}</p>` + Object.entries(CHANNEL_KINDS).filter(([, k]) => k.group === group)
+    .map(([kind, k]) => `<button class="pl-pick" type="button" data-pl="new" data-kind="${kind}">${channelIcon(kind)}<span><b>${k.name}</b><small>${k.note}</small></span>${I.next}</button>`).join(""));
+  return `<div class="pl-add" role="group" aria-label="Add a channel for alerts">${groups.join("")}</div>`;
 }
 
-/* A text box of the place form, with its label and error line. `secret`: a saved value shows only as ••••abcd and is
+/* A text box of the channel form, with its label and error line. `secret`: a saved value shows only as ••••abcd and is
    kept when the box is left empty (the page never has it); "Remove" clears it at Save. */
-function placeField(id, label, value, opts = {}) {
-  const tip = opts.tip ? info(opts.tip) : "";
-  const saved = opts.saved && !placeClear.has(id);
+function formField(id, label, value, opts = {}) {
+  const tip = (opts.opt ? `<span class="a-opt">(optional)</span>` : "") + (opts.tip ? info(opts.tip) : "");
+  const saved = opts.saved && !channelClear.has(id);
   const hint = opts.saved ? `<p class="a-hint pl-keep" id="${id}-hint">${saved ? `Saved ${esc(opts.saved)}. Leave empty to keep it. <button class="a-link" type="button" data-pl="clear" data-field="${id}">Remove</button>`
     : `Removed at Save. <button class="a-link" type="button" data-pl="clear" data-field="${id}">Keep it</button>`}</p>` : "";
   return `<label class="a-label" for="${id}">${label}${tip}</label>
@@ -122,32 +123,32 @@ function placeField(id, label, value, opts = {}) {
     ${hint}<p class="a-err" id="${id}-err" aria-live="polite"></p>`;
 }
 
-/* A choice of the place form (priority, email security, what to send): its value is read from the pressed button. */
-const placeSeg = (field, label, tip, options, current, num) => `<p class="a-label">${label}${tip ? info(tip) : ""}</p>
+/* A choice of the channel form (priority, email security, what to send): its value is read from the pressed button. */
+const formSeg = (field, label, tip, options, current, num) => `<p class="a-label">${label}${tip ? info(tip) : ""}</p>
   <div class="seg pl-seg" role="group" aria-label="${label}" data-field="${field}"${num ? ' data-num="1"' : ""}>${options.map(([v, text]) =>
     `<button type="button" data-pick="${v}" aria-pressed="${String(v) === String(current)}">${text}</button>`).join("")}</div>`;
 
 const randomTopic = () => "claritynet-" + [...crypto.getRandomValues(new Uint8Array(16))].map(b => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
 
-/* The form for one place (`p`), or a new one of placeForm.kind, drawn from its field table. */
-function placeFormHTML(p) {
-  const kind = p ? p.kind : placeForm.kind, K = PLACE_KINDS[kind], title = p ? `Edit ${esc(placeTitle(p))}` : `Add ${K.name}`;
+/* The form for one channel (`p`), or a new one of channelForm.kind, drawn from its field table. */
+function channelFormHTML(p) {
+  const kind = p ? p.kind : channelForm.kind, K = CHANNEL_KINDS[kind], title = p ? `Edit ${esc(channelTitle(p))}` : `Add ${K.name}`;
   const fields = K.fields.map(([field, label, o]) => {
     if (o.seg) {
       const now = p ? p[field] : o.value;
-      return placeSeg(field, label, o.tip, o.seg, now) + (field === "security"
+      return formSeg(field, label, o.tip, o.seg, now) + (field === "security"
         ? `<p class="pl-warn" id="pl-plainwarn"${now === "none" ? "" : " hidden"}>${I.alert}<span>Your email password will be sent without encryption.</span></p>` : "");
     }
     const saved = savedText(p, field, o);
-    const value = o.secret || o.saved ? "" : p ? p[field] : field === "topic" ? placeForm.topic : o.value;
-    return placeField("pl-" + field, label, value, {...o, saved, placeholder: o.saved && saved ? saved : o.placeholder});
+    const value = o.secret || o.saved ? "" : p ? p[field] : field === "topic" ? channelForm.topic : o.value;
+    return formField("pl-" + field, label, value, {...o, saved, placeholder: o.saved && saved ? saved : o.placeholder});
   }).join("");
-  const prio = PRIORITY[kind] ? placeSeg("priority", "Priority", kind === "ntfy" ? "ntfyprio" : "placeprio", PRIORITY[kind], p ? p.priority : PRIORITY_USUAL[kind], true) : "";
+  const prio = PRIORITY[kind] ? formSeg("priority", "Priority", kind === "ntfy" ? "ntfyprio" : "channelprio", PRIORITY[kind], p ? p.priority : PRIORITY_USUAL[kind], true) : "";
   return `<form class="pl-form" id="pl-form" novalidate aria-label="${title}" data-kind="${kind}">
-    <div class="pl-head">${placeIcon(kind)}<b>${p ? esc(placeTitle(p)) : K.name}</b>${K.how ? `<span class="pl-howto">How to get this${info(kind)}</span>` : ""}</div>
-    ${placeField("pl-name", "Name", p ? p.name : "", {placeholder: K.example, max: 40})}
+    <div class="pl-head">${channelIcon(kind)}<b>${p ? esc(channelTitle(p)) : K.name}</b>${K.how ? `<span class="pl-howto">How to get this${info(kind)}</span>` : ""}</div>
+    ${formField("pl-name", "Name", p ? p.name : "", {placeholder: K.example, max: 40, opt: true})}
     ${fields}${prio}${kind === "ntfy" ? `<div class="pl-sub" id="pl-sub"></div>` + (S.server ? `<p class="pl-note">Buttons: Open, It's mine${info("alertactions")}</p>` : "") : ""}
-    ${placeSeg("send", "Send", "send", [["all", "All alerts"], ["important", "Only important"]], p ? p.send || "all" : "all")}
+    ${formSeg("send", "Send", "send", [["all", "All alerts"], ["important", "Only important"]], p ? p.send || "all" : "all")}
     <div class="pl-test"><button class="btn sm" type="button" data-pl="test">Send a test</button><p class="pl-said" id="pl-said" aria-live="polite"></p></div>
     <div class="pw-acts">${p ? `<button class="btn sm warn pl-remove" type="button" data-pl="remove" data-id="${esc(p.id)}">Remove</button>` : ""}
       <button class="btn sm" type="button" data-pl="cancel">Cancel</button><button class="btn sm solid pl-go" type="submit">Save</button></div>
@@ -155,14 +156,14 @@ function placeFormHTML(p) {
 }
 
 /* Email: a new security choice brings its usual port (unless another port was typed), and "None" a plain warning. */
-function placeSecurity(before, after) {
+function channelSecurity(before, after) {
   const port = $("pl-port");
   if (port && (!port.value.trim() || +port.value === MAIL_PORT[before])) port.value = MAIL_PORT[after];
   $("pl-plainwarn").hidden = after !== "none";
 }
 
 /* ntfy: the QR code and link that subscribe a phone to the topic, drawn again as the server or topic changes. */
-function placeSubscribe() {
+function channelSubscribe() {
   const box = $("pl-sub"), server = $("pl-server"), topic = $("pl-topic");
   if (!box) return;
   let url = null;
@@ -178,13 +179,13 @@ function placeSubscribe() {
       <button class="copy" type="button" data-copy="${esc(web)}" aria-label="Copy the link" title="Copy">${I.copy}</button></span></div>`;
 }
 
-/* What the form holds, as /api/places takes it: secrets only when typed (or removed), a port only when typed. */
-function placeData(form) {
+/* What the form holds, as /api/channels takes it: secrets only when typed (or removed), a port only when typed. */
+function channelData(form) {
   const kind = form.dataset.kind, data = {kind, name: $("pl-name").value.trim()};
-  for (const [field, , o] of PLACE_KINDS[kind].fields) {
+  for (const [field, , o] of CHANNEL_KINDS[kind].fields) {
     if (o.seg) continue;
     const id = "pl-" + field, value = $(id).value.trim();
-    if (o.secret || o.saved) { if (value) data[field] = value; else if (placeClear.has(id)) data[field] = ""; }
+    if (o.secret || o.saved) { if (value) data[field] = value; else if (channelClear.has(id)) data[field] = ""; }
     else if (o.type === "number") { if (value) data[field] = Number(value); }
     else data[field] = value;
   }
@@ -192,35 +193,35 @@ function placeData(form) {
     const pick = seg.querySelector('[aria-pressed="true"]').dataset.pick;
     data[seg.dataset.field] = seg.dataset.num ? +pick : pick;
   });
-  if (placeForm.id) data.id = placeForm.id;
+  if (channelForm.id) data.id = channelForm.id;
   return data;
 }
 
 /* A problem the page can see at once (the server checks again): [box, message], or null. */
-function placeProblem(form) {
+function channelProblem(form) {
   const kind = form.dataset.kind;
   if (kind === "ntfy" && !/^[-_A-Za-z0-9]{1,64}$/.test($("pl-topic").value.trim())) return [$("pl-topic"), "Type a topic: letters, numbers, - and _ only, at most 64."];
-  for (const [field, , o] of PLACE_KINDS[kind].fields) {
+  for (const [field, , o] of CHANNEL_KINDS[kind].fields) {
     const box = $("pl-" + field);
-    if (o.need && !box.value.trim() && !(box.dataset.saved && !placeClear.has(box.id))) return [box, o.need];
+    if (o.need && !box.value.trim() && !(box.dataset.saved && !channelClear.has(box.id))) return [box, o.need];
   }
   if (kind === "email" && !$("pl-from").value.trim() && !$("pl-user").value.includes("@")) return [$("pl-from"), "Type the address alerts come from."];
   return null;
 }
 
-/* Open the form page for a new place of `kind`, or for place `id`. From the kind list, the form takes its place. */
-function openPlaceForm(kind, id) {
-  placeClear = new Set();
-  placeForm = {kind, id: id || "", topic: id ? "" : randomTopic()};
-  pendingFocus = "#" + (id ? "pl-name" : kind === "ntfy" ? "pl-topic" : "pl-" + PLACE_KINDS[kind].fields[0][0]);
-  goTo("alerts/place", {replaceTop: curPath() === "alerts/add"});
+/* Open the form page for a new channel of `kind`, or for channel `id`. From the kind list, the form takes its place. */
+function openChannelForm(kind, id) {
+  channelClear = new Set();
+  channelForm = {kind, id: id || "", topic: id ? "" : randomTopic()};
+  pendingFocus = "#" + (id ? "pl-name" : kind === "ntfy" ? "pl-topic" : "pl-" + CHANNEL_KINDS[kind].fields[0][0]);
+  goTo("alerts/channel", {replaceTop: curPath() === "alerts/add"});
 }
 
 /* Send what the form holds; 400 names the box that is wrong. Returns the answer, or null after showing a problem. */
-async function placePost(data, button) {
+async function channelPost(data, button) {
   button.disabled = true;
   try {
-    const res = await fetch(BASE + "/api/places", {method: "POST", cache: "no-store", body: JSON.stringify(data),
+    const res = await fetch(BASE + "/api/channels", {method: "POST", cache: "no-store", body: JSON.stringify(data),
                                              headers: {"X-ClarityNet": "1", "Content-Type": "application/json"}});
     if (res.status === 401) { signedOut(); return null; }
     const body = await res.json();
@@ -232,34 +233,34 @@ async function placePost(data, button) {
   return null;
 }
 
-async function testPlace(button) {
-  const form = $("pl-form"), said = $("pl-said"), problem = placeProblem(form);
+async function testChannel(button) {
+  const form = $("pl-form"), said = $("pl-said"), problem = channelProblem(form);
   if (problem) { authSay(...problem); return problem[0].focus(); }
   said.className = "pl-said busy";
   said.innerHTML = `<span class="u-spin" aria-hidden="true"></span>Sending…`;
-  const answer = await placePost({...placeData(form), action: "test"}, button);
+  const answer = await channelPost({...channelData(form), action: "test"}, button);
   if (!said.isConnected) return;
   if (!answer) { said.className = "pl-said"; said.textContent = ""; return; }
   said.className = "pl-said " + (answer.ok ? "ok" : "bad");
   said.innerHTML = (answer.ok ? I.check : I.alert) + `<span>${esc(answer.ok ? SENT[form.dataset.kind] : answer.text)}</span>`;
 }
 
-async function savePlace(form) {
-  const go = form.querySelector(".pl-go"), problem = placeProblem(form);
+async function saveChannel(form) {
+  const go = form.querySelector(".pl-go"), problem = channelProblem(form);
   if (go.disabled) return;
   if (problem) { authSay(...problem); return problem[0].focus(); }
-  const adding = !placeForm.id, answer = await placePost({...placeData(form), action: adding ? "add" : "edit"}, go);
+  const adding = !channelForm.id, answer = await channelPost({...channelData(form), action: adding ? "add" : "edit"}, go);
   if (!answer) return;
-  const id = placeForm.id || ((answer.alerts || {}).places || []).slice(-1).map(p => p.id)[0];
+  const id = channelForm.id || ((answer.alerts || {}).channels || []).slice(-1).map(p => p.id)[0];
   S = answer;
   leaveForm(`[data-pl="edit"][data-id="${CSS.escape(id)}"]`);
   render(true);
-  toast(adding ? `${PLACE_KINDS[form.dataset.kind].name} added. Alerts go there now` : "Saved", I.check);
+  toast(adding ? `${CHANNEL_KINDS[form.dataset.kind].name} added. Alerts go there now` : "Saved", I.check);
 }
 
-async function removePlace(button) {
+async function removeChannel(button) {
   if (!button.dataset.sure) return sure(button, "Click again to remove");
-  const answer = await placePost({action: "remove", id: button.dataset.id}, button);
+  const answer = await channelPost({action: "remove", id: button.dataset.id}, button);
   if (!answer) return;
   S = answer;
   leaveForm('[data-opens="alerts/add"]');
@@ -267,24 +268,24 @@ async function removePlace(button) {
   toast("Removed", I.check);
 }
 
-function placeAction(button) {
+function channelAction(button) {
   const what = button.dataset.pl;
-  if (what === "new") openPlaceForm(button.dataset.kind);
-  else if (what === "edit") { const p = placeOf(button.dataset.id); if (p) openPlaceForm(p.kind, p.id); }
+  if (what === "new") openChannelForm(button.dataset.kind);
+  else if (what === "edit") { const p = channelOf(button.dataset.id); if (p) openChannelForm(p.kind, p.id); }
   else if (what === "cancel") leaveForm();
-  else if (what === "test") testPlace(button);
-  else if (what === "remove") removePlace(button);
+  else if (what === "test") testChannel(button);
+  else if (what === "remove") removeChannel(button);
   else if (what === "clear") {
     const id = button.dataset.field;
-    if (placeClear.has(id)) placeClear.delete(id); else placeClear.add(id);
-    const p = placeOf(placeForm.id), [field, , o] = PLACE_KINDS[placeForm.kind].fields.find(f => "pl-" + f[0] === id);
-    $(id + "-hint").innerHTML = placeClear.has(id) ? `Removed at Save. <button class="a-link" type="button" data-pl="clear" data-field="${id}">Keep it</button>`
+    if (channelClear.has(id)) channelClear.delete(id); else channelClear.add(id);
+    const p = channelOf(channelForm.id), [field, , o] = CHANNEL_KINDS[channelForm.kind].fields.find(f => "pl-" + f[0] === id);
+    $(id + "-hint").innerHTML = channelClear.has(id) ? `Removed at Save. <button class="a-link" type="button" data-pl="clear" data-field="${id}">Keep it</button>`
       : `Saved ${esc(savedText(p, field, o))}. Leave empty to keep it. <button class="a-link" type="button" data-pl="clear" data-field="${id}">Remove</button>`;
     $(id + "-hint").querySelector("button").focus();
   }
 }
 
-/* "Tell me when": a switch per event that sends alerts (to every place and this computer's desktop notices). The
+/* "Tell me when": a switch per event that sends alerts (to every channel and this computer's desktop notices). The
    internet rule needs the internet check, and says so with a way to turn it on; sign-ins exist only on a server. */
 const RULES = [["new", "A new device joins", "rulenew"], ["watch", "A watched device comes or goes", "rulewatch"],
                ["important", "An important device is offline", "ruleimportant"], ["internet", "The internet stops answering", "ruleinternet"],
@@ -317,7 +318,7 @@ function calmRows(c) {
       + setRow("New devices still alert", "quietbreak", setSwitch("quietbreak", q.new_break, "New devices still alert"), "", "set-dep") : "")
     + setRow("Daily summary", "summary", setSwitch("summary", s.on, "Daily summary"), s.on ? `Every day at ${hm(s.at)}` : "One message a day")
     + (s.on ? `<div class="set-row set-dep cm-times">${timeBox("summary", "at", "At", s.at)}<p class="a-err cm-err" id="cm-summary-err" aria-live="polite"></p></div>` : "")
-    + setRow("Hourly limit", "alertlimit", "", "10 alerts per place, then they wait in Activity");
+    + setRow("Hourly limit", "alertlimit", "", "10 alerts per channel, then they wait in Activity");
 }
 function calmSwitch(name) {
   const q = quietOf(cfg()), s = summaryOf(cfg());
@@ -355,7 +356,7 @@ function linkRow(a) {
 async function saveLink(input) {
   const value = input.value.trim(), now = (S.alerts || {}).link || "";
   if (value === now) return;
-  const answer = await placePost({action: "link", link: value}, input);
+  const answer = await channelPost({action: "link", link: value}, input);
   if (!answer) return;
   S = answer;
   input.value = S.alerts.link;                       // as saved: https:// added, no final slash

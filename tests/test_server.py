@@ -566,8 +566,8 @@ class ServerMode(unittest.TestCase):
         self.assertEqual(server.scan_line(self.scanner), "Scan failed: This computer isn't connected to a network.")
 
 
-class Places(unittest.TestCase):
-    """/api/places: alert places added, tested, changed and removed; secrets never leave the server."""
+class Channels(unittest.TestCase):
+    """/api/channels: alert channels added, tested, changed and removed; secrets never leave the server."""
 
     def setUp(self):
         self.fake = Fake()
@@ -584,44 +584,44 @@ class Places(unittest.TestCase):
     def test_add_test_edit_remove(self):
         out = io.StringIO()
         with mock.patch.object(log_mod, "server", True), contextlib.redirect_stdout(out):
-            status, raw = self.client.call("POST", "/api/places", {"action": "add", "kind": "webhook", "name": "Hub",
+            status, raw = self.client.call("POST", "/api/channels", {"action": "add", "kind": "webhook", "name": "Hub",
                                                                    "url": self.fake.url + "/hook/secret-path", "secret": "hmac-key-1234"})[::2]
             self.assertEqual(status, 200)
             shown = json.loads(raw)["alerts"]
             self.assertEqual(shown["auto"], "http://192.168.1.20:8765")
-            place = shown["places"][0]
-            self.assertEqual((place["name"], place["url"], place["secret"], place["site"], place["last"]),
+            channel = shown["channels"][0]
+            self.assertEqual((channel["name"], channel["url"], channel["secret"], channel["site"], channel["last"]),
                              ("Hub", "••••path", "••••1234", self.fake.url, None))
-            self.assertEqual(self.client.post("/api/places", {"action": "test", "id": place["id"]}), (200, {"ok": True, "text": "Sent"}))
+            self.assertEqual(self.client.post("/api/channels", {"action": "test", "id": channel["id"]}), (200, {"ok": True, "text": "Sent"}))
             sent = json.loads(self.fake.got[0]["body"])
             self.assertEqual((sent["event"], sent["link"], self.fake.got[0]["path"]), ("test", "http://192.168.1.20:8765", "/hook/secret-path"))
-            status, state = self.client.post("/api/places", {"action": "edit", "id": place["id"], "name": "Home hub"})
-            self.assertEqual((status, state["alerts"]["places"][0]["name"]), (200, "Home hub"))
-            status, state = self.client.post("/api/places", {"action": "remove", "id": place["id"]})
-            self.assertEqual((status, state["alerts"]["places"]), (200, []))
+            status, state = self.client.post("/api/channels", {"action": "edit", "id": channel["id"], "name": "Home hub"})
+            self.assertEqual((status, state["alerts"]["channels"][0]["name"]), (200, "Home hub"))
+            status, state = self.client.post("/api/channels", {"action": "remove", "id": channel["id"]})
+            self.assertEqual((status, state["alerts"]["channels"]), (200, []))
         text = out.getvalue()
-        self.assertIn("Alert place added: webhook (127.0.0.1)", text)
+        self.assertIn("Alert channel added: webhook (127.0.0.1)", text)
         for secret in ("secret-path", "hmac-key-1234", "/hook"):
             self.assertNotIn(secret, text)
             self.assertNotIn(secret, raw.decode("utf-8"))
 
     def test_problems_name_the_field(self):
-        self.assertEqual(self.client.post("/api/places", {"action": "add", "kind": "ntfy", "topic": "no spaces"}),
+        self.assertEqual(self.client.post("/api/channels", {"action": "add", "kind": "ntfy", "topic": "no spaces"}),
                          (400, {"error": "Type a topic: letters, numbers, - and _ only, at most 64.", "field": "topic"}))
-        self.assertEqual(self.client.post("/api/places", {"action": "fly"}), (400, {"error": "That alert place could not be read."}))
-        self.assertEqual(self.client.post("/api/places", {"action": "test", "kind": "ntfy", "server": self.fake.url, "topic": "t"}),
+        self.assertEqual(self.client.post("/api/channels", {"action": "fly"}), (400, {"error": "That alert channel could not be read."}))
+        self.assertEqual(self.client.post("/api/channels", {"action": "test", "kind": "ntfy", "server": self.fake.url, "topic": "t"}),
                          (200, {"ok": True, "text": "Sent"}))                # a test before saving: what the form holds
         self.scanner.alerts = None
-        self.assertEqual(self.client.post("/api/places", {"action": "link", "link": ""})[0], 400)
+        self.assertEqual(self.client.post("/api/channels", {"action": "link", "link": ""})[0], 400)
 
     def test_secrets_never_in_state_export_or_reports(self):
-        self.client.post("/api/places", {"action": "add", "kind": "ntfy", "server": self.fake.url, "topic": "claritynet-private-topic",
+        self.client.post("/api/channels", {"action": "add", "kind": "ntfy", "server": self.fake.url, "topic": "claritynet-private-topic",
                                          "token": "tk_never_shown_7890"})
-        self.client.post("/api/places", {"action": "link", "link": "http://nas.home:8765"})
+        self.client.post("/api/channels", {"action": "link", "link": "http://nas.home:8765"})
         status, _, state = self.client.call("GET", "/api/state")
         self.assertNotIn("tk_never_shown_7890", state.decode("utf-8"))
-        self.assertEqual(json.loads(state)["alerts"]["places"][0]["token"], "••••7890")
-        self.assertNotIn("places", json.loads(state)["settings"])
+        self.assertEqual(json.loads(state)["alerts"]["channels"][0]["token"], "••••7890")
+        self.assertNotIn("channels", json.loads(state)["settings"])
         _, _, export = self.client.call("GET", "/api/export")
         for text in (export.decode("utf-8"), server.page_for(self.scanner.snapshot())):
             for secret in ("tk_never_shown_7890", "7890", "claritynet-private-topic", "nas.home", '"alerts":'):
@@ -1031,7 +1031,7 @@ class SecurityActivity(Signed):
         for bad in ({"before": "x"}, {"before": True}, []):
             self.assertEqual(self.client.call("POST", "/api/security-log", bad, headers=cookie)[0], 400, bad)
 
-    def test_sign_outs_and_alert_places_are_logged(self):
+    def test_sign_outs_and_alert_channels_are_logged(self):
         self.auth.set(GOOD)
         laptop, phone = self.login(), self.login(self.PHONE)
         rows = json.loads(self.client.call("POST", "/api/sessions", {}, headers=laptop)[2])["sessions"]
@@ -1040,15 +1040,15 @@ class SecurityActivity(Signed):
         self.client.call("POST", "/api/sessions/end", {"others": True}, headers=laptop)
         self.scanner.alerts = Alerts(self.scanner.store)
         hook = {"action": "add", "kind": "webhook", "name": "Home Assistant", "url": "https://ha.example/api/webhook/secret-path"}
-        self.assertEqual(self.client.call("POST", "/api/places", hook, headers=laptop)[0], 200)
-        place = self.scanner.alerts.places()[0]["id"]
-        self.client.call("POST", "/api/places", {"action": "remove", "id": place}, headers=laptop)
+        self.assertEqual(self.client.call("POST", "/api/channels", hook, headers=laptop)[0], 200)
+        channel = self.scanner.alerts.channels()[0]["id"]
+        self.client.call("POST", "/api/channels", {"action": "remove", "id": channel}, headers=laptop)
         self.client.call("POST", "/api/logout", {}, headers=laptop)
         self.client.call("POST", "/api/logout", {}, headers=other)              # ended already: nothing to log
         entries = self.log(self.login())["entries"]
         self.assertEqual([(e["event"], e.get("what", "")) for e in reversed(entries)], [
             ("signin", ""), ("signin", ""), ("ended", "Chrome on Android"), ("signin", ""), ("others", ""),
-            ("place_added", "Home Assistant"), ("place_removed", "Home Assistant"), ("signout", ""), ("signin", "")])
+            ("channel_added", "Home Assistant"), ("channel_removed", "Home Assistant"), ("signout", ""), ("signin", "")])
         self.assertNotIn("secret-path", json.dumps(entries))
         self.assertNotIn(phone["Cookie"].split("=", 1)[1], (self.auth.security.path).read_text(encoding="utf-8"))
 
@@ -1294,7 +1294,7 @@ FAMILY = "kettle-meadow-lantern-pebble"
 
 
 class FamilyView(Signed):
-    """#38: a family session can look and ping, nothing else; its state leaves out alert places and files."""
+    """#38: a family session can look and ping, nothing else; its state leaves out alert channels and files."""
 
     def family(self, owner):
         status, answer = self.call_json("POST", "/api/viewer", {"password": FAMILY, "current": GOOD}, owner)

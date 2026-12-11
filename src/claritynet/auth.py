@@ -603,7 +603,7 @@ def folds_into(entries, event, address, now):
 class SecurityLog:
     """security.json: sign-ins and security changes for Settings > Security > Activity. Each entry has "at"
     (wall-clock seconds), "event", "who" ("owner", "token <name>", "command line", or '' when nobody signed in),
-    "address", "device" (see device_name), and when there is one "what" (a token's, place's or device's name) and
+    "address", "device" (see device_name), and when there is one "what" (a token's, channel's or device's name) and
     "count" (wrong tries folded into one line). Nothing secret ever goes in. The newest LOG_MOST, LOG_DAYS at most.
     The file is read again for each entry, so --set-password (another process) adds its own. `path` None: in memory."""
 

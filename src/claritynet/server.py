@@ -44,7 +44,7 @@ OPEN = ("/api/setup", "/api/login", "/api/login/code", "/api/logout",  # server 
 SESSION_ONLY = ("/api/password", "/api/passphrase", "/api/sessions", "/api/sessions/end",    # the owner's own, never a token
                 "/api/security-log", "/api/tokens", "/api/tokens/new", "/api/tokens/remove", "/api/viewer", "/api/two-step")
 VIEWER_OK = ("/api/ping",)                        # all a family (viewer) session may change: every other route is 403
-VIEWER_HIDDEN = ("alerts", "update", "env", "data", "startup", "mqtt")   # state a family session never gets (alert places, files)
+VIEWER_HIDDEN = ("alerts", "update", "env", "data", "startup", "mqtt")   # state a family session never gets (alert channels, files)
 VIEWING_ONLY = "Viewing only."
 OWNER = OPEN + SESSION_ONLY                       # server mode only
 NO_TOKEN = SESSION_ONLY + ("/api/restore", "/api/update")   # never with an access token, whatever it may do (desktop mode too)
@@ -284,7 +284,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, data, headers=[("X-ClarityNet-Tag", tag)])
 
     def state(self):
-        """The snapshot for this request. Server mode adds "role"; a family session gets no alert places, update
+        """The snapshot for this request. Server mode adds "role"; a family session gets no alert channels, update
         offers or file paths (VIEWER_HIDDEN), and the owner also gets family view and two-step status."""
         shot = self.scanner.snapshot(self.shown())
         auth = self.server.auth
@@ -904,15 +904,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_cookie("", 0)
         return {"sessions": left}
 
-    def places(self):
-        """Alert places: {"action": "add" | "edit" | "remove" | "test" | "link", ...} (alerts.Alerts.act)."""
+    def channels(self):
+        """Alert channels: {"action": "add" | "edit" | "remove" | "test" | "link", ...} (alerts.Alerts.act)."""
         if not self.scanner.alerts:
             raise ValueError
-        return self.scanner.alerts.act(self.body(), self.scanner.link_base(), told=self.place_told)
+        return self.scanner.alerts.act(self.body(), self.scanner.link_base(), told=self.channel_told)
 
-    def place_told(self, what, config):
-        """An alert place was added, changed or removed: a line in the security log, named as the page shows it."""
-        self.note(f"place_{what}", config.get("name") or label(config))
+    def channel_told(self, what, config):
+        """An alert channel was added, changed or removed: a line in the security log, named as the page shows it."""
+        self.note(f"channel_{what}", config.get("name") or label(config))
 
     def integrations(self):
         """Settings > Connected apps > Home Assistant (MQTT): {"action": "save" | "test", "mqtt": {...}} (mqtt.Mqtt.act).
@@ -1056,7 +1056,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/network": (network, UNREADABLE),
         "/api/services": (services, "That device is not here right now."),
         "/api/update": (update, UNREADABLE),
-        "/api/places": (places, "That alert place could not be read."),
+        "/api/channels": (channels, "That alert channel could not be read."),
         "/api/integrations": (integrations, "That could not be read."),
         "/api/setup": (owner_setup, UNREADABLE),
         "/api/login": (sign_in, "Type your password."),

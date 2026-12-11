@@ -26,7 +26,7 @@ To report a problem privately, see [SECURITY.md](../SECURITY.md).
 | Alert buttons | "It's mine" on an ntfy alert about one new device: a one-time code (32 random bytes) made when the alert is sent, only its SHA-256 kept (`alerts.json`), for that one device and one action (mark known), once, for 24 hours, at most 500 kept; needs no session; wrong codes wait like wrong passwords; logged in the security log |
 | Server at boot | Windows: a scheduled task as the owner's account with no stored password (S4U) and normal rights; macOS: a LaunchDaemon with `UserName` set to the owner (never root); Linux: a systemd service with a user of its own and only two capabilities (ping, DHCP names) |
 | HTTPS | Only with the owner's certificate (`--tls-cert`, `--tls-key`), TLS 1.2 or newer, reloaded when the files change; or a reverse proxy named with `--trusted-proxy` (only its `X-Forwarded-*` headers count); no HSTS |
-| Security log | Sign-ins, wrong tries, sign-outs, password, token and alert place changes in `security.json`, 90 days or 500 entries; nothing secret; optional alert for a sign-in from a new device |
+| Security log | Sign-ins, wrong tries, sign-outs, password, token and alert channel changes in `security.json`, 90 days or 500 entries; nothing secret; optional alert for a sign-in from a new device |
 | Who may connect | Home network ranges and VPN ranges by default (`--allow-from` replaces them); only known host names (blocks DNS rebinding) |
 | Headers | CSP with a per-page nonce, `frame-ancestors 'none'`, `nosniff`, `no-referrer`, `X-Frame-Options: DENY`, CORP, `Permissions-Policy`, `Cache-Control: no-store`, `Server: claritynet` |
 | Limits | Request body 16 KB, 30-second socket timeout, 64 connections at once |
@@ -61,7 +61,7 @@ Result: **Pass** or **N/A** (does not apply, with the reason).
 | Tell the owner about changes to sign-in details | Pass | Settings > Security > Activity; an optional alert for a sign-in from a new device |
 | Multi-factor authentication | Pass | Two-step verification: TOTP (RFC 6238, SHA-1, 6 digits, 30 s, one step either side), each code works once; owner only |
 | Recovery codes stored with a salted slow hash (they have under 112 bits) | Pass | 10 codes of 50 bits, each kept as scrypt with one 16-byte salt per set |
-| Least privilege for other users | Pass | Family view: a read-only role; every change route answers 403 except Ping now (an allow-list), and its state holds no alert places or file paths |
+| Least privilege for other users | Pass | Family view: a read-only role; every change route answers 403 except Ping now (an allow-list), and its state holds no alert channels or file paths |
 | Federated sign-in (OAuth, OIDC, SAML) | N/A | Not offered |
 
 ### V7 Session management

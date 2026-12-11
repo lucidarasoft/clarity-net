@@ -17,7 +17,7 @@ from claritynet.store import EVENTS, HISTORY, Store, internet_target, uptime
 from claritynet.system import ScanError
 from support import DAY, NET, found
 
-UPDATES = {"updates": True, **store_mod.UPDATE_FIELDS, "places": [], "alert_link": "", "rules": {},   # what the updater and alerts keep,
+UPDATES = {"updates": True, **store_mod.UPDATE_FIELDS, "channels": [], "alert_link": "", "rules": {},   # what the updater and alerts keep,
            "quiet": dict(alerts.QUIET), "summary": dict(alerts.SUMMARY), "metrics": False, "mqtt": dict(store_mod.MQTT)}   # untouched here
 
 T = 1_000_000           # a fixed "now" for the tests
@@ -808,7 +808,7 @@ class Backup(unittest.TestCase):
         store.set_networks(["00:aa:bb:cc:dd:01"], {"name": "Cafe"})
         store.configure({"every": 900, "keep": 7, "rules": {"address": True}})
         store.set_update(update_checked=T, update_later={"version": "1.2.0", "until": T, "skip": False}, updated_to="1.1.4")
-        store.set_alerting(places=[{"id": "p1", "type": "ntfy", "topic": "secret-topic"}], alert_link="http://nas.home:8765")
+        store.set_alerting(channels=[{"id": "p1", "type": "ntfy", "topic": "secret-topic"}], alert_link="http://nas.home:8765")
         return store
 
     def test_backup_holds_lists_and_normal_settings_never_secrets_or_update_state(self):
@@ -818,7 +818,7 @@ class Backup(unittest.TestCase):
         self.assertEqual(set(data["settings"]), set(store_mod.BACKUP_SETTINGS))
         self.assertEqual((data["settings"]["every"], data["settings"]["rules"]), (900, {"address": True}))
         self.assertEqual(data["networks"][ROUTER]["devices"][A]["label"], "NAS")
-        for never in (*store_mod.UPDATE_FIELDS, "places", "alert_link", "secret-topic", "nas.home", "password", "token", "secret", "cookie"):
+        for never in (*store_mod.UPDATE_FIELDS, "channels", "alert_link", "secret-topic", "nas.home", "password", "token", "secret", "cookie"):
             self.assertNotIn(never, text, never)
 
     def test_round_trip_to_a_new_copy(self):
@@ -834,7 +834,7 @@ class Backup(unittest.TestCase):
         self.assertEqual(again.networks, mine)
         self.assertEqual(again.current, laptop.current)
         self.assertEqual(again.settings["every"], 0)                             # settings stay unless asked
-        self.assertEqual(again.settings["places"], [])
+        self.assertEqual(again.settings["channels"], [])
 
     def test_settings_come_too_only_when_asked_and_a_server_keeps_scanning(self):
         backup = json.loads(self.laptop().export())

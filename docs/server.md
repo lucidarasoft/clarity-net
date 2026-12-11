@@ -331,7 +331,7 @@ Started on a laptop? Take your device names, groups, notes and history to the se
 3. Pick **Add to what's here** (names fill only empty ones; history is joined) or **Replace everything**. Tick
    **Also restore settings** to take the scan times, alert rules and quiet hours too.
 
-Passwords, sign-ins, access tokens and alert places are never in a backup: set them again on the server.
+Passwords, sign-ins, access tokens and alert channels are never in a backup: set them again on the server.
 
 From the command line, with ClarityNet stopped: `claritynet --restore claritynet-backup-2026-12-02.json` (add
 `--replace` to replace). Docker: copy the file into the `claritynet` folder, then `docker compose stop`,
@@ -368,7 +368,7 @@ failed or no scan finished for 3 scan intervals (at least 15 minutes). When a ne
 sign-in, so Uptime Kuma or Docker's health check can use it.
 
 Log lines (`date time  LEVEL  message`; INFO, WARN, ERROR) go to standard output, where Docker and systemd keep
-them: start, each scan, settings changed (names only), alert places added or failing, updates and stop.
+them: start, each scan, settings changed (names only), alert channels added or failing, updates and stop.
 
 ## Problems and fixes
 
@@ -447,7 +447,7 @@ itself. An alert can tell you when a new version is out (Settings > Alerts > **T
 - ClarityNet answers only devices on your home network (and VPN ranges), and only by names it knows.
 - Strict browser security headers: other websites can't read or change your data.
 - Apps read the [API](api.md) with tokens you can remove at any time, never with your password.
-- No account, no cloud. Alerts go only to the places you add.
+- No account, no cloud. Alerts go only to the channels you add.
 - Docker: two rights only, files that can't change, and an image signed by our release job.
 
 The full list, and the check against OWASP ASVS: [security.md](security.md). To report a problem privately:
