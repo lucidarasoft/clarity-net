@@ -10,22 +10,24 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import os
 import random
 import re
 import secrets
 import socket
 import socketserver
+import ssl
 import threading
 import time
 from collections import OrderedDict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from . import auth as signin
 from .actions import desktop_notify, open_on_computer, probe, set_startup, wake
-from .alerts import Invalid
+from .alerts import Invalid, label
 from .log import log, plain
 from .store import CLEAN
 from .system import ScanError, local_addresses
@@ -37,7 +39,12 @@ JS_FILES = ("signin.js", "core.js", "bar.js", "list.js", "views.js", "detail.js"
 AUTH_CSS, AUTH_JS = ("base.css", "auth.css"), ("signin.js", "auth.js")         # the setup and sign-in page (server mode)
 PAGES = ("/", "/index.html")
 OPEN = ("/api/setup", "/api/login", "/api/logout")  # server mode: the only routes that need no session
-OWNER = OPEN + ("/api/password", "/api/passphrase", "/api/sessions", "/api/sessions/end")   # server mode only
+SESSION_ONLY = ("/api/password", "/api/passphrase", "/api/sessions", "/api/sessions/end",    # the owner's own, never a token
+                "/api/security-log", "/api/tokens", "/api/tokens/new", "/api/tokens/remove")
+OWNER = OPEN + SESSION_ONLY                       # server mode only
+V1 = ("/api/v1/devices", "/api/v1/events")       # the stable read API for other programs (docs/api.md)
+FORWARDED = ("X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "Forwarded", "X-Real-IP")   # set by reverse proxies
+TLS_LOOK_EVERY = 300                              # replaced certificate files are noticed within this (seconds)
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 MAX_BODY = 16 * 1024                              # the biggest request the dashboard sends is far smaller
 MAX_READ = 1024 * 1024                            # bigger bodies are still read (and refused with 413), up to this
@@ -54,8 +61,9 @@ REFUSED_LOG_EVERY, MOST_REFUSED = 3600, 1000      # a refused address is logged 
 def security_headers(nonce=None, trusted=True):
     """Headers on every answer. The CSP lets only scripts with this page's nonce run (none on other answers), so a
     device name that holds code can never run it; styles may be inline (the page sets some in style attributes).
-    `trusted`: the page is opened as localhost (or over HTTPS later). Elsewhere browsers ignore the opener policy
-    and print an error about it, so it is left out there."""
+    `trusted`: the page is opened as localhost or over HTTPS. Elsewhere browsers ignore the opener policy and print
+    an error about it, so it is left out there. No HSTS: the owner's certificate may go away, and the dashboard must
+    then still open over HTTP."""
     script = f"'nonce-{nonce}'" if nonce else "'none'"
     return (
         ("Content-Security-Policy", f"default-src 'none'; script-src {script}; style-src 'self' 'unsafe-inline'; "
@@ -79,6 +87,37 @@ def with_nonce(page, nonce):
 
 class Forbidden(Exception):
     """The action is not allowed here (403), with a message for the person."""
+
+
+class TlsError(Exception):
+    """The certificate or key can't be used, with the reason for the person."""
+
+
+def tls_context(cert, key):
+    """The TLS settings for the owner's certificate and key (PEM): TLS 1.2 or newer, Python's safe defaults.
+    Raises TlsError with the reason."""
+    for name in (cert, key):
+        try:
+            with open(name, "rb"):
+                pass
+        except OSError as problem:
+            raise TlsError(f"Can't read {name} ({(problem.strerror or 'not a file').lower()}).") from None
+    context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    try:
+        context.load_cert_chain(cert, key, password=lambda: b"")    # a key with a password fails here, never asks
+    except (ssl.SSLError, ValueError):
+        raise TlsError(f"The certificate {cert} and the key {key} don't belong together, or one of them is not "
+                       "a PEM file (a key with a password can't be used).") from None
+    return context
+
+
+def tls_stamp(cert, key):
+    """What changes when the certificate files are replaced (modified time and size), or None when one is missing."""
+    try:
+        return tuple((stat.st_mtime_ns, stat.st_size) for stat in (os.stat(cert), os.stat(key)))
+    except OSError:
+        return None
 
 
 def read_web(name):
@@ -116,10 +155,12 @@ def words():
     return [line for line in read_web("words.txt").splitlines() if line and not line.startswith("#")]
 
 
-def page_for_auth(kind, code=False, nonce=None):
+def page_for_auth(kind, code=False, plain_http=False, nonce=None):
     """Server mode's own small page, before the dashboard: "setup" (choose the owner password; `code`: ask for the
-    setup code) or "signin". It holds no device data, no snapshot and no app script. `nonce`: as for page_for."""
-    script = "\n".join(map(read_web, AUTH_JS)).replace("/*AUTH*/null", json.dumps({"kind": kind, "code": code}), 1)
+    setup code) or "signin". `plain_http`: opened without HTTPS from another device (the page says "Not encrypted").
+    It holds no device data, no snapshot and no app script. `nonce`: as for page_for."""
+    state = {"kind": kind, "code": code, "plain": plain_http}
+    script = "\n".join(map(read_web, AUTH_JS)).replace("/*AUTH*/null", json.dumps(state), 1)
     if kind == "setup":
         script = script.replace("/*WORDS*/[]", json.dumps(words()), 1)
     return (with_nonce(read_web("auth.html"), nonce)
@@ -160,6 +201,9 @@ class Handler(BaseHTTPRequestHandler):
     cookies = ()                                  # Set-Cookie values for this answer (a list per request)
     nonce = None                                  # the script nonce of the page in this answer
     too_big = False                               # the request body was over MAX_BODY
+    seen = None                                   # this request's (address, https, host): see client()
+    who, rights = "owner", "owner"                # who made this request (security log) and what a token may do
+    refusal = None                                # a token check that must wait (signed_in): answered 429
 
     def log_message(self, *args):                 # keep the terminal for the device list
         pass
@@ -214,7 +258,9 @@ class Handler(BaseHTTPRequestHandler):
         text answer (403 or 400), and the connection closes."""
         if not super().parse_request():
             return False
-        self.cookies, self.nonce = [], None       # this request's own (a connection can carry several)
+        self.cookies, self.nonce, self.seen, self.refusal = [], None, None, None   # this request's own (a connection can carry several)
+        self.who, self.rights = "owner", "owner"
+        self.server.proxy_hint(self)
         allowed = self.server.allowed(self.client_ip())
         if allowed and self.host_ok():
             return True
@@ -231,7 +277,7 @@ class Handler(BaseHTTPRequestHandler):
         """The page was opened by a name this server knows (an exact list, so another website's name that points
         here, DNS rebinding, gets nothing): localhost, the server's names and --host-name names, or the very address
         the browser connected to."""
-        host = host_name(self.headers.get("Host"))
+        host = host_name(self.client()[2])
         return host in self.server.names or host == str(plain_ip(self.connection.getsockname()[0]))
 
     def api_ok(self):
@@ -252,7 +298,7 @@ class Handler(BaseHTTPRequestHandler):
             parts = urlsplit(origin)
         except ValueError:
             return False
-        return parts.scheme in ("http", "https") and parts.netloc.lower() == (self.headers.get("Host") or "").lower()
+        return parts.scheme in ("http", "https") and parts.netloc.lower() == self.client()[2].lower()
 
     def read_body(self):
         """Read the whole request body before any reply. Closing a connection that still holds unread
@@ -284,14 +330,52 @@ class Handler(BaseHTTPRequestHandler):
         rec = {} if found or not valid_key(key) else self.scanner.store.get(key)
         return found or (rec.get("ip", "") if rec.get("missed") else "")
 
+    def client(self):
+        """(address, https, host) of the browser behind this request, for every check that needs one: source
+        address, Host, Origin, throttle, logs and cookie. X-Forwarded-For, -Proto and -Host count only from a
+        --trusted-proxy address: the address is then the right-most one in X-Forwarded-For that is not a trusted
+        proxy (each proxy adds the one it got the request from), the scheme and name the last ones given. From
+        anyone else they change nothing."""
+        if self.seen is None:
+            ip, https, host = plain_ip(self.client_address[0]), self.server.context is not None, self.headers.get("Host") or ""
+            if self.server.proxied(ip):
+                hops = [hop.strip() for hop in ",".join(self.headers.get_all("X-Forwarded-For") or ()).split(",") if hop.strip()]
+                for hop in reversed(hops):
+                    hop = plain_ip(hop)
+                    if hop is None:               # unreadable: stop at the last trusted one
+                        break
+                    ip = hop
+                    if not self.server.proxied(hop):
+                        break
+                proto, forwarded_host = (self.last_value("X-Forwarded-" + name) for name in ("Proto", "Host"))
+                https = https or proto.lower() == "https"
+                host = forwarded_host or host
+            self.seen = (ip, https, host)
+        return self.seen
+
+    def last_value(self, name):
+        """The last value of a header a proxy may send as a list ("a, b"), or ''."""
+        values = ",".join(self.headers.get_all(name) or ()).split(",")
+        return values[-1].strip()
+
+    def forwarded(self):
+        """The request carries a header that reverse proxies add."""
+        return any(name in self.headers for name in FORWARDED)
+
     def client_ip(self):
-        """Where the request comes from (see plain_ip)."""
-        return plain_ip(self.client_address[0])
+        """Where the request comes from (see client())."""
+        return self.client()[0]
 
     def loopback(self):
-        """The request comes from this computer itself."""
-        ip = self.client_ip()
+        """The connection comes from this computer itself (a program, a browser, or a reverse proxy on it)."""
+        ip = plain_ip(self.client_address[0])
         return bool(ip) and ip.is_loopback
+
+    def local(self):
+        """A browser on this computer itself, straight: it needs no setup code. A reverse proxy on this computer also
+        connects from here, so a --trusted-proxy address, proxy headers or another name than localhost don't count."""
+        return (self.loopback() and not self.server.proxied(plain_ip(self.client_address[0])) and not self.forwarded()
+                and host_name(self.headers.get("Host")) in LOCAL_NAMES)
 
     def from_command_line(self):
         """The request comes from the command line on this computer (`claritynet --quit`, a second start): a
@@ -300,12 +384,31 @@ class Handler(BaseHTTPRequestHandler):
         given = (self.headers.get("X-ClarityNet-Key") or "").encode("utf-8")
         return bool(key) and self.loopback() and hmac.compare_digest(given, key.encode("utf-8"))
 
+    def bearer(self):
+        """The access token in an `Authorization: Bearer` header (server mode), or None."""
+        kind, _, value = (self.headers.get("Authorization") or "").strip().partition(" ")
+        return value.strip() if self.server.auth and kind.lower() == "bearer" else None
+
     def signed_in(self):
-        """Server mode: a valid session cookie, or the command line's key. Desktop mode needs neither (127.0.0.1
-        only). A kept session's cookie is sent again now and then, so it lasts 30 days from the last use."""
+        """Server mode: an access token (then cookies are ignored), a valid session cookie, or the command line's key.
+        Desktop mode needs none (127.0.0.1 only). Sets who (for the security log) and, for a token, its rights.
+        A kept session's cookie is sent again now and then, so it lasts 30 days from the last use."""
         auth = self.server.auth
-        if not auth or self.from_command_line():
+        if not auth:
             return True
+        if self.from_command_line():
+            self.who = "command line"
+            return True
+        bearer = self.bearer()
+        if bearer is not None:
+            try:
+                found = auth.token(bearer, str(self.client_ip()), self.device())
+            except signin.Refused as problem:
+                self.refusal = problem
+                return False
+            if found:
+                self.who, self.rights = f"token {found['name']}", found["rights"]
+            return bool(found)
         token = self.token()
         session = auth.check(token)
         if session and session["renew"]:
@@ -313,14 +416,14 @@ class Handler(BaseHTTPRequestHandler):
         return bool(session)
 
     def token(self):
-        """This browser's session ID (the cookie value), or ''."""
-        return signin.cookie_value(self.headers.get("Cookie"))
+        """This browser's session ID (the cookie value; the __Host- one under HTTPS), or ''."""
+        return signin.cookie_value(self.headers.get("Cookie"), self.client()[1])
 
     def send_cookie(self, token, max_age=None):
-        self.cookies.append(signin.cookie(token, max_age))
+        self.cookies.append(signin.cookie(token, max_age, self.client()[1]))
 
     def end_headers(self):
-        trusted = not hasattr(self, "headers") or host_name(self.headers.get("Host")) in LOCAL_NAMES
+        trusted = not hasattr(self, "headers") or self.client()[1] or host_name(self.client()[2]) in LOCAL_NAMES
         for name, value in security_headers(self.nonce, trusted):
             self.send_header(name, value)
         for value in self.cookies:
@@ -328,14 +431,23 @@ class Handler(BaseHTTPRequestHandler):
         super().end_headers()
 
     def not_signed_in(self):
-        """401 for an API call without a session."""
-        self.send_json(401, {"error": "Set up first." if self.server.auth.needed() else "Sign in first."})
+        """401 for an API call without a session or with a wrong token; 429 while a wrong token's address waits."""
+        if self.refusal:
+            wait = self.refusal.wait
+            self.reply(429, json.dumps({"error": str(self.refusal), "wait": wait}), headers=[("Retry-After", str(wait))])
+        elif self.bearer() is not None:
+            self.send_json(401, {"error": "That access token is not right, or it was removed or ended."})
+        else:
+            self.send_json(401, {"error": "Set up first." if self.server.auth.needed() else "Sign in first."})
 
     def auth_page(self):
         """The page for a browser without a session: setup while no password is set (the code field only for
-        browsers on other devices), else sign-in."""
+        browsers on other devices, and through a proxy), else sign-in. "Not encrypted" shows for plain HTTP from
+        another device."""
         setup = self.server.auth.needed()
-        self.send_page(functools.partial(page_for_auth, "setup" if setup else "signin", setup and not self.loopback()))
+        ip, https, _ = self.client()
+        plain_http = not https and not (ip and ip.is_loopback)
+        self.send_page(functools.partial(page_for_auth, "setup" if setup else "signin", setup and not self.local(), plain_http))
 
     def send_page(self, make):
         """An HTML page made by `make(nonce=...)`, with a new script nonce each time (the same one goes in the CSP)."""
@@ -360,16 +472,25 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(405, json.dumps({"error": "Not allowed"}), headers=[("Allow", "GET, HEAD, POST")])
 
     def do_GET(self):
-        api = self.path in ("/api/state", "/api/export")
-        if self.path.split("?", 1)[0] == "/healthz":
+        path = self.path.split("?", 1)[0]
+        v1 = path in V1
+        api = v1 or self.path in ("/api/state", "/api/export")
+        if path == "/healthz":
             self.health()
-        elif not (self.path in PAGES or api and self.api_ok()):
+        elif not (self.path in PAGES or api and (self.api_ok() or v1 and self.bearer() is not None)):
             self.send_json(404, {"error": "Not found"})
         elif not self.signed_in():
             if api:
                 self.not_signed_in()
             else:
                 self.auth_page()
+        elif self.rights != "owner" and not v1:  # a token reads the v1 API only, never the page or its private state
+            self.send_json(403, {"error": "Access tokens can read /api/v1 only."})
+        elif v1:
+            try:
+                self.send_json(200, self.V1_GET[path](self))
+            except ValueError as problem:
+                self.send_json(400, {"error": str(problem)})
         elif self.path in PAGES:
             self.send_page(page_for)
         elif self.path == "/api/state":
@@ -382,7 +503,7 @@ class Handler(BaseHTTPRequestHandler):
         ValueError means a bad request (400; alerts.Invalid also names the field and says what is wrong); ScanError
         and OSError carry a message for the person (500)."""
         self.read_body()
-        if not self.api_ok():
+        if not (self.api_ok() or self.bearer() is not None):   # a token is never sent by a browser on its own
             self.send_json(403, {"error": "Not allowed"})
             return
         if self.too_big:
@@ -393,6 +514,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path not in OPEN and not self.signed_in():
             self.not_signed_in()
+            return
+        if self.rights == "read" or self.rights == "change" and self.path in SESSION_ONLY:
+            self.send_json(403, {"error": "This access token can't do that." if self.rights == "change" else "This access token can only read."})
             return
         if self.path == "/api/quit":
             if self.scanner.server and not self.from_command_line():     # nobody stops a server from a phone by mistake
@@ -546,25 +670,39 @@ class Handler(BaseHTTPRequestHandler):
         code = data.get("code", "")
         if not isinstance(code, str):
             raise ValueError
-        token = self.server.auth.setup(self.password_in(data), code, str(self.client_ip()), self.loopback(), self.device())
+        token = self.server.auth.setup(self.password_in(data), code, str(self.client_ip()), self.local(), self.device())
         self.send_cookie(token, signin.KEEP_IDLE)
         return {"ok": True}
 
     def device(self):
         return signin.device_name(self.headers.get("User-Agent"))
 
+    def note(self, event, what=""):
+        """A line in the security log (server mode), by whoever made this request, from its address and device."""
+        if self.server.auth:
+            self.server.auth.security.add(event, self.who, str(self.client_ip()), self.device(), what)
+
     def sign_in(self):
-        """{"password", "keep"}: a new session (a new ID every time; the one this browser had ends)."""
-        data = self.body()
-        keep = data.get("keep", True) is not False
-        token = self.server.auth.login(self.password_in(data), keep, str(self.client_ip()), self.device())
-        self.server.auth.sessions.end(self.token())
+        """{"password", "keep"}: a new session (a new ID every time; the one this browser had ends). A device and
+        address that never signed in before (in the security log's 90 days) may send an alert."""
+        data, auth = self.body(), self.server.auth
+        keep, address, device = data.get("keep", True) is not False, str(self.client_ip()), self.device()
+        known = auth.security.known(device, address)
+        token = auth.login(self.password_in(data), keep, address, device)
+        auth.sessions.end(self.token())
         self.send_cookie(token, signin.KEEP_IDLE if keep else None)
+        alerts = self.scanner.alerts
+        if not known and alerts and self.scanner.store.settings.get("signin_alert"):
+            alerts.send([{"event": "signin", "time": time.time(), "device": None, "signin": {"device": device, "address": address},
+                          "link": self.scanner.link_base()}])
         return {"ok": True}
 
     def sign_out(self):
         """This browser only: its session ends and its cookie is deleted."""
-        self.server.auth.sessions.end(self.token())
+        auth = self.server.auth
+        if auth.check(self.token()):
+            self.note("signout")
+            auth.sessions.end(self.token())
         self.send_cookie("", 0)
         return {"ok": True}
 
@@ -574,7 +712,7 @@ class Handler(BaseHTTPRequestHandler):
         current, new = data.get("current"), data.get("new")
         if not (isinstance(current, str) and current and isinstance(new, str) and new):
             raise ValueError
-        token, keep = self.server.auth.change(current, new, self.token(), str(self.client_ip()))
+        token, keep = self.server.auth.change(current, new, self.token(), str(self.client_ip()), self.device())
         self.send_cookie(token, signin.KEEP_IDLE if keep else None)
         return {"ok": True}
 
@@ -592,8 +730,11 @@ class Handler(BaseHTTPRequestHandler):
         data, sessions = self.body(), self.server.auth.sessions
         if data.get("others") is True:
             sessions.end_others(self.token())
+            self.note("others")
         elif valid_key(data.get("id")):
-            sessions.end_id(data["id"])
+            ended = sessions.end_id(data["id"])
+            if ended:
+                self.note("ended", ended)
         else:
             raise ValueError
         left = sessions.public(self.token())
@@ -605,7 +746,57 @@ class Handler(BaseHTTPRequestHandler):
         """Alert places: {"action": "add" | "edit" | "remove" | "test" | "link", ...} (alerts.Alerts.act)."""
         if not self.scanner.alerts:
             raise ValueError
-        return self.scanner.alerts.act(self.body(), self.scanner.link_base())
+        return self.scanner.alerts.act(self.body(), self.scanner.link_base(), told=self.place_told)
+
+    def place_told(self, what, config):
+        """An alert place was added, changed or removed: a line in the security log, named as the page shows it."""
+        self.note(f"place_{what}", config.get("name") or label(config))
+
+    def security_log(self):
+        """Settings > Security > Activity: {"before"?: time} -> 20 entries older than that, newest first."""
+        before = self.body().get("before")
+        if before is not None and (type(before) not in (int, float) or before != before):
+            raise ValueError
+        entries, more = self.server.auth.security.page(before)
+        return {"entries": entries, "more": more}
+
+    def tokens(self):
+        """Settings > Security > Access tokens: the list (never a token or its hash)."""
+        return {"tokens": self.server.auth.tokens.public()}
+
+    def new_token(self):
+        """{"name", "rights": "read" | "change", "days": 30 | 90 | 365 | 0} -> the token, shown this one time."""
+        data, tokens = self.body(), self.server.auth.tokens
+        token, made = tokens.make(data.get("name"), data.get("rights"), data.get("days"))
+        self.note("token_new", made["name"])
+        return {"token": token, "id": made["id"], "tokens": tokens.public()}
+
+    def remove_token(self):
+        """{"id"}: the program that used it gets 401 from now on."""
+        tokens = self.server.auth.tokens
+        self.note("token_removed", tokens.remove(self.body().get("id")))
+        return {"tokens": tokens.public()}
+
+    # ---- the v1 read API (docs/api.md): field names are a promise, pinned by a test ----
+
+    def v1_devices(self):
+        """The devices of the network scanned now, the ones that left included."""
+        return {"devices": [{"key": d["key"], "name": d["name"], "kind": d["kind"], "ip": d["ip"], "mac": d["mac"],
+                             "maker": d["vendor"], "online": not (d["away"] or d["missing"]), "last_seen": d["last_seen"],
+                             "known": d["known"], "watched": d["watch"]} for d in self.scanner.snapshot()["devices"]]}
+
+    def v1_events(self):
+        """?since=<unix time>: devices that joined, came back or left after it, oldest first."""
+        try:
+            since = float(parse_qs(urlsplit(self.path).query)["since"][-1])
+        except (KeyError, ValueError):
+            raise ValueError("Add ?since= and a time in seconds since 1970, like ?since=1767225600.") from None
+        if since != since:                        # NaN
+            raise ValueError("Add ?since= and a time in seconds since 1970, like ?since=1767225600.")
+        return {"events": [{"time": e["t"], "key": e["key"], "name": e["name"], "event": e["what"]}
+                           for e in reversed(self.scanner.store.recent()) if e["t"] > since]}
+
+    V1_GET = {"/api/v1/devices": v1_devices, "/api/v1/events": v1_events}
 
     UNREADABLE = "That request could not be read."
     def update(self):
@@ -638,6 +829,10 @@ class Handler(BaseHTTPRequestHandler):
         "/api/passphrase": (passphrase, UNREADABLE),
         "/api/sessions": (sessions, UNREADABLE),
         "/api/sessions/end": (end_sessions, UNREADABLE),
+        "/api/security-log": (security_log, UNREADABLE),
+        "/api/tokens": (tokens, UNREADABLE),
+        "/api/tokens/new": (new_token, "Choose a name, what it may do and when it ends."),
+        "/api/tokens/remove": (remove_token, "That token is gone already."),
     }
 
 
@@ -656,7 +851,9 @@ class DashboardServer(ThreadingHTTPServer):
     (running.json); `auth` the owner password and sessions (server mode), or None (desktop mode: no sign-in).
     `listen`: the address to listen on; anything but this computer's own needs `auth` (never on the network
     without sign-in). `allow`: the networks it answers (None: home networks in server mode, else this computer
-    only; this computer always); `names`: more names it may be opened by (--host-name).
+    only; this computer always); `names`: more names it may be opened by (--host-name). `tls`: (certificate, key)
+    files for HTTPS (--tls-cert, --tls-key; TlsError when they can't be used); `proxies`: networks of reverse proxies
+    whose X-Forwarded-* headers count (--trusted-proxy).
     Raises OSError when another program has the port. Binding alone can't tell: Windows (and macOS
     with SO_REUSEADDR) let 127.0.0.1:port bind next to a program listening on 0.0.0.0:port, and
     would then take its traffic. So first knock on the port; on Windows also hold it exclusively,
@@ -665,10 +862,13 @@ class DashboardServer(ThreadingHTTPServer):
     MOST_OPEN, SLOT_WAIT = 64, 5                  # connections at once (a thread each); one more waits this long
     request_queue_size = 16                       # connections the system holds while all slots are taken
 
-    def __init__(self, port, scanner, asked_port=None, key="", auth=None, listen="127.0.0.1", allow=None, names=()):
+    def __init__(self, port, scanner, asked_port=None, key="", auth=None, listen="127.0.0.1", allow=None, names=(), tls=None, proxies=()):
         where = ipaddress.ip_address(listen)
         if not (where.is_loopback or auth):
             raise ValueError("ClarityNet never listens on the network without sign-in.")
+        self.tls, self.proxies, self.hinted = tls, tuple(proxies), False
+        self.context = tls_context(*tls) if tls else None
+        self.tls_lock, self.tls_seen, self.tls_looked = threading.Lock(), tls_stamp(*tls) if tls else None, time.monotonic()
         self.scanner, self.asked_port, self.key, self.auth = scanner, asked_port or port, key, auth
         self.listen, self.host_names = listen, tuple(names)
         self.allow = HOME if allow is None and scanner.server else tuple(allow or ())
@@ -679,6 +879,62 @@ class DashboardServer(ThreadingHTTPServer):
         self.refused_at, self.refused_lock = OrderedDict(), threading.Lock()    # address -> when it was last logged
         self.address_family = socket.AF_INET6 if where.version == 6 else socket.AF_INET
         super().__init__((listen, port), Handler)
+
+    def proxied(self, ip):
+        """True when this socket address is a --trusted-proxy one."""
+        return bool(ip) and any(ip in net for net in self.proxies)
+
+    def proxy_hint(self, handler):
+        """A reverse proxy on this computer that ClarityNet doesn't trust yet makes every device look like this
+        computer: say once how to fix it."""
+        if not self.hinted and self.auth and handler.loopback() and handler.forwarded() and not self.proxied(plain_ip(handler.client_address[0])):
+            self.hinted = True
+            log("WARN", "A reverse proxy on this computer sends requests here. Start ClarityNet with --trusted-proxy 127.0.0.1 "
+                        "so it sees each device's own address.")
+
+    def tls_now(self):
+        """The TLS settings for a new connection: replaced certificate files are looked for at most every
+        TLS_LOOK_EVERY seconds first."""
+        now = time.monotonic()
+        if now - self.tls_looked >= TLS_LOOK_EVERY:
+            self.tls_looked = now
+            self.reload_tls()
+        return self.context
+
+    def reload_tls(self, force=False):
+        """Load the certificate files again when they changed (or always: `force`, SIGHUP). Files that can't be
+        used (a renewal half done: a new certificate, the old key) keep the certificate from before, with one
+        warning for each change of the files."""
+        with self.tls_lock:
+            stamp = tls_stamp(*self.tls)
+            if stamp == self.tls_seen and not force:
+                return
+            self.tls_seen = stamp
+            try:
+                self.context = tls_context(*self.tls)
+            except TlsError as problem:
+                log("WARN", f"New certificate not used: {problem} The one from before is still used.")
+                return
+        log("INFO", "Certificate loaded again.")
+
+    def get_request(self):
+        """A new connection; under HTTPS wrapped in TLS. The handshake runs later in the connection's own thread
+        (finish_request), so a slow client can't hold up the others."""
+        request, address = super().get_request()
+        if self.context is not None:
+            request = self.tls_now().wrap_socket(request, server_side=True, do_handshake_on_connect=False)
+        return request, address
+
+    def finish_request(self, request, client_address):
+        """In the connection's thread: the TLS handshake first. Plain HTTP on an HTTPS port, TLS 1.0 or 1.1, and
+        clients that go quiet (30 s) are closed here."""
+        if self.context is not None:
+            request.settimeout(Handler.timeout)
+            try:
+                request.do_handshake()
+            except OSError:                       # ssl.SSLError and timeouts are OSErrors
+                return
+        super().finish_request(request, client_address)
 
     def allowed(self, ip):
         """True when this source may be answered: this computer, or one of the allowed networks."""
@@ -707,7 +963,8 @@ class DashboardServer(ThreadingHTTPServer):
             hosts.append(socket.gethostname().lower().split(".")[0] + ".local")
         else:
             hosts.append(str(where))
-        return [f"http://[{host}]:{port}" if ":" in host else f"http://{host}:{port}" for host in dict.fromkeys(hosts)]
+        scheme = "https" if self.tls else "http"
+        return [f"{scheme}://[{host}]:{port}" if ":" in host else f"{scheme}://{host}:{port}" for host in dict.fromkeys(hosts)]
 
     def process_request(self, request, client_address):
         """A thread for this connection when a slot is free (within SLOT_WAIT); else it is closed. Slow or broken

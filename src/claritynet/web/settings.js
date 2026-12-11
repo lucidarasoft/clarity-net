@@ -1,8 +1,10 @@
 /* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
 /* ---------- settings panel (the gear) ---------- */
 let settingsOpen = false, beforeSettings = null;
-/* Settings > Security (server mode): where the owner is signed in (fetched when Settings opens), and the password form. */
+/* Settings > Security (server mode): the password form, where the owner is signed in, access tokens and the activity
+   log (all fetched when Settings opens). tokenForm: the "New token" form is open; tokenMade: {name, token} just made. */
 let sessionRows = null, sessionsAll = false, pwOpen = false, securityFrozen = "";
+let tokenRows = null, tokenForm = false, tokenMade = null, activity = null, activityMore = false;
 const SESSIONS_SHOWN = 5;
 
 /* `nets`: open straight on Settings > Networks (from the network menu), searching for `query`. */
@@ -11,7 +13,7 @@ function openSettings(nets, query) {
   beforeSettings = document.activeElement;
   if (nets) { netQuery = query || ""; netFilter = "all"; }
   showNetsPage(!!nets, true);
-  if (S && S.server && !SNAPSHOT) loadSessions();
+  if (S && S.server && !SNAPSHOT) loadSecurity();
   if (!calm && !nets) {                    // sections rise in once, on opening; refreshes don't replay it
     $("settings").classList.add("anim");
     setTimeout(() => $("settings").classList.remove("anim"), 1200);
@@ -27,6 +29,8 @@ function closeSettings() {
   if (!settingsOpen) return;
   settingsOpen = false;
   pwOpen = false;                          // a half-typed password doesn't wait in the closed panel
+  tokenForm = false;                       // nor a token form, nor a token shown once
+  tokenMade = null;
   securityFrozen = "";
   placeForm = null;                        // nor a half-filled alert place
   placeAdding = false;
@@ -111,10 +115,12 @@ function goneNote(c) {
   return c.every * 2 > goneMin() * 60 ? `Waits ${c.every / 30} min: two scans` : "";
 }
 
-/* Security: the password (Change opens a form in place) and every signed-in device, this one first. While the form is
-   open the section is not redrawn, so what is typed, shown and said in it stays. */
+/* Security: the password (Change opens a form in place), every signed-in device (this one first), access tokens and
+   the activity log. While a form is open (or a new token shows) the section is not redrawn, so what is typed, shown and
+   said in it stays. */
+const securityBusy = () => pwOpen || tokenForm || !!tokenMade;
 function securityBody() {
-  if (pwOpen && securityFrozen) return securityFrozen;
+  if (securityBusy() && securityFrozen) return securityFrozen;
   const rows = sessionRows || [], shown = sessionsAll ? rows : rows.slice(0, SESSIONS_SHOWN), more = rows.length - shown.length;
   const html = setRow("Password", "security", pwOpen ? "" : '<button class="btn sm" type="button" data-sec="change">Change</button>',
                       pwOpen ? "Type your current password, then the new one" : "Changing it signs out other devices")
@@ -122,8 +128,159 @@ function securityBody() {
     + setRow("Signed in", "sessions", "", sessionRows ? `${rows.length} ${plural(rows.length, "device", "devices")}` : "Looking…", "ss-head")
     + (shown.length ? `<ul class="ss-list">${shown.map(sessionRow).join("")}</ul>` : "")
     + (more > 0 ? `<button class="btn sm ss-more" type="button" data-sec="more">Show ${more} more</button>` : "")
-    + (rows.length > 1 ? '<div class="ss-acts"><button class="btn sm" type="button" data-sec="others">Sign out everywhere else</button></div>' : "");
-  return pwOpen ? (securityFrozen = html) : html;
+    + (rows.length > 1 ? '<div class="ss-acts"><button class="btn sm" type="button" data-sec="others">Sign out everywhere else</button></div>' : "")
+    + tokensBlock() + activityBlock();
+  return securityBusy() ? (securityFrozen = html) : html;
+}
+
+/* ---------- access tokens: other programs read ClarityNet without the password ---------- */
+const RIGHTS = [["read", "Read only"], ["change", "Read and change"]];
+const TOKEN_DAYS = [[30, "30 days"], [90, "90 days"], [365, "1 year"], [0, "Never"]];
+const fullDay = at => new Date(at * 1000).toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"});
+
+function tokensBlock() {
+  const rows = tokenRows || [], busy = tokenForm || tokenMade;
+  return setRow("Access tokens", "tokens", busy ? "" : '<button class="btn sm" type="button" data-tok="new">New token</button>',
+                !tokenRows ? "Looking…" : rows.length ? `${rows.length} ${plural(rows.length, "token", "tokens")}` : "For Home Assistant or your own scripts", "ss-head tk-head")
+    + (tokenMade ? tokenMadeHTML() : tokenForm ? tokenFormHTML() : "")
+    + (rows.length ? `<ul class="ss-list">${rows.map(tokenRow).join("")}</ul>` : "");
+}
+
+function tokenRow(t) {
+  const ended = t.ends && t.ends <= nowS(), rights = RIGHTS.find(([v]) => v === t.rights)[1];
+  const ends = !t.ends ? "Never ends" : (ended ? "Ended " : "Ends ") + fullDay(t.ends);
+  return `<li class="ss-row tk-row${ended ? " ended" : ""}"><span class="ss-ico">${I.code}</span>
+    <div><b><span>${esc(t.name)}</span></b><small>${rights} · ${ends} · ${t.used ? "Used " + ago(t.used) : "Not used yet"}</small></div>
+    <button class="btn sm" type="button" data-tok="remove" data-id="${esc(t.id)}" aria-label="Remove ${esc(t.name)}">Remove</button></li>`;
+}
+
+const tokenSeg = (name, label, options, current) => `<div class="seg pl-prio" role="group" aria-label="${label}">${options.map(([value, text]) =>
+  `<button type="button" data-tk="${name}" data-value="${value}" aria-pressed="${value === current}">${text}</button>`).join("")}</div>`;
+function tokenFormHTML() {
+  return `<form class="pl-form tk-form" id="tk-form" novalidate aria-label="New access token">
+    <label class="a-label" for="tk-name">Name</label>
+    <div class="a-field"><input id="tk-name" class="pl-plain" type="text" maxlength="40" placeholder="Home Assistant" autocomplete="off" spellcheck="false" aria-describedby="tk-name-err"></div>
+    <p class="a-err" id="tk-name-err" aria-live="polite"></p>
+    <p class="a-label">It can${info("tokenrights")}</p>${tokenSeg("rights", "It can", RIGHTS, "read")}
+    <p class="a-label">Ends</p>${tokenSeg("days", "Ends", TOKEN_DAYS, 365)}
+    <div class="pw-acts"><button class="btn sm" type="button" data-tok="cancel">Cancel</button><button class="btn sm solid tk-go" type="submit">Make token</button></div>
+  </form>`;
+}
+
+/* The new token, this one time: a code box with Copy, and how a program sends it. */
+function tokenMadeHTML() {
+  return `<div class="pl-form tk-made" role="group" aria-label="New token for ${esc(tokenMade.name)}">
+    <div class="pl-head"><span class="pl-ico">${I.check}</span><b>${esc(tokenMade.name)}</b></div>
+    <p class="tk-warn">${I.alert}<span>Copy it now. You won't see it again.</span></p>
+    <div class="tk-code"><code id="tk-code">${esc(tokenMade.token)}</code>
+      <button class="btn sm" type="button" data-copy="${esc(tokenMade.token)}" data-said="the token" aria-label="Copy the token">${I.copy}Copy</button></div>
+    <small class="tk-how">Your program sends it in the header <code>Authorization: Bearer</code> and the token.${info("tokenhow")}</small>
+    <div class="pw-acts"><button class="btn sm solid" type="button" data-tok="done">Done</button></div>
+  </div>`;
+}
+
+function tokenOpen(open) {
+  tokenForm = open;
+  tokenMade = null;
+  securityFrozen = "";
+  renderSettings();
+  const to = open ? $("tk-name") : $("set-body").querySelector('[data-tok="new"]');
+  if (to) { to.closest(".pl-form, .set-row").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"}); to.focus({preventScroll: true}); }
+}
+
+async function makeToken(form) {
+  const name = $("tk-name"), go = form.querySelector(".tk-go");
+  if (go.disabled) return;
+  if (!name.value.trim()) { authSay(name, "Give the token a name, like Home Assistant."); return name.focus(); }
+  const pick = what => form.querySelector(`[data-tk="${what}"][aria-pressed="true"]`).dataset.value;
+  authBusy(go, "Making…");
+  const answer = await authPost("/api/tokens/new", {name: name.value.trim(), rights: pick("rights"), days: +pick("days")});
+  authBusy(go);
+  if (answer.status === 401) return signedOut();
+  if (!answer.ok) { authSay(name, answer.error); return name.focus(); }
+  tokenRows = answer.body.tokens;
+  tokenForm = false;
+  tokenMade = {name: tokenRows.find(t => t.id === answer.body.id).name, token: answer.body.token};
+  securityFrozen = "";
+  renderSettings();
+  const copyBtn = $("set-body").querySelector(".tk-code [data-copy]");
+  if (copyBtn) { copyBtn.closest(".tk-made").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"}); copyBtn.focus({preventScroll: true}); }
+  loadActivity();
+}
+
+async function removeToken(button) {
+  if (!button.dataset.sure) return sure(button, "Click again to remove");
+  const row = (tokenRows || []).find(t => t.id === button.dataset.id);
+  try {
+    tokenRows = (await api("/api/tokens/remove", "POST", {id: button.dataset.id})).tokens;
+    renderSettings();
+    toast(`Removed ${row ? row.name : "the token"}. It works no more`, I.check);
+    const next = $("set-body").querySelector('[data-tok="remove"]') || $("set-body").querySelector('[data-tok="new"]');
+    if (next) next.focus({preventScroll: true});
+    loadActivity();
+  } catch (err) { toast(err.fromScanner ? err.message : "ClarityNet doesn't answer"); }
+}
+
+function tokenAction(button) {
+  const what = button.dataset.tok;
+  if (what === "new") tokenOpen(true);
+  else if (what === "cancel" || what === "done") tokenOpen(false);
+  else if (what === "remove") removeToken(button);
+}
+
+/* ---------- activity: sign-ins and security changes, 20 at a time ---------- */
+const WHO_DID = e => e.who && e.who.startsWith("token ") ? "Token " + e.who.slice(6) : e.who === "command line" ? "On the server" : "";
+const SEC_SAY = {
+  setup: e => e.who === "command line" ? "Password set from a file at start" : `Set up the password on ${e.device}`,
+  signin: e => `Signed in on ${e.device}`,
+  failed: () => "Wrong password",
+  code: () => "Wrong setup code",
+  lockout: () => "Too many wrong tries: sign-in paused",
+  token_failed: () => "Wrong access token",
+  signout: e => `Signed out on ${e.device}`,
+  ended: e => `Signed out ${e.what || "a device"}`,
+  others: () => "Signed out every other device",
+  password: () => "Changed the password",
+  password_reset: () => "Password set on the server",
+  token_new: e => `Made access token ${e.what}`,
+  token_removed: e => `Removed access token ${e.what}`,
+  place_added: e => `Added alert place ${e.what}`,
+  place_changed: e => `Changed alert place ${e.what}`,
+  place_removed: e => `Removed alert place ${e.what}`,
+};
+const BAD_EVENTS = ["failed", "code", "lockout", "token_failed"];
+function secIcon(e) {
+  if (BAD_EVENTS.includes(e.event)) return I.alert;
+  if (e.event.startsWith("token")) return I.code;
+  if (e.event.startsWith("place")) return I.bellSm;
+  if (["signin", "signout", "setup"].includes(e.event) && e.device) return sessionIcon(e.device);
+  return I.shield;
+}
+
+function activityRow(e) {
+  const say = (SEC_SAY[e.event] || (() => e.event.replace(/_/g, " ")))(e);
+  const count = e.count > 1 ? `<em class="sl-count">${e.count} times</em>` : "";
+  const facts = [e.address, WHO_DID(e), ago(e.at)].filter(Boolean).join(" · ");
+  return `<li class="ss-row sl-row${BAD_EVENTS.includes(e.event) ? " bad" : ""}"><span class="ss-ico">${secIcon(e)}</span>
+    <div><b><span>${esc(say)}</span>${count}</b><small title="${esc(stamp(e.at))}">${esc(facts)}</small></div></li>`;
+}
+
+function activityBlock() {
+  const rows = activity || [];
+  return setRow("Activity", "securitylog", "", !activity ? "Looking…" : rows.length ? "Newest first" : "Nothing yet", "ss-head")
+    + (rows.length ? `<ul class="ss-list sl-list">${rows.map(activityRow).join("")}</ul>` : "")
+    + (activityMore ? '<button class="btn sm ss-more" type="button" data-sec="older">Show more</button>' : "");
+}
+
+/* The newest 20 again (after a change), or `older`: the next 20 under the ones shown. */
+async function loadActivity(older) {
+  try {
+    const last = older && activity && activity.length ? {before: activity[activity.length - 1].at} : {};
+    const page = await api("/api/security-log", "POST", last);
+    activity = older ? [...(activity || []), ...page.entries] : page.entries;
+    activityMore = page.more;
+    renderSettings();
+  } catch (err) { /* signed out: the sign-in card shows; offline: the list waits for the next opening */ }
 }
 
 const sessionIcon = device => glyph(KINDS[/Android|iPhone|iPad/.test(device) ? "phone" : "computer"][1], 18);
@@ -147,11 +304,14 @@ function passwordForm() {
   </form>`;
 }
 
-async function loadSessions() {
+async function loadSecurity() {
   try {
-    sessionRows = (await api("/api/sessions", "POST", {})).sessions;
+    const [sessions, tokens] = await Promise.all([api("/api/sessions", "POST", {}), api("/api/tokens", "POST", {})]);
+    sessionRows = sessions.sessions;
+    tokenRows = tokens.tokens;
     renderSettings();
   } catch (err) { /* signed out: the sign-in card shows; offline: the list waits for the next opening */ }
+  loadActivity();
 }
 
 async function securityAction(button) {
@@ -166,6 +326,8 @@ async function securityAction(button) {
   } else if (what === "more") {
     sessionsAll = true;
     renderSettings();
+  } else if (what === "older") {
+    loadActivity(true);
   } else if (what === "suggest") {
     try { authFill($("pw-new"), $("pw-again"), (await api("/api/passphrase", "POST", {})).passphrase, $("pw-written")); }
     catch (err) { toast(err.fromScanner ? err.message : "ClarityNet doesn't answer"); }
@@ -191,6 +353,7 @@ async function endSessions(body, done) {
     sessionRows = (await api("/api/sessions/end", "POST", body)).sessions;
     renderSettings();
     toast(done, I.check);
+    loadActivity();
     const next = $("set-body").querySelector("[data-end]");    // the button pressed is gone: the focus moves on, not to the page
     if (next && (!document.activeElement || document.activeElement === document.body)) next.focus();
   } catch (err) { toast(err.fromScanner ? err.message : "ClarityNet doesn't answer"); }
@@ -210,7 +373,7 @@ async function savePassword(form) {
     securityFrozen = "";
     renderSettings();
     toast("Password changed. Other devices are signed out", I.check, 3600);
-    loadSessions();
+    loadSecurity();
     const change = $("set-body").querySelector('[data-sec="change"]');
     return change && change.focus();
   }
@@ -221,9 +384,10 @@ async function savePassword(form) {
 }
 
 $("settings").addEventListener("submit", event => {
-  if (event.target.id !== "pw-form" && event.target.id !== "pl-form") return;
+  const id = event.target.id;
+  if (id !== "pw-form" && id !== "pl-form" && id !== "tk-form") return;
   event.preventDefault();
-  if (event.target.id === "pl-form") savePlace(event.target); else savePassword(event.target);
+  if (id === "pl-form") savePlace(event.target); else if (id === "tk-form") makeToken(event.target); else savePassword(event.target);
 });
 $("settings").addEventListener("input", event => {
   const id = event.target.id;
@@ -233,6 +397,7 @@ $("settings").addEventListener("input", event => {
     if ($("pl-said")) { $("pl-said").className = "pl-said"; $("pl-said").textContent = ""; }   // a result says nothing about the new values
     return;
   }
+  if (id === "tk-name") return authSay(event.target, "");
   if (id !== "pw-cur" && id !== "pw-new" && id !== "pw-again") return;
   authSay(event.target, "");
   if (id === "pw-new") { authLength(event.target); $("pw-written").hidden = true; }
@@ -281,7 +446,7 @@ const CLEARED = {history: "Answer times cleared", sessions: "Online history and 
                  away: "Away devices forgotten", all: "Everything reset"};
 $("settings").addEventListener("click", event => {
   const copyBtn = event.target.closest("[data-copy]");
-  if (copyBtn) return copy(copyBtn.dataset.copy);
+  if (copyBtn) return copy(copyBtn.dataset.copy, copyBtn.dataset.said);
   const set = event.target.closest("[data-set]");
   if (set) {
     const name = set.dataset.set, value = set.dataset.value;
@@ -295,6 +460,7 @@ $("settings").addEventListener("click", event => {
     if (name === "new_net") return change("/api/settings", {new_net: value}, NEW_NET_DONE[value]);
     if (name === "nets") return showNetsPage(true);
     if (name === "notify") return change("/api/settings", {notify: !cfg().notify}, cfg().notify ? "Desktop alerts off" : "Desktop alerts on");
+    if (name === "signin_alert") return change("/api/settings", {signin_alert: !cfg().signin_alert}, cfg().signin_alert ? "No alert for new sign-ins" : "New sign-ins send an alert");
     if (name === "theme") { setTheme(value, set); return renderSettings(); }
     if (name === "startup") return change("/api/startup", {on: !S.startup}, S.startup ? "ClarityNet won't start at sign-in" : "ClarityNet will start at sign-in");
     if (name === "quit") {
@@ -303,8 +469,10 @@ $("settings").addEventListener("click", event => {
     }
     if (name === "makers") return $("get-makers").click();
   }
-  const prio = event.target.closest("[data-prio]");
-  if (prio) return prio.parentElement.querySelectorAll("[data-prio]").forEach(b => b.setAttribute("aria-pressed", String(b === prio)));
+  const prio = event.target.closest("[data-prio], [data-tk]");
+  if (prio) return prio.parentElement.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b === prio)));
+  const tok = event.target.closest("[data-tok]");
+  if (tok) return tokenAction(tok);
   const pl = event.target.closest("[data-pl]");
   if (pl) return placeAction(pl);
   const sec = event.target.closest("[data-sec]"), end = event.target.closest("[data-end]");
@@ -352,6 +520,7 @@ function alertRows(c) {
     + `<ul class="pl-list">${S.server ? "" : desktopRow(c)}${places.map(p => placeForm && placeForm.id === p.id ? `<li>${placeFormHTML(p)}</li>` : placeRow(p)).join("")}</ul>`
     + (placeAdding ? addChoice() : placeForm && !placeForm.id ? placeFormHTML(null) : "")
     + (places.length ? linkRow(a) : "")
+    + (places.length && S.server ? setRow("New sign-in", "signinalert", setSwitch("signin_alert", c.signin_alert), "Someone signs in from a new device", "set-dep") : "")
     + (alertsAny() ? setRow("New networks", "newnets", choice("new_net", [["ask", "Ask"], ["on", "On"], ["off", "Off"]], c.new_net || "ask"), S.server ? "When ClarityNet joins one" : "When this computer joins one", "set-dep")
       + (nets.length > 1 ? setRow("Networks that alert", "netbells", `<button class="btn sm" type="button" data-set="nets">Choose${I.next}</button>`, `${on} of ${nets.length}`, "set-dep") : "") : "");
   return placeForm ? (alertsFrozen = html) : html;

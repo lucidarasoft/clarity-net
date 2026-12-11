@@ -20,12 +20,15 @@ It is checked again, and finished, before 1.1 is released. "Later" names the sto
 | First start | A one-time setup code (8 letters, 60 minutes) in the server's log; a browser on the server itself doesn't need it |
 | Wrong tries | 5 free in 15 minutes per address, then 30 seconds doubling up to 15 minutes; 100 failures in an hour from all addresses slow everyone |
 | Sessions | 256-bit random ID; the server keeps only its SHA-256; a new one at every sign-in; 30 days from last use (90 at most) when kept, else 12 hours (24 at most) |
-| Cookie | `HttpOnly; SameSite=Strict; Path=/` |
+| Cookie | `HttpOnly; SameSite=Strict; Path=/`; under HTTPS `__Host-claritynet_sid` with `Secure` |
 | Requests | Data requests need the session, the header `X-ClarityNet: 1` and a matching `Origin`; changes are POST only; no CORS (`OPTIONS` is 405) |
+| Access tokens | `cn_` and 32 random bytes, shown once; only the SHA-256 is kept (`tokens.json`), compared in constant time; read only or read and change, never the owner's settings; an end date; wrong ones wait like wrong passwords |
+| HTTPS | Only with the owner's certificate (`--tls-cert`, `--tls-key`), TLS 1.2 or newer, reloaded when the files change; or a reverse proxy named with `--trusted-proxy` (only its `X-Forwarded-*` headers count); no HSTS |
+| Security log | Sign-ins, wrong tries, sign-outs, password, token and alert place changes in `security.json`, 90 days or 500 entries; nothing secret; optional alert for a sign-in from a new device |
 | Who may connect | Home network ranges and VPN ranges by default (`--allow-from` replaces them); only known host names (blocks DNS rebinding) |
 | Headers | CSP with a per-page nonce, `frame-ancestors 'none'`, `nosniff`, `no-referrer`, `X-Frame-Options: DENY`, CORP, `Permissions-Policy`, `Cache-Control: no-store`, `Server: claritynet` |
 | Limits | Request body 16 KB, 30-second socket timeout, 64 connections at once |
-| Files | `auth.json`, `sessions.json`, `secrets.json` readable only by the owner (0600 on Linux and macOS), written by temp file and rename, never in saved reports |
+| Files | `auth.json`, `sessions.json`, `tokens.json`, `secrets.json`, `security.json` readable only by the owner (0600 on Linux and macOS), written by temp file and rename, never in saved reports |
 | Logs | Never passwords, used setup codes, session IDs, tokens or secret addresses; webhook addresses without their path |
 | Updates | Signed with Ed25519 by the release job; checked (signature, size, SHA-256) before anything installs |
 | Docker | Two capabilities (`NET_RAW`, `NET_BIND_SERVICE`), `no-new-privileges`, read-only files, image signed with cosign, SBOM and provenance |
@@ -49,7 +52,7 @@ Result: **Pass**, **Partial** (works, with a known gap) or **Later** (a planned 
 | Limits on guessing | Pass | Per address and for all addresses, with `Retry-After` |
 | Safe recovery of a forgotten password | Pass | Only on the server: `claritynet --set-password`; no e-mail or questions |
 | Passwords stored with a slow, salted hash | Pass | scrypt, see above |
-| Tell the owner about changes to sign-in details | Partial | Log line only. Later: #35 (security log) |
+| Tell the owner about changes to sign-in details | Pass | Settings > Security > Activity (#35); an optional alert for a sign-in from a new device |
 | Multi-factor authentication | Later | #39 (two-step sign-in with an authenticator app) |
 
 ### V7 Session management
@@ -70,8 +73,8 @@ Result: **Pass**, **Partial** (works, with a known gap) or **Later** (a planned 
 | Requirement (short) | Result | Notes |
 |---|---|---|
 | Cookies `HttpOnly` and `SameSite` | Pass | `SameSite=Strict` |
-| Cookies `Secure` with the `__Host-` prefix | Later | Needs HTTPS: #36 |
-| HSTS | Later | Needs HTTPS: #36 |
+| Cookies `Secure` with the `__Host-` prefix | Pass | Under HTTPS (own certificate, or `X-Forwarded-Proto: https` from a trusted proxy). Plain HTTP at home keeps `claritynet_sid` |
+| HSTS | Partial | Not sent on purpose: the certificate is the owner's own and may go away; the dashboard must still open over HTTP then |
 | Content Security Policy without `unsafe-inline` scripts | Pass | Nonce per page; `style-src` allows inline styles |
 | Framing refused | Pass | `frame-ancestors 'none'` and `X-Frame-Options: DENY` |
 | `nosniff`, Referrer-Policy | Pass | |
@@ -80,19 +83,20 @@ Result: **Pass**, **Partial** (works, with a known gap) or **Later** (a planned 
 | Host header checked (DNS rebinding) | Pass | Exact list, else 400 |
 | Text from the network shown as text | Pass | Escaped in the page, and the CSP blocks scripts |
 | No scripts, fonts or images from other sites | Pass | Everything is inside the page |
-| Cross-Origin-Opener-Policy | Partial | Sent only for `localhost`; browsers ignore it on plain HTTP addresses. Full with #36 |
+| Cross-Origin-Opener-Policy | Pass | Sent for `localhost` and under HTTPS; browsers ignore it on plain HTTP addresses, so it is left out there |
 
 ### Related chapters, in short
 
 | Chapter | Result | Notes |
 |---|---|---|
-| V12 Secure communication | Later | Plain HTTP at home; the guide says to use a VPN from outside. TLS 1.2 or newer with the owner's certificate: #36 |
-| V16 Logging and errors | Partial | No secrets in logs, no stack traces to the browser. A security log: #35 |
-| V4 API | Pass | Body and connection limits, time-outs, POST for changes |
+| V12 Secure communication | Partial | TLS 1.2 or newer with the owner's certificate, or a trusted reverse proxy (#36). Plain HTTP stays the default at home ("Not encrypted" on the sign-in page); the guide says to use a VPN from outside |
+| V16 Logging and errors | Pass | No secrets in logs, no stack traces to the browser; security events in the security log (#35) |
+| V4 API | Pass | Body and connection limits, time-outs, POST for changes; tokens with limited rights for other programs (#37) |
 | V13 Configuration | Pass | `Server: claritynet` only; standard library only, no outside packages |
 
 ## How this was checked
 
 By reading the code and its tests (`tests/test_auth.py`, `tests/test_server.py`, `tests/test_cli.py`), on
-2026-12-11, at the start of the Docker and server guide work (#45, #48). Before the 1.1 release, check every row
+2026-12-11, at the start of the Docker and server guide work (#45, #48), and again for the security log, HTTPS and
+access tokens (#35, #36, #37). Before the 1.1 release, check every row
 again and close or move the gaps.

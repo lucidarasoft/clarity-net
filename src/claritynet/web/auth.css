@@ -43,6 +43,9 @@
 .a-help{margin:10px 0 0;padding:10px 12px;border-radius:10px;background:var(--card);font-size:13px;line-height:1.6;overflow-wrap:anywhere;animation:a-in .25s var(--ease)}
 .a-help code{font:500 12.5px ui-monospace,SFMono-Regular,Consolas,monospace}
 .a-by{margin:0;color:var(--muted);font-size:12px;text-align:center}
+.a-plain{display:flex;align-items:center;justify-content:center;gap:6px;margin:16px 0 0;color:var(--muted);font-size:12.5px}
+.a-plain svg{flex:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.a-plain .info{margin-left:0}
 .a-by a{color:inherit}
 /* the dashboard, signed out while open: the card covers it; the page under it is hidden and can't be reached */
 .auth-layer{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:28px 16px;overflow-y:auto;background:var(--bg);animation:a-fade .3s var(--ease)}

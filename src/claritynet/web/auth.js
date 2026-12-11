@@ -1,6 +1,6 @@
 /* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
 /* ---------- server mode's own page: set up the owner password, or sign in ---------- */
-const AUTH = /*AUTH*/null;             // {"kind": "setup" | "signin", "code": the setup code is needed}
+const AUTH = /*AUTH*/null;             // {"kind": "setup" | "signin", "code": the setup code is needed, "plain": not encrypted}
 const WORDS = /*WORDS*/[];             // passphrase words (web/words.txt), setup only
 const TIPS = Object.assign({
   setupcode: "The code is in the server's log. It stops working after 60 minutes; restart ClarityNet for a new one.",
@@ -19,6 +19,7 @@ function setupHTML() {
     <div class="a-suggest"><button class="a-link" type="button" data-suggest>Suggest a passphrase</button>${authInfo("passphrase")}</div>
     <p class="a-note a-written" id="a-written" hidden aria-live="polite">Write it down or save it in your password manager before you go on.</p>
     <button class="btn solid a-go" type="submit">Save and open</button>
+    ${authPlainLine(AUTH.plain)}
   </form>`;
 }
 
@@ -91,7 +92,7 @@ addEventListener("scroll", hideTip, {passive: true});
 
 /* Draw one card. `note`: a line under the title. The first field gets the focus. */
 function show(kind, note) {
-  box.innerHTML = kind === "setup" ? setupHTML() : signinHTML(note);
+  box.innerHTML = kind === "setup" ? setupHTML() : signinHTML(note, AUTH.plain);
   document.title = (kind === "setup" ? "Set up" : "Sign in") + " · ClarityNet";
   const form = document.getElementById("a-form");
   if (kind === "setup") wireSetup(form); else wireSignin(form, () => location.reload());

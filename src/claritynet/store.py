@@ -97,7 +97,8 @@ class Store:
         self.networks, self.current = {}, ""        # id -> network (see _enter); current: the last scan's network
         self._loose = {"devices": {}, "events": []}   # devices before the first scan (and a 1.0 file's set-up ones)
         self.settings, self._fresh = {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask",   # asked: "Keep watching" was answered
-                                      "gone": 10, "updates": True, **UPDATE_FIELDS, "places": [], "alert_link": ""}, []
+                                      "gone": 10, "updates": True, **UPDATE_FIELDS, "places": [], "alert_link": "",
+                                      "signin_alert": False}, []
         self._saved, self._dirty = float("-inf"), False   # _saved: time.monotonic() of the last write (never yet)
         self._introduced = {}                       # mac -> (name, system) heard from devices not seen yet
 
@@ -153,6 +154,7 @@ class Store:
             if not isinstance(self.settings[name], kind):                 # a hand-edited file: forget it
                 self.settings[name] = UPDATE_FIELDS[name]
         self.settings["updates"] = self.settings["updates"] is not False
+        self.settings["signin_alert"] = self.settings["signin_alert"] is True
         if not isinstance(self.settings["places"], list):                 # a hand-edited file: forget it
             self.settings["places"] = []
         if not isinstance(self.settings["alert_link"], str):
@@ -368,7 +370,8 @@ class Store:
         """Settings from the dashboard: background scan interval, desktop alerts, how long to keep devices,
         whether the "Keep watching" offer was answered (choosing a background scan answers it too), who the
         internet check pings, the alerts of networks joined later (NEW_NET), automatic updates (on or off), and how
-        long a device may be missing before it counts as gone (GONE_AFTER, minutes).
+        long a device may be missing before it counts as gone (GONE_AFTER, minutes), and the alert for a sign-in from
+        a new device (server mode).
         A bad internet target raises ValueError before anything changes."""
         target = internet_target(changes["internet"]) if "internet" in changes else None
         with self.lock:
@@ -378,6 +381,8 @@ class Store:
                 self.settings["asked"] = True
             if "notify" in changes:
                 self.settings["notify"] = bool(changes["notify"])
+            if isinstance(changes.get("signin_alert"), bool):
+                self.settings["signin_alert"] = changes["signin_alert"]
             if changes.get("keep") in KEEP_DAYS and isinstance(changes.get("keep"), int):
                 self.settings["keep"] = changes["keep"]
             if target is not None:

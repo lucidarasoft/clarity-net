@@ -116,6 +116,9 @@ def words(alert):
     detail = " · ".join(plain(part) for part in (device.get("ip"), device.get("maker")) if part)
     if event == "test":
         return "ClarityNet test", "Alerts from ClarityNet reach you here."
+    if event == "signin":
+        who = alert["signin"]
+        return "New sign-in to ClarityNet", f"{plain(who['device'])} · {plain(who['address'])}"
     if alert.get("count", 1) > 1:
         names = [plain(d["name"]) for d in alert["devices"]]
         more = len(names) - 10
@@ -198,6 +201,8 @@ class Webhook:
         data = {"event": alert["event"], "time": iso(alert["time"]), "device": alert.get("device"), "link": alert.get("link", "")}
         if alert.get("count", 1) > 1:
             data.update(devices=alert["devices"], count=alert["count"])
+        if alert.get("signin"):
+            data["signin"] = alert["signin"]
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         key = self.secret.get("secret")
         signed = {"X-ClarityNet-Signature": "sha256=" + hmac.new(key.encode("utf-8"), body, hashlib.sha256).hexdigest()} if key else {}
@@ -290,9 +295,10 @@ class Alerts:
                               last=self.results.get(config["id"])))
         return shown
 
-    def act(self, data, link):
+    def act(self, data, link, told=None):
         """/api/places: {"action": "add" | "edit" | "remove" | "test" | "link", ...}. Test returns {"ok", "text"};
-        the others return None (the page gets the new state). `link`: the dashboard address alerts open."""
+        the others return None (the page gets the new state). `link`: the dashboard address alerts open.
+        `told(what, config)`: called after a place is added, changed or removed (the security log)."""
         action = data.get("action")
         if action == "link":
             value = data.get("link")
@@ -305,7 +311,7 @@ class Alerts:
             self._keep(places=[p for p in self.places() if p["id"] != config["id"]])
             self.secrets.drop(config["id"])
             self.results.pop(config["id"], None)
-            self._told("removed", config)
+            self._told("removed", config, told)
             return None
         old = self.place(data["id"]) if action in ("edit", "test") and data.get("id") else None
         if action not in ("add", "edit", "test") or (action == "edit" and old is None):
@@ -323,16 +329,18 @@ class Alerts:
             self.secrets.put(config["id"], secret)
             self._keep(places=[config if p["id"] == config["id"] else p for p in self.places()])
             self.results.pop(config["id"], None)  # a changed place starts fresh
-        self._told("added" if action == "add" else "changed", config)
+        self._told("added" if action == "add" else "changed", config, told)
         return None
 
     def _keep(self, **changes):
         self.store.set_alerting(**changes)
 
     @staticmethod
-    def _told(what, config):
+    def _told(what, config, told):
         if logs.server:                           # server mode's log; the desktop terminal keeps to the device list
             log("INFO", f"Alert place {what}: {label(config)}")
+        if told:
+            told(what, config)
 
     def clean(self, data, old):
         """(settings, secrets) of a place from what the page sent, checked; secret fields not sent keep their saved

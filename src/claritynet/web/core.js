@@ -142,6 +142,11 @@ const TIPS = {
   addresses: "Open one of these on any phone or computer at home. They work only on your home network.",
   security: "Who can open this dashboard, and how. A new password signs out every other device.",
   sessions: "Each phone or browser that is signed in. Sign out any you don't know.",
+  securitylog: "Sign-ins and security changes from the last 90 days. If you see one you don't know, change your password.",
+  tokens: "Let other programs like Home Assistant read ClarityNet without your password. Remove a token to stop that program.",
+  tokenrights: "Read only: the program reads devices and events. Read and change: it can also scan, rename devices and change settings. A token can never change the password, see sign-ins or make tokens.",
+  tokenhow: "For example: curl -H \"Authorization: Bearer cn_...\" http://<server>:8765/api/v1/devices. The server guide (docs/api.md) has more.",
+  signinalert: "Sends an alert when someone signs in from a device and address that did not sign in during the last 90 days.",
   forgot: "Run this on the server: claritynet --set-password. Docker: docker exec -it claritynet claritynet --set-password. Linux service: sudo claritynet --set-password. Every device is then signed out.",
   serverstop: "To stop it, use the server itself: press Ctrl+C where it runs, run claritynet --quit, or stop its Docker container or service. It saves your data first.",
   reset: "Deletes every remembered device, name, group, note and all history. Settings stay.",
@@ -254,7 +259,7 @@ function signedOut() {
   document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
   const wrap = document.querySelector(".wrap"), layer = document.createElement("div");
   layer.className = "auth-layer";
-  layer.innerHTML = `<div class="a-wrap">${signinHTML("Your session ended. Sign in to go on.")}</div>`;
+  layer.innerHTML = `<div class="a-wrap">${signinHTML("Your session ended. Sign in to go on.", authPlainHere())}</div>`;
   document.body.appendChild(layer);
   document.body.classList.add("locked");
   wrap.inert = true;
@@ -425,7 +430,8 @@ function toast(message, icon, ms) {
   setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 300); }, ms || 2600);
 }
 
-async function copy(text) {
+/* `said`: what the notice names instead of the text itself (a secret, like an access token). */
+async function copy(text, said) {
   try { await navigator.clipboard.writeText(text); }
   catch (err) {
     const area = document.createElement("textarea");
@@ -435,7 +441,7 @@ async function copy(text) {
     document.execCommand("copy");
     area.remove();
   }
-  toast("Copied " + text, I.check);
+  toast("Copied " + (said || text), I.check);
 }
 
 /* Answer times on a log scale: 0.3 ms at the bottom, 1 s at the top. Gaps are scans with no answer. */

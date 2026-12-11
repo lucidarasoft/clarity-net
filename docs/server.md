@@ -137,16 +137,89 @@ passwords all day and look for new weak spots. A VPN lets only your own devices 
 
 ## HTTPS
 
-At home and over Tailscale or WireGuard, traffic is already private: the VPN encrypts it. If you want a
-certificate in the browser too, Tailscale can add one:
+At home and over Tailscale or WireGuard, traffic is already private: the VPN encrypts it. HTTPS adds safety on a
+shared network, and the browser shows a lock. Over plain HTTP from another device, the sign-in page says
+**Not encrypted**. Pick one way:
 
-1. Set your password first (see [First sign-in](#first-sign-in)). A proxy on the same computer looks to
-   ClarityNet like the computer itself, which doesn't need the setup code.
-2. Run `tailscale serve --bg 8765` on the server. It shows an address like `https://pi.tail1234.ts.net`.
-3. Allow that name: add `CLARITYNET_HOST_NAME: "pi.tail1234.ts.net"` under `environment` (or `--host-name
-   pi.tail1234.ts.net`), then `docker compose up -d`.
+### Your own certificate
 
-Full HTTPS support (your own certificate, Caddy and Nginx) comes in a later version.
+Give ClarityNet a certificate and its key (PEM files, the key without a password), for example from Tailscale
+(`tailscale cert pi.tail1234.ts.net` writes both) or Let's Encrypt:
+
+```
+claritynet --server --tls-cert /etc/ssl/pi.crt --tls-key /etc/ssl/pi.key --host-name pi.tail1234.ts.net
+```
+
+In Docker, put the files in a `certs` folder next to `compose.yaml` and add under `environment` and `volumes`:
+
+```yaml
+      CLARITYNET_TLS_CERT: /certs/pi.crt
+      CLARITYNET_TLS_KEY: /certs/pi.key
+      CLARITYNET_HOST_NAME: "pi.tail1234.ts.net"
+    volumes:
+      - ./certs:/certs:ro
+```
+
+Then open `https://pi.tail1234.ts.net:8765`. That port then speaks only HTTPS (TLS 1.2 or newer). A renewed
+certificate is loaded by itself within 5 minutes, or at once with `docker kill -s HUP claritynet` (without Docker:
+`kill -HUP <process id>`). A self-signed certificate works, but browsers warn about it.
+
+### Behind a reverse proxy (Caddy, Nginx, tailscale serve)
+
+The proxy speaks HTTPS and passes each visit to ClarityNet on the same computer. Start ClarityNet so it listens on
+that computer only and trusts the proxy to tell the visitor's real address:
+
+```
+claritynet --server --listen 127.0.0.1 --trusted-proxy 127.0.0.1 --host-name nas.home
+```
+
+Docker: `CLARITYNET_LISTEN: "127.0.0.1"`, `CLARITYNET_TRUSTED_PROXY: "127.0.0.1"` and `CLARITYNET_HOST_NAME: "nas.home"`
+under `environment`. With `--trusted-proxy`, waits after wrong passwords and Settings > Security show each device's
+own address, and the sign-in cookie is the HTTPS kind. Headers like `X-Forwarded-For` from any other address change
+nothing. Behind a proxy every device needs the setup code at the first start, the server itself too (the code is
+in the log).
+
+**Caddy** (`Caddyfile`; Caddy sends the needed headers by itself):
+
+```
+nas.home {
+    tls internal
+    reverse_proxy 127.0.0.1:8765
+}
+```
+
+`tls internal` makes a certificate with Caddy's own authority: install its root on your devices (`caddy trust` on
+the server), or use a real domain name.
+
+**Nginx:**
+
+```
+server {
+    listen 443 ssl;
+    server_name nas.home;
+    ssl_certificate     /etc/ssl/nas.home.crt;
+    ssl_certificate_key /etc/ssl/nas.home.key;
+
+    location / {
+        proxy_pass http://127.0.0.1:8765;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $http_host;
+    }
+}
+```
+
+Keep all four `proxy_set_header` lines: without them ClarityNet sees every visit as the proxy, and the browser's
+own name can't be checked.
+
+**tailscale serve:** run `tailscale serve --bg 8765` on the server. It shows an address like
+`https://pi.tail1234.ts.net`; allow that name with `--host-name pi.tail1234.ts.net`. Only your own devices on the
+tailnet can open it.
+
+If you start a proxy on the server but forget `--trusted-proxy`, the log says once: "A reverse proxy on this
+computer sends requests here. Start ClarityNet with --trusted-proxy 127.0.0.1 ...". ClarityNet never sends HSTS, so
+the dashboard still opens over HTTP if you stop using HTTPS later.
 
 ## NAS notes
 
@@ -196,6 +269,12 @@ ClarityNet doesn't know. Add it: `CLARITYNET_HOST_NAME: "nas.home"` (or `--host-
 **The page says "Not allowed. ClarityNet answers only devices on your home network."** The device is outside the
 home ranges. Use the VPN, or name the range: `CLARITYNET_ALLOW_FROM: "192.168.1.0/24"` (or `--allow-from`).
 
+**The browser says "connection was reset" or "page isn't working" after HTTPS was turned on.** That port speaks
+only HTTPS now: open `https://` instead of `http://`.
+
+**The log says "HTTPS can't start: ..."** ClarityNet can't read the certificate or the key, or they don't belong
+together. Check both paths (in Docker, the paths inside the container) and that the key has no password.
+
 **Something else.** `docker logs claritynet` shows what happened. Open an
 [issue](https://github.com/lucidarasoft/clarity-net/issues) with the step and the message you saw.
 
@@ -218,6 +297,9 @@ The Docker image never updates itself: a new version is a new image, signed like
 - Wrong passwords make a device wait, longer each time.
 - ClarityNet answers only devices on your home network (and Tailscale), and only by names it knows.
 - Strict browser security headers: other websites can't read or change your data.
+- HTTPS with your own certificate or a reverse proxy, if you want it ([HTTPS](#https)).
+- Settings > Security > Activity lists sign-ins and security changes of the last 90 days. Apps read the
+  [API](api.md) with tokens you can remove at any time, never with your password.
 - No account, no cloud. Alerts go only to the places you add.
 - Docker: two rights only, files that can't change, and an image signed by our release job.
 

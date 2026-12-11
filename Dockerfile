@@ -36,9 +36,10 @@ VOLUME /data
 EXPOSE 8765
 
 # /healthz without curl. No proxy: a proxy set for alerts must not answer for this container. The port follows
-# CLARITYNET_PORT (change the port with that variable, not with --port).
+# CLARITYNET_PORT and HTTPS follows CLARITYNET_TLS_CERT (set them with the variables, not with --port or --tls-cert).
+# The certificate is for the server's name, not 127.0.0.1, so this one local check doesn't verify it.
 HEALTHCHECK --interval=60s --timeout=10s --start-period=2m --retries=3 \
-    CMD ["python", "-c", "import os, urllib.request as u; u.build_opener(u.ProxyHandler({})).open('http://127.0.0.1:%s/healthz' % (os.environ.get('CLARITYNET_PORT') or 8765), timeout=8)"]
+    CMD ["python", "-c", "import os, ssl, urllib.request as u; c = ssl.create_default_context(); c.check_hostname = False; c.verify_mode = ssl.CERT_NONE; u.build_opener(u.ProxyHandler({}), u.HTTPSHandler(context=c)).open('%s://127.0.0.1:%s/healthz' % ('https' if os.environ.get('CLARITYNET_TLS_CERT') else 'http', os.environ.get('CLARITYNET_PORT') or 8765), timeout=8)"]
 
 # Docker's stop sends SIGTERM to ClarityNet itself (PID 1): it saves and stops within a few seconds.
 ENTRYPOINT ["claritynet"]
