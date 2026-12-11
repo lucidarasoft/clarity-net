@@ -492,6 +492,77 @@ class Passwords(unittest.TestCase):
         self.assertIn("--password-file works only with --server.", err.getvalue())
 
 
+class RestoreAndService(unittest.TestCase):
+    """#51 --restore FILE [--replace], #46 --service on|off|status."""
+
+    def setUp(self):
+        self.addCleanup(vendors.set_data_dir, vendors.cache_dir())
+        self.data = support.SANDBOX / f"data-{self.id()}"
+        vendors.set_data_dir(self.data)
+        laptop = Store(support.SANDBOX / f"laptop-{self.id()}.json")
+        laptop.seen([support.found("00:04:0e:5a:1c:90", "192.168.1.1", gateway=True), support.found("00:11:22:33:44:01")],
+                    1_000_000, "00:04:0e:5a:1c:90", support.NET)
+        laptop.update("00:11:22:33:44:01", {"label": "NAS"})
+        self.file = support.SANDBOX / f"backup-{self.id()}.json"
+        self.file.write_text(laptop.export(), encoding="utf-8")
+        running_file(self)
+
+    def main(self, *argv, running=None):
+        with args_for(*argv), mock.patch.object(cli, "find_running", return_value=running), \
+                contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as stop:
+            cli.main()
+        return stop.exception.code, out.getvalue()
+
+    def test_restore_adds_or_replaces(self):
+        here = Store(self.data / "devices.json")
+        here.update("k", {"label": "Kept"})
+        code, out = self.main("--restore", str(self.file))
+        self.assertEqual(code, 0)
+        self.assertIn("Restored 2 devices on 1 network (added to what was here). Settings stayed as they were.", out)
+        again = Store(self.data / "devices.json").load()
+        self.assertEqual(again.devices["00:11:22:33:44:01"]["label"], "NAS")
+        self.assertEqual(again.devices["k"]["label"], "Kept")                    # named here before any scan: kept
+        code, out = self.main("--restore", str(self.file), "--replace")
+        self.assertIn("(replaced everything)", out)
+        self.assertNotIn("k", Store(self.data / "devices.json").load().devices)
+
+    def test_restore_refusals_change_nothing(self):
+        broken = support.SANDBOX / f"broken-{self.id()}.json"
+        for text, said in (("{nope", "isn't a ClarityNet backup"), ('{"version": 7}', "newer ClarityNet")):
+            broken.write_text(text, encoding="utf-8")
+            self.assertEqual(self.main("--restore", str(broken)), (1, mock.ANY))
+            self.assertIn(said, self.main("--restore", str(broken))[1])
+        self.assertIn("Can't read", self.main("--restore", str(support.SANDBOX / "no-such-file.json"))[1])
+        code, out = self.main("--restore", str(self.file), running=8765)
+        self.assertEqual(code, 1)
+        self.assertIn("ClarityNet is running. Stop it first", out)
+        self.assertFalse((self.data / "devices.json").exists())
+        with args_for("--replace"), contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stop:
+            cli.main()
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("--replace goes with --restore FILE.", err.getvalue())
+
+    def test_sudo_with_the_service_uses_its_data(self):
+        folder = support.SANDBOX / f"service-data-{self.id()}"
+        with mock.patch.object(cli, "SERVICE_DATA", str(folder)), mock.patch.object(cli, "service_installed", return_value=True), \
+                mock.patch.object(cli, "as_root", return_value=True):
+            code, out = self.main("--restore", str(self.file))
+        self.assertEqual(code, 0)
+        self.assertIn(f"For the ClarityNet service ({folder}).", out)
+        self.assertEqual(Store(folder / "devices.json").load().devices["00:11:22:33:44:01"]["label"], "NAS")
+
+    def test_service_commands(self):
+        with mock.patch.object(cli, "set_service", return_value=["Done.", "See the setup code with: journalctl -u claritynet"]) as service:
+            code, out = self.main("--service", "on", "--port", "9000")
+        service.assert_called_once_with(True, 9000)
+        self.assertEqual((code, out), (0, "\n  Done.\n  See the setup code with: journalctl -u claritynet\n\n"))
+        with mock.patch.object(cli, "set_service", side_effect=ScanError("Run this with sudo.")):
+            self.assertEqual(self.main("--service", "off"), (1, "\n  Run this with sudo.\n\n"))
+        for running, exit_code in ((True, 0), (False, 1)):
+            with mock.patch.object(cli, "service_status", return_value=(["ClarityNet service: x"], running)):
+                self.assertEqual(self.main("--service", "status")[0], exit_code)
+
+
 class ServerOptions(unittest.TestCase):
     def test_options_that_dont_go_with_server_exit_2(self):
         for argv, message in ((("--every", "0"), "Pick 1, 5 or 15 in server mode."), (("--save", "x.html"), "--save doesn't work with --server."),

@@ -208,3 +208,10 @@
 .sl-row.bad .ss-ico{background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad)}
 .sl-count{flex:none;padding:1px 7px;border-radius:999px;background:var(--bg);color:var(--muted);font:600 11px/1.45 var(--sans);font-style:normal}
 @media (prefers-reduced-motion:reduce){.tk-form,.tk-made{animation:none}}
+/* Settings > Data: backup and restore (the card shows what a chosen file holds, then how to restore it) */
+.bk-err{margin:0 0 8px;color:var(--bad);font-size:13px;font-weight:500;line-height:1.4;overflow-wrap:anywhere}
+.bk-sum{margin:10px 0 12px;font-weight:500;font-size:14px;line-height:1.4}
+.bk-sum small{display:block;margin-top:2px;color:var(--muted);font-weight:400;font-size:12.5px}
+.bk-hint{min-height:2.8em;margin:8px 0 0;color:var(--muted);font-size:12.5px;line-height:1.4}
+.bk-card .a-check{margin-top:8px}
+.bk-card .a-err{overflow-wrap:anywhere}

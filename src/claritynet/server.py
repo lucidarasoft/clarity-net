@@ -12,7 +12,6 @@ import ipaddress
 import json
 import os
 import random
-import re
 import secrets
 import socket
 import socketserver
@@ -29,8 +28,8 @@ from . import auth as signin
 from .actions import desktop_notify, open_on_computer, probe, set_startup, wake
 from .alerts import Invalid, label
 from .log import log, plain
-from .store import CLEAN
-from .system import ScanError, local_addresses
+from .store import BACKUP_MOST, CLEAN
+from .system import MAC, ScanError, local_addresses
 from .vendors import download_vendors
 
 WEB = Path(__file__).with_name("web")
@@ -42,11 +41,11 @@ OPEN = ("/api/setup", "/api/login", "/api/logout")  # server mode: the only rout
 SESSION_ONLY = ("/api/password", "/api/passphrase", "/api/sessions", "/api/sessions/end",    # the owner's own, never a token
                 "/api/security-log", "/api/tokens", "/api/tokens/new", "/api/tokens/remove")
 OWNER = OPEN + SESSION_ONLY                       # server mode only
+NO_TOKEN = SESSION_ONLY + ("/api/restore",)       # never with an access token, whatever it may do (restore: desktop mode too)
 V1 = ("/api/v1/devices", "/api/v1/events")       # the stable read API for other programs (docs/api.md)
 FORWARDED = ("X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "Forwarded", "X-Real-IP")   # set by reverse proxies
 TLS_LOOK_EVERY = 300                              # replaced certificate files are noticed within this (seconds)
-MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
-MAX_BODY = 16 * 1024                              # the biggest request the dashboard sends is far smaller
+MAX_BODY = 16 * 1024                              # the biggest request the dashboard sends is far smaller (a backup: BACKUP_MOST)
 MAX_READ = 1024 * 1024                            # bigger bodies are still read (and refused with 413), up to this
 LIVE_ONLY = ("update", "server", "listen", "addresses", "env", "alerts")   # state a saved report leaves out
 HOME = tuple(ipaddress.ip_network(net) for net in (          # server mode answers these sources (--allow-from replaces it)
@@ -302,15 +301,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def read_body(self):
         """Read the whole request body before any reply. Closing a connection that still holds unread
-        data resets it, and the reset can destroy the reply before the browser reads it. A body over MAX_BODY is
-        read and dropped (up to MAX_READ), and the request gets 413."""
+        data resets it, and the reset can destroy the reply before the browser reads it. A body over MAX_BODY (a
+        backup to restore: BACKUP_MOST, that route only) is read and dropped (up to MAX_READ more), and the request
+        gets 413."""
         try:
             size = max(0, int(self.headers.get("Content-Length") or 0))
         except ValueError:
             size = 0
-        self.too_big = size > MAX_BODY
+        most = BACKUP_MOST if self.command == "POST" and self.path == "/api/restore" else MAX_BODY
+        self.too_big = size > most
         self.raw_body = b"" if self.too_big else self.rfile.read(size)
-        left = min(size, MAX_READ) if self.too_big else 0
+        left = min(size, most + MAX_READ) if self.too_big else 0
         while left > 0:
             chunk = self.rfile.read(min(left, 65536))
             if not chunk:
@@ -319,7 +320,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def body(self):
         """The request body as a JSON object; ValueError when it is missing or not an object."""
-        data = json.loads(self.raw_body) if self.raw_body else None
+        try:
+            data = json.loads(self.raw_body) if self.raw_body else None
+        except RecursionError:                    # thousands of nested brackets
+            raise ValueError from None
         if not isinstance(data, dict):
             raise ValueError
         return data
@@ -474,7 +478,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         v1 = path in V1
-        api = v1 or self.path in ("/api/state", "/api/export")
+        api = v1 or self.path in ("/api/state", "/api/export", "/api/backup")
         if path == "/healthz":
             self.health()
         elif not (self.path in PAGES or api and (self.api_ok() or v1 and self.bearer() is not None)):
@@ -495,6 +499,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_page(page_for)
         elif self.path == "/api/state":
             self.send_state()
+        elif self.path == "/api/backup":         # Settings > Data > Download backup (the owner only: tokens stop above)
+            self.note("backup")
+            self.reply(200, self.scanner.store.export(), headers=[
+                ("Content-Disposition", f'attachment; filename="claritynet-backup-{time.strftime("%Y-%m-%d")}.json"')])
         else:
             self.reply(200, page_for(self.scanner.snapshot(self.shown())), "text/html")     # same file as --save
 
@@ -507,7 +515,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(403, {"error": "Not allowed"})
             return
         if self.too_big:
-            self.send_json(413, {"error": "That request is too big."})
+            self.send_json(413, {"error": "That file is too big. A backup is at most 5 MB." if self.path == "/api/restore"
+                                 else "That request is too big."})
             return
         if self.path in OWNER and not self.server.auth:         # desktop mode has no sign-in
             self.send_json(404, {"error": "Not found"})
@@ -515,7 +524,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path not in OPEN and not self.signed_in():
             self.not_signed_in()
             return
-        if self.rights == "read" or self.rights == "change" and self.path in SESSION_ONLY:
+        if self.rights == "read" or self.rights == "change" and self.path in NO_TOKEN:
             self.send_json(403, {"error": "This access token can't do that." if self.rights == "change" else "This access token can only read."})
             return
         if self.path == "/api/quit":
@@ -582,6 +591,23 @@ class Handler(BaseHTTPRequestHandler):
         self.scanner.store.clear(data.get("what"), key)
         if data.get("what") == "all" and self.scanner.alerts:
             self.scanner.alerts.forget()          # held alerts (alerts.json) are device data too
+
+    def restore(self):
+        """Settings > Data > Restore from backup: {"file": {...}, "mode": "preview" | "add" | "replace", "settings": bool}.
+        A preview answers {"preview": counts} and changes nothing; a refused file says why (alerts.Invalid). The owner
+        only (NO_TOKEN)."""
+        data, store = self.body(), self.scanner.store
+        mode = data.get("mode")
+        counts = store.restore(data.get("file"), mode, data.get("settings") is True, self.scanner.server)
+        if mode == "preview":
+            return {"preview": counts}
+        if mode == "replace" and self.scanner.alerts:
+            self.scanner.alerts.forget()          # held alerts name devices that may be gone now
+        self.note("restore", mode)
+        if self.scanner.server:
+            log("INFO", f"Backup restored ({'replaced everything' if mode == 'replace' else 'added'}): {counts['devices']} devices")
+        self.scanner.wake.set()                   # restored settings: quiet hours or the summary may be due
+        self.scanner.start()                      # the list from the backup, with what is here now
 
     def desktop_only(self):
         """Actions on this computer's own screen or sign-in make no sense from another device."""
@@ -812,6 +838,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/scan": (scan_now, UNREADABLE),
         "/api/settings": (settings, "That setting could not be read."),
         "/api/clear": (clear, "That could not be cleared."),
+        "/api/restore": (restore, "That file could not be read."),
         "/api/startup": (startup, "That setting could not be read."),
         "/api/open": (open_on, "That can't be opened here."),
         "/api/ping": (ping, "That device is not on the network right now."),

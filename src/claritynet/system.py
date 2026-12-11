@@ -4,6 +4,7 @@
 """Talking to the operating system: addresses, routes, ping, the ARP table and port knocks."""
 
 import ipaddress
+import os
 import platform
 import re
 import socket
@@ -20,10 +21,25 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)   # Windows: no console f
 
 IPV4 = r"(?:\d{1,3}\.){3}\d{1,3}"
 MAC_RE = re.compile(r"(?<![0-9A-Fa-f:-])((?:[0-9A-Fa-f]{1,2}[:-]){5}[0-9A-Fa-f]{1,2})(?![0-9A-Fa-f:-])")
+MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")     # a hardware address as ClarityNet keeps it (norm_mac)
 
 
 class ScanError(Exception):
     """A problem that is shown to the person as written."""
+
+
+def as_root():
+    """This process runs as root (sudo) on Linux or macOS. Never on Windows."""
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def owned_like_folder(path):
+    """Run as root (sudo) in a folder that belongs to another user, like the Linux service's data folder: give the new
+    file to that user too, so the program that owns the folder can still read and replace it."""
+    if as_root():
+        folder = os.stat(path.parent)
+        if folder.st_uid != 0:
+            os.chown(path, folder.st_uid, folder.st_gid)
 
 
 def run(cmd, timeout=6, env=None):

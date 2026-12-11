@@ -5,7 +5,7 @@ This guide sets up ClarityNet on a computer that stays on, so you can open the d
 laptop at home and get alerts on your phone. It takes about 10 minutes.
 
 Contents: [Pick a way](#pick-a-way) | [Docker in 3 steps](#docker-in-3-steps) |
-[First sign-in](#first-sign-in) | [Phone alerts](#phone-alerts) | [Away from home](#away-from-home) |
+[Linux service](#linux-service) | [First sign-in](#first-sign-in) | [Move your data](#move-your-data) | [Phone alerts](#phone-alerts) | [Away from home](#away-from-home) |
 [HTTPS](#https) | [NAS notes](#nas-notes) | [Problems and fixes](#problems-and-fixes) | [Updates](#updates) |
 [Security in short](#security-in-short)
 
@@ -14,7 +14,7 @@ Contents: [Pick a way](#pick-a-way) | [Docker in 3 steps](#docker-in-3-steps) |
 | You have | Use |
 |---|---|
 | A Raspberry Pi, NAS or Linux server with Docker | [Docker](#docker-in-3-steps) (easiest) |
-| A Linux computer without Docker | `pipx install claritynet`, then `claritynet --server`. A one-command Linux service comes in a later version |
+| A Linux computer without Docker (Raspberry Pi OS, Debian, Ubuntu) | The [Linux service](#linux-service): one command |
 | A Windows PC or Mac that stays on | Install ClarityNet as usual, then run `claritynet --server` in a terminal. Start at boot comes in a later version |
 
 Docker works on **Linux hosts only**. Docker Desktop on Windows and macOS runs containers inside a small virtual
@@ -92,6 +92,68 @@ docker run -d --name claritynet --network host --restart unless-stopped \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com
   ```
 
+## Linux service
+
+Without Docker, ClarityNet can run as a system service on any Linux that uses systemd (Raspberry Pi OS, Debian,
+Ubuntu and most others). It starts at every boot, starts again after a crash, and runs as a user of its own with only
+two rights: ping, and hearing the names phones give when they join.
+
+1. Install ClarityNet so every user on the computer can read it (the service's own user too):
+
+   ```
+   sudo pipx install --global claritynet
+   ```
+
+   (pipx 1.5 or newer.) Or put the one file, `claritynet.pyz` from the
+   [releases](https://github.com/lucidarasoft/clarity-net/releases), in `/opt/claritynet/` and use
+   `sudo python3 /opt/claritynet/claritynet.pyz` in place of `sudo claritynet` below.
+
+2. Add the service:
+
+   ```
+   sudo claritynet --service on
+   ```
+
+   It prints the address to open, for example `Dashboard: http://192.168.1.20:8765`.
+
+3. Read the setup code, then go on with [First sign-in](#first-sign-in):
+
+   ```
+   journalctl -u claritynet
+   ```
+
+**Other commands**
+
+| Command | What it does |
+|---|---|
+| `claritynet --service status` | Is it running, on which port, where its data is |
+| `sudo claritynet --service on --port 9000` | Another port (run it again any time; it updates the service) |
+| `sudo claritynet --service off` | Remove the service. Your data stays in `/var/lib/claritynet` |
+| `sudo systemctl restart claritynet` | Start it again |
+| `sudo claritynet --set-password` | A new owner password for the service (every device is signed out) |
+| `journalctl -u claritynet -f` | Follow its log |
+
+**Good to know**
+
+- Its data is in `/var/lib/claritynet`. After `--service off`, delete it with
+  `sudo rm -r /var/lib/claritynet /var/lib/private/claritynet` if you don't need it any more.
+- More options: every option has a `CLARITYNET_` variable. Run `sudo systemctl edit claritynet`, add for example
+
+  ```
+  [Service]
+  Environment=CLARITYNET_HOST_NAME=nas.home
+  Environment=CLARITYNET_EVERY=15
+  ```
+
+  then `sudo systemctl restart claritynet`.
+- A copy you started yourself (`claritynet --server` in a terminal) keeps its own data in your home folder. To take
+  its device names to the service, see [Move your data](#move-your-data).
+- **"The service can't read ClarityNet's program files"**: ClarityNet is installed in your home folder, which the
+  service's user can't open. Install it with `sudo pipx install --global claritynet`, or use the `.pyz` in
+  `/opt/claritynet/`.
+- **"This system doesn't use systemd"**: use [Docker](#docker-in-3-steps), or start `claritynet --server` with your
+  system's own start-up tool.
+
 ## First sign-in
 
 ![Setting up the owner password](server-setup.png)
@@ -110,6 +172,25 @@ docker run -d --name claritynet --network host --restart unless-stopped \
 Android choose the menu (three dots) > **Add to Home screen**.
 
 Settings > Security lists every signed-in device. Sign out any you don't know.
+
+## Move your data
+
+Started on a laptop? Take your device names, groups, notes and history to the server:
+
+1. On the old copy: Settings (the gear) > Data > **Download backup**. It saves `claritynet-backup-<date>.json`.
+2. On the server: Settings > Data > **Restore from backup** > **Choose file**.
+3. Check what is in it, then pick **Add to what's here** (names, groups and notes fill only empty ones; history is
+   joined) or **Replace everything**. Tick **Also restore settings** to take the scan times, alert rules and quiet
+   hours too.
+
+Passwords, sign-ins, access tokens and alert places are never in a backup: set them again on the server. Only the
+owner can download or restore a backup, never an access token. A file up to 5 MB is taken; a cafe week is far less.
+
+**From the command line** (with ClarityNet stopped): `claritynet --restore claritynet-backup-2026-12-02.json` (add
+`--replace` to replace). Docker: copy the file into the `claritynet` data folder, then
+`docker compose stop`, `docker compose run --rm claritynet --restore /data/claritynet-backup-2026-12-02.json`,
+`docker compose up -d`. Linux service: `sudo systemctl stop claritynet`,
+`sudo claritynet --restore claritynet-backup-2026-12-02.json`, `sudo systemctl start claritynet`.
 
 ## Phone alerts
 
@@ -291,6 +372,7 @@ The dashboard tells you when a new version is out (Settings > About and updates)
 |---|---|
 | Docker | `docker compose pull && docker compose up -d` in the folder of `compose.yaml` (your data stays) |
 | `pipx` | `pipx upgrade claritynet` |
+| The Linux service | `sudo pipx upgrade --global claritynet` (or replace the `.pyz` in `/opt/claritynet/`), then `sudo systemctl restart claritynet` |
 | `pip` in your own environment, the one file (`.pyz`), the Windows installer | By itself |
 
 The Docker image never updates itself: a new version is a new image, signed like the first.

@@ -35,6 +35,9 @@ function closeSettings() {
   placeForm = null;                        // nor a half-filled alert place
   placeAdding = false;
   alertsFrozen = "";
+  restoreCard = null;                      // nor a backup waiting to be restored, nor why one was refused
+  restoreError = "";
+  backupFrozen = "";
   $("settings").classList.remove("open");
   $("scrim").classList.remove("open");
   $("settings").setAttribute("aria-hidden", "true");
@@ -95,19 +98,122 @@ function renderSettings() {
       + setRow("Maker names", "makers", S.vendors ? `<span class="ok">${I.check}Installed</span>` : '<button class="btn sm" type="button" data-set="makers">Download</button>',
                S.vendors ? "" : "About 1.4 MB, one time")],
     !SNAPSHOT && S.server && ["Security", securityBody()],
-    !SNAPSHOT && ["Data",
-      setRow("Answer times", "trend", clear("history", "Clear"), `${data.answers || 0} saved`)
+    !SNAPSHOT && ["Data", dataFrozen(backupRows()
+      + setRow("Answer times", "trend", clear("history", "Clear"), `${data.answers || 0} saved`)
       + setRow("Online history and activity", "presence", clear("sessions", "Clear"), `${data.stays || 0} ${plural(data.stays || 0, "time", "times")} online, last ${Math.max(8, keepDays())} days`)
       + setRow("Keep away devices", "keep", choice("keep", [[1, "1 day"], [7, "7 days"], [30, "30 days"]], keepDays()))
       + setRow("Away devices", "away", clear("away", "Forget all"), `${away} ${plural(away, "device", "devices")}`)
       + setRow("Everything", "reset", clear("all", "Reset", true), "Names, groups, notes and history")
       + (data.path ? `<div class="set-path"><span title="${esc(data.path)}">${esc(data.path)}</span>${size ? `<small>${size}</small>` : ""}
           <button class="copy" type="button" data-copy="${esc(data.path)}" aria-label="Copy file location" title="Copy">${I.copy}</button></div>` : "")
-      + ((S.env || []).length ? `<p class="set-env">Settings from the environment: ${esc(S.env.join(", "))}${info("envvars")}</p>` : "")],
+      + ((S.env || []).length ? `<p class="set-env">Settings from the environment: ${esc(S.env.join(", "))}${info("envvars")}</p>` : ""))],
     [SNAPSHOT || !S.update ? "About" : "About and updates", aboutCard()],
   ].filter(Boolean);
   patchList($("set-body"), sections.map(([title, body], i) => ({key: title,       // each section updates on its own, controls in place
     html: `<section class="set-sec" data-key="${title}" style="--i:${i}"><h3>${title}</h3>${body}</section>`})), true);
+}
+
+/* ---------- backup and restore (Settings > Data): move names, groups, notes and history to another ClarityNet ----------
+   Choosing a file shows what is in it first (the server checks it and changes nothing), then the owner picks how.
+   restoreCard: {name, file, preview} while that card shows (the rows stay as they are, so a choice made in the card
+   stays); restoreError: why the last file was refused, under the row until the next try. */
+const BACKUP_MOST = 5 * 1024 * 1024;
+const RESTORE_HINT = {add: "Names, groups and notes fill only empty ones. History is joined.",
+                      replace: "The backup's networks and devices take the place of the ones here."};
+let restoreCard = null, restoreError = "", backupFrozen = "";
+
+const dataFrozen = html => restoreCard ? (backupFrozen = backupFrozen || html) : html;   // the whole Data section waits
+function backupRows() {
+  return setRow("Download backup", "backup", '<button class="btn sm" type="button" data-bk="download">Download</button>', "Networks, names, groups, notes and history")
+    + setRow("Restore from backup", "restore", restoreCard ? "" : '<button class="btn sm" type="button" data-bk="choose">Choose file</button>',
+             restoreCard ? "Check what is in it, then choose how" : "From a backup file")
+    + (restoreError && !restoreCard ? `<p class="bk-err" role="alert">${esc(restoreError)}</p>` : "")
+    + (restoreCard ? restoreCardHTML() : "");
+}
+
+function restoreCardHTML() {
+  const p = restoreCard.preview, count = (n, one, many) => `${n} ${plural(n, one, many)}`;
+  const what = [p.networks ? count(p.networks, "network", "networks") : "", count(p.devices, "device", "devices"),
+                `${p.named} named`, p.groups ? count(p.groups, "group", "groups") : ""].filter(Boolean).join(", ");
+  return `<div class="pl-form bk-card" role="group" aria-label="Restore ${esc(restoreCard.name)}">
+    <div class="pl-head"><span class="pl-ico">${I.download}</span><b>${esc(restoreCard.name)}</b></div>
+    <p class="bk-sum">${what}<small>${p.made ? "From " + fullDay(p.made) : "A data file from ClarityNet"}</small></p>
+    <div class="seg pl-seg" role="group" aria-label="How to restore" data-field="restore">
+      <button type="button" data-pick="add" aria-pressed="true">Add to what's here</button>
+      <button type="button" data-pick="replace" aria-pressed="false">Replace everything</button></div>
+    <p class="bk-hint" id="bk-hint">${RESTORE_HINT.add}</p>
+    <label class="a-check"><input type="checkbox" id="bk-settings"><span>Also restore settings</span>${info("restoresettings")}</label>
+    <p class="a-err" id="bk-err" aria-live="polite"></p>
+    <div class="pw-acts"><button class="btn sm" type="button" data-bk="cancel">Cancel</button><button class="btn sm solid bk-go" type="button" data-bk="go">Restore</button></div>
+  </div>`;
+}
+
+function restoreOpen(card, error) {
+  restoreCard = card;
+  restoreError = error || "";
+  backupFrozen = "";
+  renderSettings();
+  const to = $("set-body").querySelector(card ? '.bk-card [data-pick="add"]' : '[data-bk="choose"]');
+  if (to) { to.closest(".bk-card, .set-row").scrollIntoView({block: "nearest", behavior: calm ? "auto" : "smooth"}); to.focus({preventScroll: true}); }
+}
+
+/* The file picker (made for each choice; phones show their own). */
+function chooseBackup() {
+  const input = Object.assign(document.createElement("input"), {type: "file", accept: ".json,application/json", hidden: true});
+  input.addEventListener("change", () => { const file = input.files[0]; input.remove(); if (file) previewBackup(file); });
+  input.addEventListener("cancel", () => input.remove());
+  document.body.appendChild(input);
+  input.click();
+}
+
+async function previewBackup(file) {
+  if (file.size > BACKUP_MOST) return restoreOpen(null, "That file is too big. A backup is at most 5 MB.");
+  let data;
+  try { data = JSON.parse(await file.text()); } catch (err) { return restoreOpen(null, "This file isn't a ClarityNet backup."); }
+  try {
+    const answer = await api("/api/restore", "POST", {file: data, mode: "preview"});
+    restoreOpen({name: file.name, file: data, preview: answer.preview});
+  } catch (err) { restoreOpen(null, err.fromScanner ? err.message : "ClarityNet doesn't answer. Check that it still runs, then try again."); }
+}
+
+async function runRestore(button) {
+  const card = button.closest(".bk-card"), mode = card.querySelector('[data-pick][aria-pressed="true"]').dataset.pick;
+  if (button.disabled) return;
+  if (mode === "replace" && !button.dataset.sure) return sure(button, "Click again to replace");
+  button.disabled = true;
+  button.textContent = "Restoring…";
+  try {
+    S = await api("/api/restore", "POST", {file: restoreCard.file, mode, settings: $("bk-settings").checked});
+    const n = restoreCard.preview.devices;
+    restoreOpen(null);
+    render(true);
+    bar();
+    toast(`Backup restored: ${n} ${plural(n, "device", "devices")}`, I.check);
+  } catch (err) {
+    delete button.dataset.sure;
+    button.disabled = false;
+    button.textContent = "Restore";
+    $("bk-err").textContent = err.fromScanner ? err.message : "ClarityNet doesn't answer. Check that it still runs, then try again.";
+  }
+}
+
+async function downloadBackup(button) {
+  button.disabled = true;
+  try {
+    const res = await fetch("/api/backup", {headers: {"X-ClarityNet": "1"}, cache: "no-store"});
+    if (res.status === 401) return signedOut();
+    if (!res.ok) throw new Error("backup failed");
+    saveFile(new Blob([await res.text()], {type: "application/json"}), "backup", "json", true);
+  } catch (err) { toast("ClarityNet doesn't answer"); }
+  finally { button.disabled = false; }
+}
+
+function backupAction(button) {
+  const what = button.dataset.bk;
+  if (what === "download") downloadBackup(button);
+  else if (what === "choose") chooseBackup();
+  else if (what === "cancel") restoreOpen(null);
+  else if (what === "go") runRestore(button);
 }
 
 /* What "Gone after" waits for in fact: two missed scans when the scans are further apart than the choice. */
@@ -247,12 +353,15 @@ const SEC_SAY = {
   place_added: e => `Added alert place ${e.what}`,
   place_changed: e => `Changed alert place ${e.what}`,
   place_removed: e => `Removed alert place ${e.what}`,
+  backup: () => "Downloaded a backup",
+  restore: e => e.what === "replace" ? "Restored a backup in place of everything" : "Restored a backup, added to what was here",
 };
 const BAD_EVENTS = ["failed", "code", "lockout", "token_failed"];
 function secIcon(e) {
   if (BAD_EVENTS.includes(e.event)) return I.alert;
   if (e.event.startsWith("token")) return I.code;
   if (e.event.startsWith("place")) return I.bellSm;
+  if (e.event === "backup" || e.event === "restore") return I.download;
   if (["signin", "signout", "setup"].includes(e.event) && e.device) return sessionIcon(e.device);
   return I.shield;
 }
@@ -483,10 +592,13 @@ $("settings").addEventListener("click", event => {
     const seg = prio.parentElement, before = (seg.querySelector('[aria-pressed="true"]') || {dataset: {}}).dataset.pick;
     seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b === prio)));
     if (seg.dataset.field === "security" && before !== prio.dataset.pick) placeSecurity(before, prio.dataset.pick);
+    if (seg.dataset.field === "restore") $("bk-hint").textContent = RESTORE_HINT[prio.dataset.pick];
     return;
   }
   const tok = event.target.closest("[data-tok]");
   if (tok) return tokenAction(tok);
+  const bk = event.target.closest("[data-bk]");
+  if (bk) return backupAction(bk);
   const pl = event.target.closest("[data-pl]");
   if (pl) return placeAction(pl);
   const sec = event.target.closest("[data-sec]"), end = event.target.closest("[data-end]");

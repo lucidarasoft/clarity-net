@@ -5,13 +5,17 @@
 
 import plistlib
 import re
+import stat
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import support
 from claritynet import actions
 from claritynet.system import ScanError
 from support import FakeThread
+
+OTHERS_CAN_READ = actions.others_can_read          # the real one (LinuxService fakes it)
 
 LAUNCH = ["/usr/bin/python3", '/opt/My "Apps"/$HOME/50%/run.py', "--no-browser", "--port", "9000"]   # quotes, $, % and spaces
 STRING_ESCAPES = {"s": " ", "n": "\n", "t": "\t", "r": "\r", "\\": "\\"}
@@ -169,6 +173,144 @@ class StartCommand(unittest.TestCase):
         app = str(support.SANDBOX / "ClarityNet" / "ClarityNet.exe")
         with mock.patch.object(actions.sys, "frozen", True, create=True), mock.patch.object(actions.sys, "executable", app):
             self.assertEqual(actions.start_command(["--no-browser"]), [app, "--no-browser"])
+
+
+def parse_exec_start(value):
+    """Read an ExecStart= value as systemd does (systemd.syntax): quoted words, \\ escapes, %% and $$."""
+    words = re.findall(r'"((?:[^"\\]|\\.)*)"', value)
+    return [re.sub(r"\\(.)", r"\1", word).replace("%%", "%").replace("$$", "$") for word in words]
+
+
+class LinuxService(unittest.TestCase):
+    """#46: --service on|off|status writes a hardened systemd unit and runs systemctl (faked here: no real systemd)."""
+    PROGRAM = ["/opt/claritynet/venv/bin/python", '/opt/My "Apps"/$HOME/50%/run.py']   # spaces, quotes, $ and %
+
+    def setUp(self):
+        folder = support.SANDBOX / f"service-{self.id()}"
+        (folder / "run" / "systemd" / "system").mkdir(parents=True, exist_ok=True)
+        self.unit, self.calls = folder / "claritynet.service", []
+        self.answer, self.readable = (0, ""), True
+
+        def fake_run(cmd, timeout=6, env=None):
+            self.calls.append(cmd)
+            return self.answer
+        self.root = True
+        for patcher in (mock.patch.object(actions, "SYSTEM", "Linux"), mock.patch.object(actions, "SERVICE_FILE", self.unit),
+                        mock.patch.object(actions, "SYSTEMD", folder / "run" / "systemd" / "system"),
+                        mock.patch.object(actions, "run", fake_run), mock.patch.object(actions, "as_root", lambda: self.root),
+                        mock.patch.object(actions, "others_can_read", lambda path: self.readable),
+                        mock.patch.object(actions, "local_ip", return_value="192.168.1.20"),
+                        mock.patch.object(actions, "start_command", lambda args: [*self.PROGRAM, *args])):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def exec_start(self):
+        line = next(line for line in self.unit.read_text(encoding="utf-8").splitlines() if line.startswith("ExecStart="))
+        return parse_exec_start(line[len("ExecStart="):])
+
+    def test_unit_text_runs_server_mode_hardened(self):
+        text = actions.service_unit(actions.service_command())
+        line = next(line for line in text.splitlines() if line.startswith("ExecStart="))
+        self.assertEqual(parse_exec_start(line[len("ExecStart="):]), [*self.PROGRAM, "--server", "--data", "/var/lib/claritynet"])
+        for setting in ("Environment=CLARITYNET_INSTALL=systemd", "DynamicUser=yes", "StateDirectory=claritynet",
+                        "AmbientCapabilities=CAP_NET_RAW CAP_NET_BIND_SERVICE", "CapabilityBoundingSet=CAP_NET_RAW CAP_NET_BIND_SERVICE",
+                        "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=read-only", "PrivateTmp=yes", "PrivateDevices=yes",
+                        "RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX", "Restart=on-failure", "WantedBy=multi-user.target",
+                        "After=network-online.target"):
+            self.assertIn(setting + "\n", text)
+        self.assertNotIn("User=", text.replace("DynamicUser=", ""))          # never a fixed user, never root
+        self.assertEqual(text.count("[Service]"), 1)
+        custom = actions.service_unit(actions.service_command(9000))
+        self.assertIn('"--server" "--data" "/var/lib/claritynet" "--port" "9000"', custom)
+
+    def test_on_writes_the_unit_and_starts_it(self):
+        lines = actions.set_service(True)
+        self.assertEqual(self.exec_start(), [*self.PROGRAM, "--server", "--data", "/var/lib/claritynet"])
+        self.assertEqual(self.calls, [["systemctl", "daemon-reload"], ["systemctl", "enable", "claritynet"],
+                                      ["systemctl", "restart", "claritynet"]])
+        self.assertIn("Dashboard: http://192.168.1.20:8765", lines)
+        self.assertIn("See the setup code with: journalctl -u claritynet", lines)
+
+    def test_on_twice_updates_the_port(self):
+        actions.set_service(True)
+        self.calls.clear()
+        lines = actions.set_service(True, 9000)
+        self.assertEqual(self.exec_start()[-2:], ["--port", "9000"])
+        self.assertEqual(self.calls[-1], ["systemctl", "restart", "claritynet"])        # restart: the new port at once
+        self.assertIn("Dashboard: http://192.168.1.20:9000", lines)
+
+    def test_refusals_change_nothing(self):
+        cases = (("root", False, "Run this with sudo."),
+                 ("readable", False, "sudo pipx install --global claritynet"))
+        for name, value, said in cases:
+            setattr(self, name, value)
+            with self.assertRaisesRegex(ScanError, re.escape(said)):
+                actions.set_service(True)
+            setattr(self, name, True)
+        with mock.patch.object(actions, "SYSTEMD", support.SANDBOX / "no-systemd"), \
+                self.assertRaisesRegex(ScanError, "This system doesn't use systemd. See the server guide for other ways."):
+            actions.set_service(True)
+        with mock.patch.object(actions, "SYSTEM", "Windows"), self.assertRaisesRegex(ScanError, "--startup on"):
+            actions.set_service(True)
+        self.assertFalse(self.unit.exists())
+        self.assertEqual(self.calls, [])
+
+    def test_a_failed_step_says_where_to_look(self):
+        self.answer = (1, "")
+        with self.assertRaisesRegex(ScanError, "systemctl daemon-reload didn't work. See why with: journalctl -u claritynet"):
+            actions.set_service(True)
+
+    def test_off_removes_the_unit_and_keeps_the_data(self):
+        self.assertEqual(actions.set_service(False), ["The ClarityNet service is not installed."])
+        actions.set_service(True)
+        self.calls.clear()
+        lines = actions.set_service(False)
+        self.assertFalse(self.unit.exists())
+        self.assertEqual(self.calls, [["systemctl", "disable", "--now", "claritynet"], ["systemctl", "daemon-reload"]])
+        self.assertIn("Your data stays in /var/lib/claritynet.", lines)
+        self.root = False
+        with self.assertRaisesRegex(ScanError, "sudo"):
+            actions.set_service(False)
+
+    def test_status_in_both_states(self):
+        self.root = False                                                     # status needs no sudo
+        self.assertEqual(actions.service_status()[1], False)
+        self.assertIn("sudo claritynet --service on", actions.service_status()[0][0])
+        self.root = True
+        actions.set_service(True, 9000)
+        self.answer = (0, "active\n")
+        lines, running = actions.service_status()
+        self.assertTrue(running)
+        self.assertEqual(lines, ["ClarityNet service: running", "Port: 9000", "Data folder: /var/lib/claritynet",
+                                 "Dashboard: http://192.168.1.20:9000"])
+        self.answer = (3, "inactive\n")
+        lines, running = actions.service_status()
+        self.assertFalse(running)
+        self.assertEqual(lines[:3], ["ClarityNet service: not running", "Port: 9000", "Data folder: /var/lib/claritynet"])
+        self.assertIn("journalctl -u claritynet", lines[-1])
+        self.assertTrue(actions.service_installed())
+
+    def test_others_can_read(self):
+        modes = {}
+
+        def fake_stat(path):
+            return mock.Mock(st_mode=modes[Path(path).as_posix().split(":", 1)[-1]])
+        top = Path("/opt/claritynet/claritynet.pyz")
+        for folder in top.parents:
+            modes[folder.as_posix().split(":", 1)[-1]] = stat.S_IFDIR | 0o755
+        modes["/opt/claritynet/claritynet.pyz"] = stat.S_IFREG | 0o644
+        with mock.patch.object(actions.os, "stat", fake_stat):
+            self.assertTrue(OTHERS_CAN_READ(top))
+            modes["/opt/claritynet/claritynet.pyz"] = stat.S_IFREG | 0o600              # only its owner may read it
+            self.assertFalse(OTHERS_CAN_READ(top))
+            modes["/opt/claritynet/claritynet.pyz"] = stat.S_IFREG | 0o644
+            modes["/opt"] = stat.S_IFDIR | 0o750                                       # a home folder above it, closed to others
+            self.assertFalse(OTHERS_CAN_READ(top))
+            modes["/opt"] = stat.S_IFDIR | 0o755
+            modes["/opt/claritynet"] = stat.S_IFDIR | 0o744                            # readable, but others can't open it
+            self.assertFalse(OTHERS_CAN_READ(top))
+            self.assertFalse(OTHERS_CAN_READ(Path("/opt/claritynet")))
+        self.assertFalse(OTHERS_CAN_READ(support.SANDBOX / "no-such-file"))
 
 if __name__ == "__main__":
     unittest.main()

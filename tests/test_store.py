@@ -732,5 +732,181 @@ class Updates(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.set_networks(["home"], {"limited": bad})
 
+
+ROUTER = "00:04:0e:5a:1c:90"
+
+
+class Backup(unittest.TestCase):
+    """#51: download a backup, and restore it (preview, add, replace) here or on a new copy."""
+
+    def setUp(self):
+        self.path = support.SANDBOX / f"backup-{self.id()}.json"
+
+    def laptop(self):
+        """A copy with two networks, named devices, a group, a note, history and activity, and update and alert state."""
+        store = Store(support.SANDBOX / f"laptop-{self.id()}.json")
+        store.seen([found(ROUTER, "192.168.1.1", gateway=True), found(A), found(B, **{"self": True})], T, ROUTER, NET)
+        store.seen([found(ROUTER, "192.168.1.1", gateway=True), found(A), found(B, **{"self": True}), found(PHONE, "192.168.1.30")], T + 60, ROUTER, NET)
+        store.update(A, {"label": "NAS", "group": "Office", "note": "<b>under the desk</b>", "important": 15})
+        store.update(PHONE, {"label": "Sam's phone", "watch": True})
+        store.seen([found("00:aa:bb:cc:dd:01", "10.0.0.1", gateway=True), found(A, "10.0.0.7")], T + 120, "00:aa:bb:cc:dd:01", "10.0.0.0/24")
+        store.set_networks(["00:aa:bb:cc:dd:01"], {"name": "Cafe"})
+        store.configure({"every": 900, "keep": 7, "rules": {"address": True}})
+        store.set_update(update_checked=T, update_later={"version": "1.2.0", "until": T, "skip": False}, updated_to="1.1.4")
+        store.set_alerting(places=[{"id": "p1", "type": "ntfy", "topic": "secret-topic"}], alert_link="http://nas.home:8765")
+        return store
+
+    def test_backup_holds_lists_and_normal_settings_never_secrets_or_update_state(self):
+        text = self.laptop().export()
+        data = json.loads(text)
+        self.assertEqual((data["version"], data["backup"]["app"]), (2, store_mod.version_text()))
+        self.assertEqual(set(data["settings"]), set(store_mod.BACKUP_SETTINGS))
+        self.assertEqual((data["settings"]["every"], data["settings"]["rules"]), (900, {"address": True}))
+        self.assertEqual(data["networks"][ROUTER]["devices"][A]["label"], "NAS")
+        for never in (*store_mod.UPDATE_FIELDS, "places", "alert_link", "secret-topic", "nas.home", "password", "token", "secret", "cookie"):
+            self.assertNotIn(never, text, never)
+
+    def test_round_trip_to_a_new_copy(self):
+        laptop = self.laptop()
+        fresh = Store(self.path)
+        counts = fresh.restore(json.loads(laptop.export()), "replace")
+        self.assertEqual(counts, {"networks": 2, "devices": 6, "named": 2, "groups": 1, "made": mock.ANY})
+        again = Store(self.path).load()                                          # saved at once
+        mine = json.loads(json.dumps(laptop.networks))
+        for network in mine.values():
+            for rec in network["devices"].values():
+                rec.pop("self", None)                                            # the laptop is just a device on the new copy
+        self.assertEqual(again.networks, mine)
+        self.assertEqual(again.current, laptop.current)
+        self.assertEqual(again.settings["every"], 0)                             # settings stay unless asked
+        self.assertEqual(again.settings["places"], [])
+
+    def test_settings_come_too_only_when_asked_and_a_server_keeps_scanning(self):
+        backup = json.loads(self.laptop().export())
+        backup["settings"]["every"] = 0
+        server = Store(self.path)
+        server.configure({"every": 300})
+        server.restore(backup, "add", settings=True, server=True)
+        self.assertEqual((server.settings["every"], server.settings["keep"], server.settings["rules"]), (300, 7, {"address": True}))
+        desktop = Store(None)
+        desktop.restore(backup, "add", settings=True)
+        self.assertEqual(desktop.settings["every"], 0)
+        self.assertEqual(desktop.settings["update_checked"], 0)                 # never the laptop's update state
+
+    def test_add_fills_only_empty_fields_and_joins_history(self):
+        backup = json.loads(self.laptop().export())
+        here = Store(self.path)
+        here.seen([found(ROUTER, "192.168.1.1", gateway=True), found(A), found(PHONE, "192.168.1.31")], T + 3600, ROUTER, NET)
+        here.update(A, {"label": "Backup disk"})                                 # named here: kept
+        here.seen([found(ROUTER, "192.168.1.1", gateway=True), found(A), found(PHONE, "192.168.1.31")], T + 3660, ROUTER, NET)
+        before = len(here.devices[A]["history"])
+        here.restore(backup, "add")
+        nas = here.devices[A]
+        self.assertEqual((nas["label"], nas["group"], nas["note"], nas["important"]), ("Backup disk", "Office", "<b>under the desk</b>", 15))
+        self.assertEqual(nas["first_seen"], T)                                  # the earlier first seen
+        self.assertEqual(len(nas["history"]), min(HISTORY, before + len(backup["networks"][ROUTER]["devices"][A]["history"])))
+        self.assertEqual([stay[0] for stay in nas["sessions"]], [T, T + 3600])
+        self.assertEqual(here.devices[PHONE]["label"], "Sam's phone")
+        self.assertEqual(here.devices[PHONE]["ip"], "192.168.1.31")             # what this copy saw stays
+        self.assertIn(B, here.devices)                                           # the laptop, as a device
+        self.assertNotIn("self", here.devices[B])
+        self.assertIn([T + 60, PHONE, "joined"], here.events)
+        self.assertEqual(here.networks["00:aa:bb:cc:dd:01"]["name"], "Cafe")    # a network only the backup knew
+        self.assertEqual(here.current, ROUTER)
+        here.restore(backup, "add")                                              # twice: nothing doubles
+        self.assertEqual(len(here.events), len(set(map(tuple, here.events))))
+        self.assertEqual([stay[0] for stay in here.devices[A]["sessions"]], [T, T + 3600])
+
+    def test_replace_drops_what_was_here(self):
+        here = Store(self.path)
+        here.seen([found("00:99:99:99:99:01", "172.16.0.1", gateway=True)], T, "00:99:99:99:99:01", "172.16.0.0/24")
+        here.restore(json.loads(self.laptop().export()), "replace")
+        self.assertEqual(set(here.networks), {ROUTER, "00:aa:bb:cc:dd:01"})
+
+    def test_preview_changes_nothing(self):
+        here = Store(self.path)
+        here.update("k", {"label": "Kept"})
+        written = self.path.read_text(encoding="utf-8")
+        counts = here.restore(json.loads(self.laptop().export()), "preview")
+        self.assertEqual((counts["networks"], counts["devices"], counts["named"]), (2, 6, 2))
+        self.assertEqual(self.path.read_text(encoding="utf-8"), written)
+        self.assertEqual(here.networks, {})
+        with self.assertRaises(ValueError):
+            here.restore(json.loads(self.laptop().export()), "merge")
+
+    def test_bad_files_are_refused_with_a_reason_and_change_nothing(self):
+        good = json.loads(self.laptop().export())
+        nas = ["networks", ROUTER, "devices", A]
+
+        def changed(path, value):
+            data = json.loads(json.dumps(good))
+            spot = data
+            for step in path[:-1]:
+                spot = spot[step]
+            spot[path[-1]] = value
+            return data
+        here = Store(self.path)
+        here.update("k", {"label": "Kept"})
+        written = self.path.read_text(encoding="utf-8")
+        for data, said in (([1, 2], "isn't a ClarityNet backup"), ({"devices": {}}, "isn't a ClarityNet backup"),
+                           (dict(good, version="2"), "isn't a ClarityNet backup"), (dict(good, version=3), "newer ClarityNet"),
+                           (dict(good, extra=1), r"doesn't know \(extra\)"),
+                           (changed([*nas, "colour"], "red"), r"doesn't know \(colour\)"),
+                           (changed(["settings", "theme"], "dark"), r"doesn't know \(theme\)"),
+                           (changed([*nas, "ip"], "--flood"), r"a device has a wrong value \(ip\)"),
+                           (changed([*nas, "mac"], "AA:BB"), r"wrong value \(mac\)"),
+                           (changed([*nas, "first_seen"], "yesterday"), r"wrong value \(first_seen\)"),
+                           (changed([*nas, "history"], [[1, 2, 3]]), r"wrong value \(history\)"),
+                           (changed([*nas, "label"], ["x"]), r"wrong value \(label\)"),
+                           (changed([*nas, "sessions"], [[5, 1]]), r"wrong value \(sessions\)"),
+                           (changed(["networks", ROUTER, "events"], [[T, A, "exploded"]]), r"doesn't know \(exploded\)"),
+                           (changed(["networks", ROUTER, "router"], 5), r"a network has a wrong value \(router\)"),
+                           (changed(["networks", "x" * 65], {}), "no usable name"),
+                           (changed(["networks", ROUTER, "devices"], []), "can't be read")):
+            for mode in ("preview", "add", "replace"):
+                with self.assertRaisesRegex(alerts.Invalid, said):
+                    here.restore(data, mode, settings=True)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), written)
+
+    def test_hostile_values_are_tidied_like_normal_input(self):
+        backup = json.loads(self.laptop().export())
+        rec = backup["networks"][ROUTER]["devices"][A]
+        rec.update(label="<img src=x onerror=alert(1)>" + "x" * 500, note="n" * 9000, host="evil\x1b\nname", kind="rocket",
+                   group="   ", important=7)
+        backup["settings"].update(every=12, keep="forever", internet="--flood", rules={"new": "yes", "boom": True})
+        here = Store(None)
+        here.restore(backup, "replace", settings=True)
+        nas = here.networks[ROUTER]["devices"][A]
+        self.assertEqual(nas["label"], ("<img src=x onerror=alert(1)>" + "x" * 500)[:60])   # text, cut: the page escapes it
+        self.assertEqual((len(nas["note"]), nas["host"]), (500, "evil name"))
+        self.assertNotIn("kind", nas)
+        self.assertNotIn("group", nas)
+        self.assertNotIn("important", nas)
+        self.assertEqual((here.settings["every"], here.settings["keep"], here.settings["internet"], here.settings["rules"]), (0, 30, "", {}))
+
+    def test_a_1_0_file_restores_like_it_loads(self):
+        old = {"version": 1, "settings": {"every": 300}, "devices": {
+            A: {"label": "TV", "first_seen": T, "net": "10.0.0.0/24"},
+            B: {"first_seen": T, "host": "android-1", "net": NET},
+            "c2:11:22:33:44:55": {"first_seen": T, "net": "10.0.0.0/24"}},
+            "events": [[T, A, "joined"], [T, "c2:11:22:33:44:55", "joined"]]}
+        self.assertEqual(Store(None).restore(old, "preview")["made"], None)
+        here = Store(self.path)
+        here.seen([found(ROUTER, "192.168.1.1", gateway=True)], T + 60, ROUTER, NET)
+        here.restore(old, "add")
+        self.assertEqual(set(here.devices), {ROUTER, A, B})                     # as at a first scan (_carried)
+        self.assertEqual(here.devices[A]["label"], "TV")
+        self.assertEqual(here.events, [[T, A, "joined"]])
+        empty = Store(None)                                                      # no scan yet: they wait for the first one
+        empty.restore(old, "replace")
+        empty.seen([found(ROUTER, "192.168.1.1", gateway=True)], T + 60, ROUTER, NET)
+        self.assertEqual(set(empty.devices), {ROUTER, A, B})
+
+    def test_load_tidies_broken_settings(self):
+        self.path.write_text(json.dumps({"version": 2, "settings": {"every": True, "keep": 99, "notify": "yes", "new_net": 5}}), encoding="utf-8")
+        settings = Store(self.path).load().settings
+        self.assertEqual((settings["every"], settings["keep"], settings["notify"], settings["new_net"]), (0, 30, False, "ask"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -180,6 +180,9 @@ const TIPS = {
   forgot: "Run this on the server: claritynet --set-password. Docker: docker exec -it claritynet claritynet --set-password. Linux service: sudo claritynet --set-password. Every device is then signed out.",
   serverstop: "To stop it, use the server itself: press Ctrl+C where it runs, run claritynet --quit, or stop its Docker container or service. It saves your data first.",
   reset: "Deletes every remembered device, name, group, note and all history. Settings stay.",
+  backup: "A file with your networks, device names, groups and notes. Load it on another ClarityNet to keep them. Passwords and alert secrets are never in it.",
+  restore: "Load a backup file, for example from your old laptop. You see what is in it first. Add to what's here: names, groups and notes fill only empty ones, and history is joined. Replace everything: the backup's list takes the place of this one.",
+  restoresettings: "Also take the backup's settings: scan times, alert rules, quiet hours and the like. Alert places, passwords and sign-ins are never in a backup: set them again here.",
   keys: () => "<kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>Devices, Insights, Activity\n<kbd>/</kbd>Search\n"
     + (SNAPSHOT ? "" : "<kbd>R</kbd>Scan now\n<kbd>N</kbd>Name devices\n<kbd>F</kbd>Find a device\n<kbd>,</kbd>Settings\n") + "<kbd>Esc</kbd>Close or clear",
   autoupdate: "On: ClarityNet downloads a new version in the background and installs it while this page is closed (no page open "
@@ -441,12 +444,13 @@ function csv(lines) {
   const cell = v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
   return new Blob(["﻿" + lines.map(line => line.map(cell).join(",")).join("\r\n")], {type: "text/csv"});
 }
-/* Download a file named claritynet-<what>-<date-time>.<ext>. */
-function saveFile(blob, what, ext) {
-  const at = new Date(((S && S.finished) || Date.now() / 1000) * 1000), two = n => String(n).padStart(2, "0");
+/* Download a file named claritynet-<what>-<date-time of the last scan>.<ext>, or with `today` claritynet-<what>-<date>.<ext>. */
+function saveFile(blob, what, ext, today) {
+  const at = today ? new Date() : new Date(((S && S.finished) || Date.now() / 1000) * 1000), two = n => String(n).padStart(2, "0");
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
-  link.download = `claritynet-${what ? what + "-" : ""}${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}.${ext}`;
+  link.download = `claritynet-${what ? what + "-" : ""}${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`
+    + (today ? "" : `-${two(at.getHours())}${two(at.getMinutes())}`) + `.${ext}`;
   document.body.appendChild(link);
   link.click();
   link.remove();

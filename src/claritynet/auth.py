@@ -23,6 +23,7 @@ import time
 import unicodedata
 
 from .log import log
+from .system import owned_like_folder
 
 SCRYPT = (2 ** 17, 8, 1)                          # N, r, p: about 128 MB and a fraction of a second per hash
 PBKDF2_ROUNDS = 600_000                           # where Python has no scrypt (an old OpenSSL)
@@ -85,12 +86,14 @@ class AuthError(Exception):
 
 def private_write(path, text):
     """Write a file that only this user may read (0600 on Linux and macOS): a temp file, then a rename,
-    so a stop half-way never leaves half a file."""
+    so a stop half-way never leaves half a file. Run with sudo in the Linux service's folder, the file goes to the
+    service's user (owned_like_folder)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + ".tmp")
     temp.unlink(missing_ok=True)                  # made again, so the mode below applies
     with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as file:
         file.write(text)
+    owned_like_folder(temp)
     os.replace(temp, path)
 
 

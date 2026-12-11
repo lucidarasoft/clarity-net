@@ -57,6 +57,8 @@ The dashboard opens in your browser and the program keeps scanning while it runs
 | `claritynet --every 5` | Scan every 5 minutes in the background (1, 5 or 15; 0 is off) |
 | `claritynet --internet cloudflare` | Also ping the internet with each scan (`google`, an IP address, or `off`, the default) |
 | `claritynet --startup on` | Start quietly when you sign in (`off` to stop) |
+| `sudo claritynet --service on` | Linux: run as a system service in server mode, from every boot (`off` to remove, `status` to check) |
+| `claritynet --restore backup.json` | Load a backup from Settings > Data > Download backup (`--replace` to replace everything) |
 | `claritynet --save report.html` | Scan once and save a report file |
 | `claritynet --port 9000` | Use another port for the dashboard (the default is 8765) |
 | `claritynet --data /srv/claritynet` | Keep the data in this folder instead of the usual one |
@@ -91,6 +93,8 @@ docker run -d --name claritynet --network host --restart unless-stopped \
 Then `docker logs claritynet` shows the address and a setup code: open the address on your phone and choose your
 password. Set `TZ` to your time zone (for example `Asia/Colombo`). Prefer compose? Use [compose.yaml](https://github.com/lucidarasoft/clarity-net/blob/main/compose.yaml).
 Docker needs a Linux host: Docker Desktop on Windows and macOS can't see your devices.
+On Linux without Docker, `sudo claritynet --service on` does the same as a system service (installed with
+`sudo pipx install --global claritynet`); `journalctl -u claritynet` shows the setup code.
 
 The **[server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md)** covers every way to run it all day: Docker, NAS (Synology, Unraid, TrueNAS),
 phone alerts, opening it from outside your home with a VPN, HTTPS, problems and fixes, and updates.
