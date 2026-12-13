@@ -60,11 +60,13 @@ CloseApplications=no
 WelcomeLabel2=This installs ClarityNet {#AppVersion}.%n%nYou can see every device on your network, and know which one is which.%n%nPrivate: no account and no cloud. Your device list stays on this computer.
 
 [Tasks]
+; One line each at the default wizard width (about 70 characters fit; these are at most 62). The "ask" variants
+; (an install for one user) have the same text: the note under the list says Windows asks for approval.
 Name: "desktopicon"; Description: "Add a desktop shortcut"; Flags: unchecked
-Name: "firewall"; Description: "Let ClarityNet through Windows Firewall, so it hears device names"; Check: IsAdminInstallMode
-Name: "firewallask"; Description: "Let ClarityNet through Windows Firewall, so it hears device names (needs administrator approval)"; Check: not IsAdminInstallMode
-Name: "server"; Description: "24/7 monitoring: keep ClarityNet running, and open it from your phone"; Flags: unchecked; Check: IsAdminInstallMode
-Name: "serverask"; Description: "24/7 monitoring: keep ClarityNet running, and open it from your phone (needs administrator approval)"; Flags: unchecked; Check: not IsAdminInstallMode
+Name: "firewall"; Description: "Allow ClarityNet through Windows Firewall, to see device names"; Check: IsAdminInstallMode
+Name: "firewallask"; Description: "Allow ClarityNet through Windows Firewall, to see device names"; Check: not IsAdminInstallMode
+Name: "server"; Description: "24/7 monitoring: keep running, open from your phone"; Flags: unchecked; Check: IsAdminInstallMode
+Name: "serverask"; Description: "24/7 monitoring: keep running, open from your phone"; Flags: unchecked; Check: not IsAdminInstallMode
 
 [Files]
 Source: "{#DistDir}\ClarityNet\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -78,7 +80,7 @@ Name: "{autodesktop}\ClarityNet"; Filename: "{app}\ClarityNet.exe"; Tasks: deskt
 [Run]
 ; Delete first, so a reinstall never leaves two rules.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""ClarityNet"""; Flags: runhidden; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""ClarityNet"" dir=in action=allow program=""{app}\ClarityNet.exe"" enable=yes profile=private"; Flags: runhidden; Tasks: firewall; StatusMsg: "Letting ClarityNet through Windows Firewall..."
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""ClarityNet"" dir=in action=allow program=""{app}\ClarityNet.exe"" enable=yes profile=private"; Flags: runhidden; Tasks: firewall; StatusMsg: "Allowing ClarityNet through Windows Firewall..."
 Filename: "{app}\ClarityNet.exe"; Description: "Open ClarityNet"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
@@ -196,7 +198,7 @@ begin
   Note.Top := WizardForm.TasksList.Top + WizardForm.TasksList.Height + ScaleY(10);
   Note.Width := WizardForm.TasksList.Width;
   Note.WordWrap := True;
-  Note.Caption := 'For the firewall and 24/7 monitoring, Windows asks for administrator approval after the files are copied. If it is not given, ClarityNet still installs and works.';
+  Note.Caption := 'For the firewall and 24/7 monitoring, Windows asks for administrator approval after the files are copied. Without it, ClarityNet still installs and works.';
 end;
 
 { After the person chose to install (an update of a running copy, too). }
@@ -214,11 +216,11 @@ begin
   if WizardIsTaskSelected('firewallask') and not (WizardSilent() and FirewallRuleExists()) then
     AllowThroughFirewall();
   if (WizardIsTaskSelected('firewall') or WizardIsTaskSelected('firewallask')) and FirewallRuleExists() then
-    FirewallLine := 'Windows Firewall: ClarityNet is allowed, so it hears device names.'
+    FirewallLine := 'Windows Firewall: ClarityNet is allowed, so it can see device names.'
   else if WizardIsTaskSelected('firewall') or WizardIsTaskSelected('firewallask') then
-    FirewallLine := 'Windows Firewall: not set up, because administrator approval was not given. ClarityNet works; it may hear fewer device names.'
+    FirewallLine := 'Windows Firewall: not set up, because administrator approval was not given. ClarityNet works, but it may see fewer device names.'
   else
-    FirewallLine := 'Windows Firewall: not set up (not chosen). ClarityNet works; it may hear fewer device names.';
+    FirewallLine := 'Windows Firewall: not set up (not chosen). ClarityNet works, but it may see fewer device names.';
   Log(FirewallLine);
   { A silent update never sets it up again: the task already starts this same ClarityNet.exe. }
   if (WizardIsTaskSelected('server') or WizardIsTaskSelected('serverask')) and not WizardSilent() then
