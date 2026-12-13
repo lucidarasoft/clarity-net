@@ -7,17 +7,17 @@ away or changes meaning within version 1.
 
 ## Make a token
 
-1. Open Settings (the gear) > Integrations > Access tokens > **New token**.
+1. Open Settings (the gear) > Integrations > API access tokens > **New token**.
 2. Give it a name (for example `Home Assistant`), choose what it can do and when it ends:
    - **Read only** (usual): it can read devices and events.
    - **Read and change**: it can also use the dashboard's own change requests (scan now, rename a device, settings).
    - Ends after 30 days, 90 days, 1 year, or never.
-   - Type your password: a new token lets a program in, so ClarityNet asks for it again.
+   - Type your password: a new token gives access, so ClarityNet asks for it again.
 3. Copy the token now (it starts with `cn_`). It is shown only once; ClarityNet keeps only a hash of it
    (SHA-256), so nobody can read it back. Lost it? Remove it and make a new one.
 
 Send it in every request as `Authorization: Bearer cn_...`. Settings shows each token's last use; **Remove** stops
-that program at once. A token can never change the password, see sign-ins or make tokens.
+that app or script at once. A token can never change the password, see sign-ins or make tokens.
 
 ## Read devices
 
@@ -43,7 +43,7 @@ curl -H "Authorization: Bearer cn_..." http://192.168.1.20:8765/api/v1/devices
 | `online` | Seen in the last scan |
 | `last_seen` | When it was last seen (seconds since 1970, UTC), or `null` |
 | `known` | You marked it as known (this server and the router always are) |
-| `watched` | You asked to hear when it comes or goes |
+| `watched` | **Alert when it joins or leaves** is on |
 | `important` | Minutes it may be offline before an alert (5, 15 or 60), or `0` when it is not important |
 
 The list is the network ClarityNet scans now, devices that left included (`"online": false`).

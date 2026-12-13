@@ -39,7 +39,7 @@ ClarityNet can show the devices you watch as device trackers (home or away), wit
    that user and its password. Choose **Test connection**, then **Save and turn on**.
 4. Open a device in ClarityNet and turn on **Alert when it joins or leaves**. It shows up in Home Assistant.
 
-A device turns away after it is missing for the **Gone after** time (ClarityNet's Settings > Scanning). When
+A device shows as away after it is missing for the **Gone after** time (ClarityNet's Settings > Scanning). When
 ClarityNet stops, its entities show as unavailable. Turning the integration off removes them.
 
 ## Updates

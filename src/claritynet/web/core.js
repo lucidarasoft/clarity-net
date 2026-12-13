@@ -86,7 +86,7 @@ const TIPS = {
   networks: "Every network this computer joined, known by its router, so two networks with the same addresses stay apart. Open one to see its devices and history. The bell turns its alerts on or off.",
   newnet: "ClarityNet keeps each network apart, known by its router. This network's devices, history and alerts stay with it. Choose if it may send alerts.",
   newnets: "What happens when this computer joins a network for the first time. Ask: a notice asks you. On: that network sends alerts. Off: it stays quiet. You can change each network later.",
-  netbells: "A network with its bell on sends alerts: a new device joined, or a device you watch came or went. A network you only visit, like a cafe, can stay quiet.",
+  netbells: "A network with its bell on sends alerts: a new device joined, or a device you watch joined or left. A network you only visit, like a cafe, can stay quiet.",
   portchecks: "Port checks find what each device offers, like a web page, file sharing or printing. They check a few common ports, slowly. Security software on other devices may still see this as a scan, so they are off on networks you only visit. Turn them on for networks you trust, like your home.",
   services: "What this device offers, found by a port check. On networks with Port checks on (Settings > Networks), devices are checked once a day. Check services checks this one device now, slowly, about 20 seconds. A web page you can open is a link.",
   uptime: "How much of the time this device answered while ClarityNet was watching. Time ClarityNet was off counts as no data. A gap shorter than the Gone after time (Settings > Scanning) is not an outage. Needs background scans.",
@@ -116,9 +116,9 @@ const TIPS = {
   wake: "Sends a Wake-on-LAN signal. Works for wired computers that have it turned on.",
   router: "Your router's own page. It usually lists the names of all devices, even phones that hide them here.",
   alone: "Nothing else answered. On a guest network, the router often hides devices from each other.",
-  activity: () => `Devices joining, coming back and going away, as seen by the scans, newest first. Visitors coming and going close together fold into one line. Kept ${Math.max(8, keepDays())} days (Settings > Data and backup).`,
-  fold: "Devices nobody named, grouped or marked as known, coming and going close together. Open the line to see each one.",
-  watch: "Tells you when this device comes online or goes away, on this page and wherever alerts go (Settings > Alerts). With Background scan on, this works even when the page is closed.",
+  activity: () => `Devices joining, coming back and going away, as seen by the scans, newest first. Visitors that join and leave close together are grouped into one line. Kept ${Math.max(8, keepDays())} days (Settings > Data and backup).`,
+  fold: "Devices nobody named, grouped or marked as known, that join and leave close together. Open the line to see each one.",
+  watch: "Alerts you when this device joins or leaves the network, on this page and wherever alerts go (Settings > Alerts). With Background scan on, this works even when the page is closed.",
   note: "Your own note, for example where the device is. Saved on this computer only.",
   insights: "Built from this app's scans, for this network only. Turn on Background scan in Settings > Scanning to keep the charts full, even with this page closed.",
   watched: "ClarityNet sees a network only while this computer is on it. Time away is left out of the averages and shows hatched in the chart.",
@@ -171,7 +171,7 @@ const TIPS = {
   webhook: "ClarityNet sends a short JSON message to this address for each alert. Add a secret to let the receiver check it came from ClarityNet.",
   whsecret: "With a secret, each message carries X-ClarityNet-Signature: sha256= and an HMAC of the message made with the secret. The receiver makes the same and compares: see Check a webhook signature in the API guide.",
   quiethours: "No alerts are sent in this time. When it ends, you get one message with what happened.",
-  quietbreak: "New devices are still sent in quiet hours, so you know about unknown devices at once.",
+  quietbreak: "Alerts about new devices are still sent in quiet hours, so you know about unknown devices at once.",
   summary: "One message a day with devices seen, new devices, outages and internet downtime.",
   alertlimit: "At most 10 alerts an hour per channel, so your phone does not get too many. The rest stay in Activity.",
   alertactions: "Works when your phone can reach the dashboard (at home, or over a VPN). One new device: Open, and It's mine "
@@ -197,7 +197,7 @@ const TIPS = {
   apps: "Connect ClarityNet to other apps: Home Assistant (MQTT), Prometheus and Grafana (metrics), and your own scripts (the API, with access tokens you can remove at any time). Webhooks are alert channels, in Settings > Alerts.",
   tokens: "Let scripts and apps use the ClarityNet API without your password. Each one gets its own token. Remove a token to stop that app.",
   webhooks: "Send each alert as a short JSON message to your own address, for example n8n, Node-RED or Home Assistant. Webhooks are alert channels: add and change them in Settings > Alerts.",
-  tokenrights: "Read only: the program reads devices and events. Read and change: it can also scan, rename devices and change settings. A token can never change the password, see sign-ins or make tokens.",
+  tokenrights: "Read only: it can read devices and events. Read and change: it can also scan, rename devices and change settings. A token can never change the password, see sign-ins or make tokens.",
   tokenhow: "For example: curl -H \"Authorization: Bearer cn_...\" http://<server>:8765/api/v1/devices. The API guide (docs/api.md) has more.",
   again: "A new token, a family password and two-step verification let someone in, so ClarityNet asks for your password first. Then nobody can do it on a device you left signed in.",
   forgot: "Run this on the server: claritynet --set-password. Docker: docker exec -it claritynet claritynet --set-password. Linux service: sudo claritynet --set-password. Every device is then signed out.",
@@ -207,7 +207,7 @@ const TIPS = {
   restore: "Load a backup file, for example from your old laptop. You see what is in it first. Add to what's here: names, groups and notes fill only empty ones, and history is joined. Replace everything: the backup's list takes the place of this one.",
   metrics: "Lets Prometheus read device counts and response times, for example to show them in Grafana. Needs a read-only access token.",
   mqtt: "Shows the devices you watch (Alert when it joins or leaves, in a device's details) in Home Assistant as home or away, "
-    + "with counts of devices online and new devices. Needs an MQTT broker, like the Mosquitto add-on. A device that leaves turns away after Gone after. "
+    + "with counts of devices online and new devices. Needs an MQTT broker, like the Mosquitto add-on. A device that leaves shows as away after the Gone after time. "
     + "Turning it off removes them from Home Assistant. "
     + "A phone with a private Wi-Fi address may come back as a new device: turn that off for your home Wi-Fi on the phone.",
   mqtthow: "1. In Home Assistant, install the Mosquitto broker add-on, then add the MQTT integration.\n2. Make a Home Assistant user for ClarityNet (Settings > People).\n"

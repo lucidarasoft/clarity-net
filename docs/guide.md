@@ -41,7 +41,7 @@ The dashboard opens in your browser. The program keeps scanning while it runs; t
 - **New devices:** **Who's this?** shows them one by one to name. Not sure which one it is? **Find a device**: turn
   that device's Wi-Fi off and on, and ClarityNet points to it.
 - **Insights:** devices online by hour, the last 7 days, the most online devices and the uptime of important ones.
-- **Activity:** who joined, came and left, searchable.
+- **Activity:** a searchable list of devices that joined, came back and left.
 
 **Quiet or gone?** A phone that sleeps and misses a scan is not gone: it shows as **Quiet** ("Not seen 5 min").
 Only after **Gone after** (Settings > Scanning, 10 minutes by default, and at least two scans) does Activity say it
@@ -78,7 +78,7 @@ orange dot means new devices joined.
 
 Once a day ClarityNet checks GitHub, where its releases are, for a new version. It sends no device names
 and no ID. With **Automatic updates** on (Settings > About and updates, the default), it installs a new version
-while the page is closed, starts again in a few seconds, and says "ClarityNet updated". Off: it tells you, and you
+while the page is closed, starts again in a few seconds, and says "ClarityNet updated". Off: it notifies you, and you
 choose **Update** or **Later**.
 
 Every update is signed by LucidaraSoft. ClarityNet checks the signature, size and checksum before it installs
@@ -111,7 +111,7 @@ dropped a day after they leave, so the file stays small.
 - **Port checks.** To show what a device offers, ClarityNet checks a few common ports, one at a time.
   Security software on other devices may still call this a scan, so port checks start off on new networks (your
   first network is usually home, so it starts on there). Choose per network in Settings > Networks.
-  **Check more ports** (in a device's Services) looks at about 100 ports, only when you press it. Only check devices
+  **Check more ports** (in a device's Services) checks about 100 ports, only when you press it. Only check devices
   you own.
 - **Maker names** come from a list of about 1.4 MB, downloaded once when you turn it on (Settings > Scanning).
 - **Works offline.** The dashboard and saved reports load nothing from other sites.

@@ -573,7 +573,7 @@ def make_parser():
     add("--replace", action="store_true", help="with --restore: replace every network and device with the backup's")
     add("--updates", type=on_off, choices=("on", "off"), env="UPDATES",
         help="install new versions automatically while the dashboard page is closed (on, the default), "
-             "or only tell you (off); remembered. The variable sets it for one run and the page can't change it")
+             "or only notify you (off); remembered. The variable sets it for one run and the page can't change it")
     add("--no-update-check", action="store_true", env="UPDATE_CHECK=off", help="never ask GitHub for a newer version")
     add("--quiet", action="store_true", env="QUIET=1", help="server mode: log only warnings and errors")
     add("--update", action="store_true", help="check for a newer version now and install it")

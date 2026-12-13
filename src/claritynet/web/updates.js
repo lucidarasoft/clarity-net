@@ -23,7 +23,7 @@ const uBtn = (action, label, solid, icon) =>
 const levelChip = level => level === "critical" ? `<span class="u-chip crit">Security fix${info("updateneeded")}</span>`
   : level === "important" ? `<span class="u-chip imp">Important${info("updateneeded")}</span>` : "";
 function laterMenu(latest) {
-  const label = {"1h": ["In 1 hour", ""], tomorrow: ["Tomorrow", "At " + clock(Date.now() / 1000 + 86400)], skip: ["Skip this version", "Tell me about the next one"]};
+  const label = {"1h": ["In 1 hour", ""], tomorrow: ["Tomorrow", "At " + clock(Date.now() / 1000 + 86400)], skip: ["Skip this version", "Notify me about the next one"]};
   return `<div class="drop u-later"><button class="btn sm" type="button" data-upd="later" aria-haspopup="menu" aria-expanded="false">Later${I.chev}</button>`
     + `<div class="menu u-menu" role="menu" hidden>${(LATER_FOR[latest.level] || []).map(o =>
       `<button type="button" role="menuitem" data-later="${o}"><span>${label[o][0]}</span>${label[o][1] ? `<small>${esc(label[o][1])}</small>` : ""}</button>`).join("")}</div></div>`;

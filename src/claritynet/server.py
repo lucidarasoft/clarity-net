@@ -679,7 +679,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.scanner.server:                   # names only: a value may one day be a secret
             log("INFO", f"Settings changed by owner: {', '.join(sorted(k for k in data if k in was)) or 'nothing'}")
         if data.get("notify") and not was["notify"] and not self.scanner.demo and not self.scanner.server:
-            desktop_notify("Alerts are on", "You will get a notice here when a new or watched device comes or goes.")
+            desktop_notify("Alerts are on", "You will get a notice here when a new device joins, or a watched device joins or leaves.")
         if store.settings["internet"] and store.settings["internet"] != was["internet"]:
             self.scanner.start()                  # the internet check was turned on: measure it now
         if "updates" in data and self.scanner.updater:

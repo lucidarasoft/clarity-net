@@ -49,11 +49,11 @@ characters, and they never go into logs, saved reports or backups.
 
 **Notify me when** has one switch for each:
 
-| Event | Starts |
+| Event | Default |
 |---|---|
 | A new device joins | On |
 | A watched device joins or leaves (turn on **Alert when it joins or leaves** in a device) | On |
-| An important device is offline longer than its time, and when it is back | On |
+| An important device is offline for longer than the time you set, and when it is back | On |
 | The internet stops answering (2 checks in a row; needs the internet check), and when it is back | On |
 | Scans keep failing (3 in a row), and when they work again | On in server mode |
 | A known device gets a new address | Off |

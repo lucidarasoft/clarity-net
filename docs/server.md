@@ -152,7 +152,7 @@ the [releases](https://github.com/lucidarasoft/clarity-net/releases/latest) in `
 
 ## Windows or Mac at boot
 
-ClarityNet runs from every start, even before anyone signs in. It runs as you, keeps your data in your normal
+ClarityNet starts each time the computer starts, even before anyone signs in. It runs as you, keeps your data in your normal
 ClarityNet folder, and has no tray icon: open it in a browser.
 
 - **Windows:** a scheduled task that starts a minute after Windows starts. Windows keeps no password for it, so
@@ -167,7 +167,7 @@ ClarityNet folder, and has no tray icon: open it in a browser.
 | `claritynet --service on --port 9000` | Another port (run it again any time) |
 | `claritynet --service off` | Remove it (as administrator, or with `sudo` on a Mac). Your data stays |
 
-- `--service on` turns off **Start at sign-in**, and turning sign-in start on removes the server at boot.
+- `--service on` turns off **Start at sign-in**, and turning on **Start at sign-in** removes the server at boot.
 - The computer must not sleep: Windows Settings > System > Power > **Never** (when plugged in); Mac: System
   Settings > Energy > **Prevent automatic sleeping**.
 - Windows Firewall: the installer's rule lets phones in. Running from Python (`pip`, `.pyz`) instead? Allow that
@@ -192,7 +192,7 @@ internet check.
 3. Turn on **Alert when it joins or leaves** for the phones you care about.
 
 Each watched device appears as a device tracker (`home` or `not_home`), with sensors for devices online, new devices
-and (with the internet check on) the internet. A phone turns away after it is missing for **Gone after**. No YAML is needed. TLS (port 8883)
+and (with the internet check on) the internet. A phone shows as away after it is missing for the **Gone after** time. No YAML is needed. TLS (port 8883)
 checks the broker's certificate. For your own sensors, see the [API](api.md#home-assistant-example).
 
 ## NAS notes
@@ -216,7 +216,7 @@ ClarityNet needs the **host network** on every NAS. Without it, it sees only Doc
   password. Scan the QR code, type one code, and save the 10 recovery codes.
 - **Family view.** Settings > Family view gives your family a password of their own. They see every device, its
   history and Insights, and can use **Ping now**, but can't rename, scan or change settings.
-- **Asked again.** A new access token, a family password and turning two-step on ask for your password again.
+- **Password asked again.** A new access token, a family password and turning two-step on ask for your password again.
 - **Forgot the password?** On the server: `claritynet --set-password` (Docker: `docker exec -it claritynet
   claritynet --set-password`). Every device is then signed out and every wait ends.
 - **Docker secrets.** `--password-file FILE` (or `CLARITYNET_PASSWORD_FILE`) sets the password when none is set yet.
@@ -267,7 +267,7 @@ In Docker, put the files in a `certs` folder next to `compose.yaml` and add:
       - ./certs:/certs:ro
 ```
 
-Then open `https://pi.tail1234.ts.net:8765`. That port then speaks only HTTPS (TLS 1.2 or newer). A renewed
+Then open `https://pi.tail1234.ts.net:8765`. That port then uses only HTTPS (TLS 1.2 or newer). A renewed
 certificate loads automatically within 5 minutes, or at once with `docker kill -s HUP claritynet` (without Docker:
 `kill -HUP <process id>`). A self-signed certificate works, but browsers warn about it.
 
@@ -339,7 +339,7 @@ From the command line, with ClarityNet stopped: `claritynet --restore claritynet
 
 ## Environment variables
 
-Every option can also be set with an environment variable, useful in Docker or a service. An option on the command line wins, and a
+Every option can also be set with an environment variable, useful in Docker or a service. An option on the command line takes priority, and a
 wrong value stops ClarityNet at once with the reason. `claritynet --help` names the variable next to each option.
 
 | Variable | Option |
@@ -405,7 +405,7 @@ Docker: `--port 9000`.
 **"Not allowed. ClarityNet answers only devices on your home network."** Use the VPN, or name the range:
 `CLARITYNET_ALLOW_FROM: "192.168.1.0/24"` (or `--allow-from`).
 
-**"Connection was reset" after HTTPS was turned on.** That port speaks only HTTPS now: open `https://`.
+**"Connection was reset" after HTTPS was turned on.** That port uses only HTTPS now: open `https://`.
 
 **"HTTPS can't start: ..."** ClarityNet can't read the certificate or the key, or they don't belong together. Check
 both paths (in Docker, the paths inside the container) and that the key has no password.

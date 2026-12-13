@@ -102,7 +102,7 @@ the file with `tools/sign_update.py`.
   environment `release-signing`, which only `main` may use. The backup key is never online. A unit test pins the
   trusted public keys.
 - **Release key lost or leaked.** Sign the next release with the backup key; that release trusts a new pair, and the
-  secret is replaced. Every copy keeps updating by itself.
+  secret is replaced. Every copy keeps updating automatically.
 - **Emergency stop.** Mark a bad release as pre-release (or delete its `claritynet-update.json`): copies that haven't
   updated stop seeing it. Then release a fix.
 - **A test build.** `python tools/installer/make_installer.py --test-update http://127.0.0.1:8800/releases,<public key hex>`

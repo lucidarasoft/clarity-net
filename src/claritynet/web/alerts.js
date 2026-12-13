@@ -8,7 +8,7 @@ function alertsPage() {
   const c = cfg(), a = S.alerts || {}, channels = a.channels || [], nets = S.networks || [], on = nets.filter(n => n.alerts).length;
   const empty = !channels.length && (S.server || !c.notify);
   const to = `<ul class="pl-list">${S.server ? "" : desktopRow(c)}${channels.map(channelRow).join("")}</ul>`
-    + (empty ? emptyCard("No alerts yet", S.server ? "Add your phone to know when a new device joins." : "Turn on This computer, or add your phone to know when a new device joins.") + addChoice()
+    + (empty ? emptyCard("No alerts yet", S.server ? "Add your phone to get notified when a new device joins." : "Turn on This computer, or add your phone to get notified when a new device joins.") + addChoice()
        : goRow('data-go="alerts/add"', "alerts/add", "Add a channel", "Phone, chat, email or webhook", `<span class="go-ico">${PLUS}</span>`))
     + (channels.length ? linkRow(a) : "");
   const any = alertsAny();
@@ -323,7 +323,7 @@ function calmRows(c) {
 function calmSwitch(name) {
   const q = quietOf(cfg()), s = summaryOf(cfg());
   if (name === "quiet") return change("/api/settings", {quiet: {on: !q.on}}, q.on ? "Quiet hours off" : `Quiet hours on: ${hm(q.from)} to ${hm(q.to)}`);
-  if (name === "quietbreak") return change("/api/settings", {quiet: {new_break: !q.new_break}}, q.new_break ? "New devices wait for the morning too" : "New devices still alert in quiet hours");
+  if (name === "quietbreak") return change("/api/settings", {quiet: {new_break: !q.new_break}}, q.new_break ? "New devices also wait until quiet hours end" : "New devices still alert in quiet hours");
   change("/api/settings", {summary: {on: !s.on}}, s.on ? "Daily summary off" : `Daily summary at ${hm(s.at)}`);
 }
 function saveTime(input) {
