@@ -227,7 +227,7 @@ begin
     ServerLine := ''
   else if ServerTaskExists() then
     ServerLine := '24/7 monitoring: ClarityNet now starts with Windows, even before anyone signs in. ' +
-                  'Open it on this PC first to set a password. Settings > About shows the address for your phone.'
+                  'Open it on this PC first to set a password. Settings > General shows the address for your phone.'
   else
     ServerLine := '24/7 monitoring: not set up, because administrator approval was not given. ClarityNet works while you are signed in.';
   Log(ServerLine);

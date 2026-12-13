@@ -509,11 +509,16 @@ def stop_on_signals(stop, reload=None):
         signal.signal(signal.SIGHUP, lambda *_: threading.Thread(target=reload, kwargs={"force": True}, daemon=True).start())
 
 
-def show_setup(auth, url):
-    """At a first start: where to go and the setup code, in the log (at WARN, so --quiet shows it too)."""
-    if auth and auth.needed():
-        log("WARN", f"First start: open {url.rstrip('/')} and enter the setup code {auth.new_code()}")
-        log("WARN", "(Docker: docker logs claritynet)")
+def show_setup(auth, server, url):
+    """At a first start: where to go and the setup code, in the log (at WARN, so --quiet shows it too). Listening on
+    every address (plain HTTP, no proxy on this computer), a browser on this computer can open 127.0.0.1 instead,
+    with no setup code (Handler.local); the log says so, as people on the server often open the network address."""
+    if not (auth and auth.needed()):
+        return
+    log("WARN", f"First start: open {url.rstrip('/')} and enter the setup code {auth.new_code()}")
+    here = ipaddress.ip_address("127.0.0.1")
+    if ipaddress.ip_address(server.listen).is_unspecified and not server.tls and not server.proxied(here):
+        log("WARN", f"On this computer, open http://{here}:{server.server_address[1]} instead: no setup code needed there.")
 
 
 def make_parser():
@@ -776,13 +781,13 @@ def main():
     if args.server:
         scanner.addresses = server.urls()
         log("INFO", f"ClarityNet {version_text()} started in server mode" + (" with made-up devices" if args.demo else ""))
-        log("INFO", f"Data folder: {cache_dir()}")
+        log("INFO", "Data: made-up, in memory only. Nothing is saved." if args.demo else f"Data folder: {cache_dir()}")
         if used:
             log("INFO", f"Settings from the environment: {', '.join(used)}")
         for address in scanner.addresses:
             log("INFO", f"Dashboard: {address}")
         log("INFO", f"A scan every {store.settings['every'] // 60} min, one line each. Stop it with Ctrl+C or claritynet --quit.")
-        show_setup(auth, scanner.addresses[0])
+        show_setup(auth, server, scanner.addresses[0])
         if SYSTEM == "Darwin":
             log("INFO", mac_note)
     else:

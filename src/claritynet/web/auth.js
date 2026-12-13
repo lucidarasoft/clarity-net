@@ -3,7 +3,10 @@
 const AUTH = /*AUTH*/null;             // {"kind": "setup" | "signin", "code": the setup code is needed, "plain": not encrypted}
 const WORDS = /*WORDS*/[];             // passphrase words (web/words.txt), setup only
 const TIPS = Object.assign({
-  setupcode: "The code is in the server's log. It stops working after 60 minutes; restart ClarityNet for a new one.",
+  setupcode: "A one-time code that shows you can reach the computer ClarityNet runs on. ClarityNet writes it where it runs: "
+    + "in its window or terminal, or in its log (Linux service: journalctl -u claritynet; Docker: docker logs claritynet; "
+    + "Home Assistant: the add-on's Log tab). It works for 60 minutes; restart ClarityNet for a new one. "
+    + `On that computer itself, open ${location.protocol}//127.0.0.1${location.port ? ":" + location.port : ""} instead: no code needed there.`,
 }, SIGN_TIPS);
 const box = document.getElementById("auth"), pop = document.getElementById("pop");
 
@@ -12,7 +15,8 @@ function setupHTML() {
     ${authHead("Set up ClarityNet", "Choose the owner password. Only you can then open this dashboard.")}
     <input class="sr" type="text" name="username" value="owner" autocomplete="username" tabindex="-1" aria-hidden="true">
     ${AUTH.code ? `<label class="a-label" for="a-code">Setup code${authInfo("setupcode")}</label>
-      <div class="a-field"><input id="a-code" class="a-code" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="XXXX-XXXX" aria-describedby="a-code-err"></div>
+      <div class="a-field"><input id="a-code" class="a-code" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="XXXX-XXXX" aria-describedby="a-code-hint a-code-err"></div>
+      <p class="a-hint" id="a-code-hint">Shown in the window or log where ClarityNet runs</p>
       <p class="a-err" id="a-code-err" aria-live="polite"></p>` : ""}
     ${authPassword("a-pass", "Password", "new-password", true)}
     ${authPassword("a-again", "Password again", "new-password")}
@@ -45,7 +49,7 @@ function wireSetup(form) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (go.disabled) return;
-    const problem = code && code.value.replace(/-/g, "").length !== 8 ? [code, "Type the 8 letters of the setup code."] : authNewProblem(pass, again);
+    const problem = code && code.value.replace(/-/g, "").length !== 8 ? [code, "Type the 8 letters and numbers of the setup code."] : authNewProblem(pass, again);
     if (problem) { authSay(...problem); return problem[0].focus(); }
     authBusy(go, "Saving…");
     const answer = await authPost("/api/setup", {code: code ? code.value : "", password: pass.value});

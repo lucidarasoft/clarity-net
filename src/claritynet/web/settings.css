@@ -85,7 +85,9 @@
 .sg-card>.set-go:only-child{border-radius:14px}
 .go-val{flex:none;color:var(--navy);font-weight:500;font-size:13px}
 .go-ico{display:grid;flex:none;order:-1;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--panel);color:var(--navy)}
-.ss-list+.set-go,.pl-list+.set-go,.pl-add+.set-go{border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
+a.set-go{text-decoration:none}
+.set-row+.set-path{margin-top:2px}
+.ss-list+.set-go,.pl-list+.set-go,.pl-add+.set-go,.set-path+.set-go{border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
 .fv-url{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 /* wide screens: the list is a rail on the left, the page beside it */
 @media (min-width:1100px){

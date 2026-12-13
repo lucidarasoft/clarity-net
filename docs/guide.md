@@ -23,6 +23,10 @@ claritynet
 
 No pipx? `pip install claritynet` works too.
 
+**macOS:** there is no Mac app; use the lines above (`brew install pipx` gives you pipx). If macOS asks whether your
+terminal may find devices on your local network, choose **Allow**. `claritynet --startup on` starts it when you sign
+in, and `sudo claritynet --service on` runs it 24/7 from every boot (see the [server guide](server.md#windows-or-mac-at-boot)).
+
 **Single file, no install:** download `claritynet.pyz` from the
 [latest release](https://github.com/lucidarasoft/clarity-net/releases/latest/download/claritynet.pyz) and run
 `python claritynet.pyz`.

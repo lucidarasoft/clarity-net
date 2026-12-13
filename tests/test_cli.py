@@ -299,8 +299,34 @@ class StartAndStop(unittest.TestCase):
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as page:
             self.assertIn(b'"kind": "setup"', page.read())                       # its password lives in memory only
         self.assertIn("WARN  First start: open http://127.0.0.1:", out.getvalue())
+        self.assertIn("INFO  Data: made-up, in memory only. Nothing is saved.", out.getvalue())
+        self.assertNotIn("Data folder", out.getvalue())                         # it would name the real folder
         self.stop_with_a_signal(thread)                                         # Ctrl+C
         self.assertFalse((self.data / "auth.json").exists())
+
+    def test_server_demo_never_writes_the_data_folder(self):
+        # The owner password, two-step, family view, a token, metrics, an alert channel and MQTT, all in memory.
+        port, _, thread = self.run_main("--server", "--demo", "--port", str(support.free_port()))
+        before = sorted(p.name for p in self.data.glob("*")) if self.data.exists() else []
+        jar = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+
+        def post(path, body):
+            request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", json.dumps(body).encode(), {"X-ClarityNet": "1"})
+            with jar.open(request, timeout=10) as answer:
+                return json.loads(answer.read() or b"{}")
+        password = "plum-vivid-otter-canal"
+        with mock.patch.object(auth, "SCRYPT", (2 ** 10, 8, 1)):
+            post("/api/setup", {"password": password})                          # from this computer: no setup code
+            post("/api/viewer", {"password": "amber-tiger-lemon-sofa", "current": password})
+            secret = post("/api/two-step", {"action": "begin", "current": password})["secret"]
+            code = auth.totp(base64.b32decode(secret + "=" * (-len(secret) % 8)), int(time.time()) // 30)
+            post("/api/two-step", {"action": "confirm", "code": code})
+            post("/api/tokens/new", {"name": "grafana", "rights": "read", "days": 30, "current": password})
+            post("/api/settings", {"metrics": True})
+            post("/api/channels", {"action": "add", "kind": "ntfy", "topic": "claritynet-demo-test-topic"})
+            post("/api/integrations", {"action": "save", "mqtt": {"on": False, "host": "10.0.0.9"}})
+        self.stop_with_a_signal(thread)
+        self.assertEqual(sorted(p.name for p in self.data.glob("*")) if self.data.exists() else [], before)
 
     def test_busy_port_moves_and_says_so(self):
         other = socket.socket()
@@ -351,8 +377,21 @@ class StartAndStop(unittest.TestCase):
         port, out, thread = self.run_main("--server", "--port", str(support.free_port()))
         cli.call(port, "/api/quit", {})
         thread.join(10)
-        self.assertRegex(out.getvalue(), rf"WARN  First start: open http://127\.0\.0\.1:{port} and enter the setup code [2-9A-HJ-NP-Z]{{4}}-[2-9A-HJ-NP-Z]{{4}}\n"
-                                         r".*WARN  \(Docker: docker logs claritynet\)")
+        self.assertRegex(out.getvalue(), rf"WARN  First start: open http://127\.0\.0\.1:{port} and enter the setup code [2-9A-HJ-NP-Z]{{4}}-[2-9A-HJ-NP-Z]{{4}}\n")
+        self.assertNotIn("no setup code needed", out.getvalue())               # it listens on 127.0.0.1 already
+
+    def test_first_start_on_every_address_also_names_this_computer(self):
+        # People on the server itself often open the network address, which asks for the code: name 127.0.0.1 too.
+        server = mock.Mock(listen="0.0.0.0", tls=None, server_address=("0.0.0.0", 8799), proxied=lambda ip: False)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.show_setup(auth.Auth(None), server, "http://192.168.1.4:8799")
+        self.assertRegex(out.getvalue(), r"WARN  First start: open http://192\.168\.1\.4:8799 and enter the setup code \S+\n"
+                                         r".*WARN  On this computer, open http://127\.0\.0\.1:8799 instead: no setup code needed there\.\n")
+        for listen, tls, proxied in (("192.168.1.4", None, False), ("0.0.0.0", ("c", "k"), False), ("0.0.0.0", None, True)):
+            server = mock.Mock(listen=listen, tls=tls, server_address=(listen, 8799), proxied=lambda ip, p=proxied: p)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                cli.show_setup(auth.Auth(None), server, "http://192.168.1.4:8799")
+            self.assertNotIn("On this computer", out.getvalue(), listen)       # 127.0.0.1 would not work, or would need the code
 
     def test_broken_password_file_stops_the_start(self):
         self.data.mkdir(parents=True, exist_ok=True)

@@ -18,9 +18,11 @@
   Free and open source. No account and no cloud: your device list stays on your own computer or server.
 </p>
 <h3 align="center">
-  <a href="https://github.com/lucidarasoft/clarity-net/releases/latest">Download for Windows</a> ·
-  <a href="https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md#docker">Docker</a> ·
-  <a href="https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md#linux-service">Linux</a> ·
+  <a href="#windows">Windows</a> ·
+  <a href="#macos">macOS</a> ·
+  <a href="#linux">Linux</a> ·
+  <a href="#docker">Docker</a> ·
+  <a href="#home-assistant">Home Assistant</a> ·
   <a href="#documentation">Docs</a>
 </h3>
 <p align="center">
@@ -30,17 +32,41 @@
 
 ## Install
 
-**Windows:** download `ClarityNet-Setup-<version>.exe` from the
-**[latest release](https://github.com/lucidarasoft/clarity-net/releases/latest)** and run it. No administrator rights needed.
+### Windows
 
-**macOS, Linux or Windows with Python 3.8 or newer:**
+Download `ClarityNet-Setup-<version>.exe` from the
+**[latest release](https://github.com/lucidarasoft/clarity-net/releases/latest)** and run it. No administrator rights
+needed. Tick **24/7 monitoring** in the installer to run it as a server from every boot.
+
+### macOS
+
+There is no Mac app: install it with Python 3.8 or newer and [pipx](https://pipx.pypa.io) (`brew install pipx`), or
+with `pip install claritynet`.
 
 ```
 pipx install claritynet
 claritynet
 ```
 
-**Docker** (24/7 on a Raspberry Pi, NAS or Linux server):
+`claritynet --startup on` starts it when you sign in. `sudo claritynet --service on` runs it 24/7 from every boot,
+before anyone signs in.
+
+### Linux
+
+On a Linux desktop, the same as macOS: `pipx install claritynet`, then `claritynet`. For a server that runs 24/7 and
+starts at every boot (a systemd service):
+
+```
+sudo pipx install --global claritynet
+sudo claritynet --service on
+journalctl -u claritynet
+```
+
+The log shows the address and a one-time setup code. Open the address on your phone, type the code and choose a password.
+
+### Docker
+
+24/7 on a Raspberry Pi, NAS or Linux server:
 
 ```
 docker run -d --name claritynet --network host --restart unless-stopped \
@@ -51,22 +77,33 @@ docker run -d --name claritynet --network host --restart unless-stopped \
 docker logs claritynet
 ```
 
-The log shows the address and a one-time setup code. Open the address on your phone and choose a password.
+The log shows the address and a one-time setup code. Open the address on your phone, type the code and choose a password.
+A browser on the server itself needs no code: open `http://127.0.0.1:8765` there.
 
-**Linux service** (24/7 without Docker, starts at every boot):
+### Home Assistant
 
-```
-sudo pipx install --global claritynet
-sudo claritynet --service on
-```
-
-**Home Assistant add-on:** Settings > Add-ons > Add-on store > menu (three dots) > Repositories, add
+Settings > Add-ons > Add-on store > menu (three dots) > Repositories, add
 `https://github.com/lucidarasoft/clarity-net#home-assistant`, then install **ClarityNet**.
 
-More ways to install (single file, `pip`, Windows or Mac service, NAS): the
+More ways to install (single file, `pip`, NAS): the
 [install guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/guide.md#install) and the
 [server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md).
 To try a demo with sample devices: `claritynet --demo`. Only scan networks you own or have permission to scan.
+
+### Desktop app or 24/7 server
+
+ClarityNet runs in one of two ways. Switch any time; your names and history stay.
+
+| | Desktop app | 24/7 server |
+|---|---|---|
+| Runs | While you are signed in (tray icon on Windows) | All day, from every boot, before anyone signs in |
+| Open the dashboard | On this computer | On any phone or computer at home, and on your phone's home screen |
+| Sign-in | Not needed: only this computer can open it | Owner password, two-step verification (2FA), read-only family view |
+| Alerts | Desktop notices and phone alerts | Phone alerts |
+| Integrations | Webhooks | Prometheus and Grafana, REST API, Home Assistant (MQTT), webhooks |
+| Turn it on | The Windows installer, or `claritynet` | Installer option **24/7 monitoring**, `claritynet --service on`, Docker or the Home Assistant add-on |
+
+In the desktop app, Settings > **24/7 monitoring** shows the same. Guide: [server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md).
 
 ## Features
 
@@ -109,8 +146,8 @@ To try a demo with sample devices: `claritynet --demo`. Only scan networks you o
 | **Notifications** | ntfy, Pushover, Gotify, Telegram, Discord, Slack, Microsoft Teams and email |
 | **Health check** | `/healthz` for Uptime Kuma, Docker and other monitors |
 
-Prometheus, the API and MQTT work in server mode (Docker, Linux service, Home Assistant add-on or
-`claritynet --server`). Set them up in Settings > **Integrations**. Guide:
+Prometheus, the API and MQTT work in server mode ([24/7 server](#desktop-app-or-247-server)). Set them up in
+Settings > **Integrations**. Guide:
 [API and integrations](https://github.com/lucidarasoft/clarity-net/blob/main/docs/api.md).
 
 ## Screenshots

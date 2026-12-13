@@ -20,6 +20,7 @@ const CAT_ICONS = {
   scanning: `<circle cx="12" cy="12" r="8.5"/><path d="M12 12l5.2-5.2M12 7.5a4.5 4.5 0 1 0 4.5 4.5"/>`,
   alerts: `<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5a2.2 2.2 0 0 0 4 0"/>`,
   networks: `<path d="M2.5 9.2a13.5 13.5 0 0 1 19 0M5.6 12.6a9 9 0 0 1 12.8 0M8.8 15.9a4.6 4.6 0 0 1 6.4 0"/><circle cx="12" cy="19.2" r="1.2" fill="currentColor" stroke="none"/>`,
+  monitoring: `<rect x="4" y="4.5" width="16" height="6.5" rx="1.6"/><rect x="4" y="13" width="16" height="6.5" rx="1.6"/><circle cx="8" cy="7.75" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="16.25" r="1" fill="currentColor" stroke="none"/>`,
   family: `<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19.5a5.5 5.5 0 0 1 11 0M15.5 5.8a3 3 0 0 1 0 5.4M17.5 14.3a5.5 5.5 0 0 1 3 5.2"/>`,
   security: `<path d="M12 3.5l7 2.8v5.2c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6.3z"/><path d="M9 12l2.2 2.2L15.5 10"/>`,
   apps: `<path d="M10 14l4-4M10.6 6.6l1.7-1.7a4 4 0 0 1 5.7 5.7l-1.7 1.7M13.4 17.4l-1.7 1.7a4 4 0 0 1-5.7-5.7l1.7-1.7"/>`,
@@ -27,10 +28,11 @@ const CAT_ICONS = {
   about: `<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><circle cx="12" cy="7.9" r="1" fill="currentColor" stroke="none"/>`,
   quit: `<path d="M12 3.5v8M7 6.5a7 7 0 1 0 10 0"/>`,
 };
-const CATS = [["general", "General"], ["scanning", "Scanning"], ["alerts", "Alerts"], ["networks", "Networks"], ["family", "Family view"],
-              ["security", "Security"], ["apps", "Integrations"], ["data", "Data and backup"], ["about", "About and updates"]];
+const CATS = [["general", "General"], ["scanning", "Scanning"], ["alerts", "Alerts"], ["networks", "Networks"], ["monitoring", "24/7 monitoring"],
+              ["family", "Family view"], ["security", "Security"], ["apps", "Integrations"], ["data", "Data and backup"], ["about", "About and updates"]];
 const SERVER_CATS = ["family", "security", "apps"];
-const catsShown = () => CATS.filter(([key]) => !SERVER_CATS.includes(key) || (S && S.server));
+/* The desktop app shows "24/7 monitoring" in their place: what server mode adds, and how to turn it on. */
+const catsShown = () => CATS.filter(([key]) => key === "monitoring" ? !(S && S.server) : !SERVER_CATS.includes(key) || (S && S.server));
 const catTitle = key => key === "about" && !S.update ? "About" : CATS.find(([k]) => k === key)[1];
 /* The pages under a category. `form`: drawn once on entry, never by a poll, and asks before what was typed is lost.
    `ok`: the page still has what it shows (else Settings goes to its parent). */
@@ -394,6 +396,7 @@ function rootSummary(key) {
     return !where ? "Not set up" : where + (q.on ? ` · Quiet ${hm(q.from)} to ${hm(q.to)}` : "");
   }
   if (key === "networks") return count(nets.length, "network", "networks") + (hasBells() ? ` · ${nets.filter(n => n.alerts).length} with alerts` : "");
+  if (key === "monitoring") return "Phone access, sign-in, family view, Integrations";
   if (key === "family") return S.family ? "On" : "Off";
   if (key === "security") return noPassword() ? "Password not set" : (S.two_step || {}).on ? "Two-step on" : "Password only";
   if (key === "apps") return !(S.mqtt && S.mqtt.on) && !c.metrics ? "Home Assistant, Prometheus, API, webhooks"     // none on yet: what is here
@@ -458,6 +461,7 @@ const PAGES = {
                S.vendors ? "" : "About 1.4 MB, one time"))];
   },
   alerts: () => alertsPage(),
+  monitoring: () => monitoringPage(),
   family: () => familyPage(),
   security: () => securityPage(),
   apps: () => appsPage(),
@@ -514,6 +518,27 @@ function aboutCard() {
     + `<button class="copy" type="button" data-copy="${esc(full)}" aria-label="Copy version" title="Copy version">${I.copy}</button></div>${rows}</div>`
     + `<p class="ab-by">by <a class="brandlink" href="https://lucidarasoft.com" target="_blank" rel="noopener">${I.star}LucidaraSoft</a> · `
     + `<a class="lic" href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache 2.0</a></p>`;
+}
+
+/* Desktop app only: what server mode adds (so the owner knows sign-in, family view and Integrations exist) and how to
+   turn it on: the Windows installer for the installed app, else the command; the server guide for the rest. */
+const SERVER_GUIDE = "https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md";
+const MONITORING_ADDS = [["Open it from your phone", "Any phone or computer at home"],
+  ["Owner sign-in", "A password, and two-step verification if you want it"],
+  ["Family view", "A password for your family that can only look"],
+  ["Integrations", "Prometheus and Grafana, Home Assistant, the API"],
+  ["Runs all day", "Starts with the computer, before anyone signs in"]];
+function monitoringPage() {
+  const u = upd(), app = !!(u && /^installer-/.test(u.how || "")), win = S.platform === "Windows";
+  const command = win ? "claritynet --service on" : "sudo claritynet --service on";
+  const how = app ? setRow("Windows installer", "", "", "Run it again and tick 24/7 monitoring")
+    : setRow("Command", "", "", win ? "In a terminal opened as administrator" : "In a terminal")
+      + `<div class="set-path"><span title="${command}">${command}</span><button class="copy" type="button" data-copy="${command}" aria-label="Copy command" title="Copy">${I.copy}</button></div>`;
+  return [
+    group("adds", "What it adds", MONITORING_ADDS.map(([label, note]) => setRow(label, "", "", note)).join(""), "monitoring"),
+    group("on", "Turn it on", how + `<a class="set-row set-go" href="${SERVER_GUIDE}" target="_blank" rel="noopener">`
+      + `<div><b>Server guide</b><small>Docker, Linux, Mac and Home Assistant</small></div>${I.ext}</a>`, "monitoron"),
+  ];
 }
 
 /* What "Gone after" waits for in fact: two missed scans when the scans are further apart than the choice. */

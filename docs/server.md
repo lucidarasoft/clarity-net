@@ -45,18 +45,30 @@ where ClarityNet can't see your devices. Use the normal install there.
 
 ## First sign-in
 
+At the first start, ClarityNet makes a one-time **setup code** (8 letters and numbers). It shows that you can reach
+the server, so nobody else on your network can set the password first. ClarityNet writes it in its log:
+
+| Running with | Where to see the log |
+|---|---|
+| A terminal (`claritynet --server`) | In that terminal |
+| Docker | `docker logs claritynet` |
+| The Linux service | `journalctl -u claritynet` |
+| Home Assistant | The add-on's **Log** tab |
+| Windows or Mac at boot | No log window: open `http://127.0.0.1:8765` on that computer, with no code |
+
 The log shows lines like these (your address and code differ):
 
 ```
 2026-12-11 14:05:11  INFO  Dashboard: http://192.168.1.20:8765
 2026-12-11 14:05:11  WARN  First start: open http://192.168.1.20:8765 and enter the setup code K7QD-3MZP
+2026-12-11 14:05:11  WARN  On this computer, open http://127.0.0.1:8765 instead: no setup code needed there.
 ```
 
 ![Setting up the owner password](server-setup.png)
 
 1. On your phone or laptop, open the address. `http://<computer name>.local:8765` often works too.
 2. Type the setup code. It works for 60 minutes; restart ClarityNet for a new one. A browser on the server itself
-   doesn't need it.
+   needs no code if it opens `http://127.0.0.1:8765` (the server's network address asks for the code there too).
 3. Choose a password of at least 15 characters. **Suggest a passphrase** gives four easy words. Save it in your
    password manager, then choose **Save and open**.
 4. Other devices sign in with that password. **Keep me signed in** keeps a device signed in for 30 days from its
@@ -73,7 +85,7 @@ it joins or leaves** in its details.
 In server mode ClarityNet scans every 5 minutes (1, 5 or 15), writes one log line per scan, and has no browser window,
 tray icon or desktop notifications. Settings > General lists the addresses to open it, each with Copy. Stop it with
 Ctrl+C, `claritynet --quit`, or your system's normal stop; it saves your data first. Try a demo with sample devices:
-`claritynet --server --demo`.
+`claritynet --server --demo` (it keeps everything in memory: nothing is saved, and your real data is not touched).
 
 ## Docker
 
