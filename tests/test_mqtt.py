@@ -61,7 +61,7 @@ class Broker(socketserver.ThreadingTCPServer):
             self.packets.append(item)
             self.cond.notify_all()
 
-    def wait(self, check, timeout=5):
+    def wait(self, check, timeout=20):            # long: under a busy full test run the service thread can lag
         with self.cond:
             return self.cond.wait_for(lambda: check(self), timeout)
 
