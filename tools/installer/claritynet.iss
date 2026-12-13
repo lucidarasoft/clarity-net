@@ -7,7 +7,7 @@
 ; to let ClarityNet through Windows Firewall, so it hears the names devices give when they join: an install for
 ; everyone does it directly; an install for one user asks Windows for administrator approval just for that
 ; step, and if it is refused, the install still finishes and the last page says the firewall was not set up.
-; It also offers to run ClarityNet as a server all the time (ClarityNet.exe --service on: a scheduled task at boot,
+; It also offers to run ClarityNet 24/7 as a server (ClarityNet.exe --service on: a scheduled task at boot,
 ; as this user, before anyone signs in); that needs administrator approval too, and the last page says how it went.
 ; Uninstalling stops ClarityNet and removes its shortcuts, firewall rule, server task and sign-in start; the user's
 ; devices.json stays. ClarityNet updates itself by running this installer silently (/VERYSILENT /CURRENTUSER or
@@ -57,14 +57,14 @@ SolidCompression=yes
 CloseApplications=no
 
 [Messages]
-WelcomeLabel2=This installs ClarityNet {#AppVersion}.%n%nYou can see every device on your network, and know which one is which.%n%nPrivate by design: no account, no cloud, nothing leaves your computer.
+WelcomeLabel2=This installs ClarityNet {#AppVersion}.%n%nYou can see every device on your network, and know which one is which.%n%nPrivate: no account and no cloud. Your device list stays on this computer.
 
 [Tasks]
 Name: "desktopicon"; Description: "Add a desktop shortcut"; Flags: unchecked
 Name: "firewall"; Description: "Let ClarityNet through Windows Firewall, so it hears device names"; Check: IsAdminInstallMode
 Name: "firewallask"; Description: "Let ClarityNet through Windows Firewall, so it hears device names (needs administrator approval)"; Check: not IsAdminInstallMode
-Name: "server"; Description: "Run ClarityNet as a server all the time (open it from your phone)"; Flags: unchecked; Check: IsAdminInstallMode
-Name: "serverask"; Description: "Run ClarityNet as a server all the time (open it from your phone; needs administrator approval)"; Flags: unchecked; Check: not IsAdminInstallMode
+Name: "server"; Description: "24/7 monitoring: keep ClarityNet running, and open it from your phone"; Flags: unchecked; Check: IsAdminInstallMode
+Name: "serverask"; Description: "24/7 monitoring: keep ClarityNet running, and open it from your phone (needs administrator approval)"; Flags: unchecked; Check: not IsAdminInstallMode
 
 [Files]
 Source: "{#DistDir}\ClarityNet\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -196,7 +196,7 @@ begin
   Note.Top := WizardForm.TasksList.Top + WizardForm.TasksList.Height + ScaleY(10);
   Note.Width := WizardForm.TasksList.Width;
   Note.WordWrap := True;
-  Note.Caption := 'For the firewall and the server, Windows asks for administrator approval after the files are copied. If it is not given, ClarityNet still installs and works.';
+  Note.Caption := 'For the firewall and 24/7 monitoring, Windows asks for administrator approval after the files are copied. If it is not given, ClarityNet still installs and works.';
 end;
 
 { After the person chose to install (an update of a running copy, too). }
@@ -226,10 +226,10 @@ begin
   if not (WizardIsTaskSelected('server') or WizardIsTaskSelected('serverask')) then
     ServerLine := ''
   else if ServerTaskExists() then
-    ServerLine := 'Server: ClarityNet now runs all the time, from every start of Windows, even before anyone signs in. ' +
+    ServerLine := '24/7 monitoring: ClarityNet now starts with Windows, even before anyone signs in. ' +
                   'Open it on this PC first to set a password. Settings > About shows the address for your phone.'
   else
-    ServerLine := 'Server: not set up, because administrator approval was not given. ClarityNet works while you are signed in.';
+    ServerLine := '24/7 monitoring: not set up, because administrator approval was not given. ClarityNet works while you are signed in.';
   Log(ServerLine);
 end;
 

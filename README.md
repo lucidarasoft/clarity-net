@@ -1,25 +1,28 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/lucidarasoft/clarity-net/main/src/claritynet/web/icon-192.png" alt="" width="72">
+  <img src="https://raw.githubusercontent.com/lucidarasoft/clarity-net/main/src/claritynet/web/icon-192.png" alt="ClarityNet icon" width="96">
 </p>
 <h1 align="center">ClarityNet</h1>
 <p align="center">
-  <b>See every device on your network, and know which one is which.</b><br>
-  A private network scanner with a live dashboard. Free, open source, no account, no cloud.
+  <b>See every device on your network, and know which one is which.</b>
 </p>
 <p align="center">
   <a href="https://github.com/lucidarasoft/clarity-net/releases/latest"><img src="https://img.shields.io/github/v/release/lucidarasoft/clarity-net?label=release" alt="Latest release"></a>
   <a href="https://pypi.org/project/claritynet/"><img src="https://img.shields.io/pypi/v/claritynet" alt="PyPI"></a>
+  <a href="https://pypi.org/project/claritynet/"><img src="https://img.shields.io/badge/python-3.8%2B-blue" alt="Python 3.8 or newer"></a>
   <a href="https://github.com/lucidarasoft/clarity-net/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
   <a href="https://github.com/lucidarasoft/clarity-net/actions/workflows/release.yml"><img src="https://github.com/lucidarasoft/clarity-net/actions/workflows/release.yml/badge.svg?branch=main" alt="Tests and release"></a>
 </p>
 <p align="center">
-  <b><a href="https://github.com/lucidarasoft/clarity-net/releases/latest">Download for Windows</a></b> ·
-  <code>pipx install claritynet</code> · <a href="#install">Docker, Linux service, Home Assistant</a>
+  ClarityNet scans your home or office network and shows every phone, computer and smart device in a live dashboard.<br>
+  It helps you name each device, and it can alert you when a new device joins.<br>
+  Free and open source. No account and no cloud: your device list stays on your own computer or server.
 </p>
-<p align="center">
-  <a href="#features">Features</a> · <a href="#integrations">Integrations</a> · <a href="#comparison">Comparison</a> ·
-  <a href="#documentation">Documentation</a> · <a href="https://lucidarasoft.com">LucidaraSoft</a>
-</p>
+<h3 align="center">
+  <a href="https://github.com/lucidarasoft/clarity-net/releases/latest">Download for Windows</a> ·
+  <a href="https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md#docker">Docker</a> ·
+  <a href="https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md#linux-service">Linux</a> ·
+  <a href="#documentation">Docs</a>
+</h3>
 <p align="center">
   <img src="https://raw.githubusercontent.com/lucidarasoft/clarity-net/main/docs/dashboard.png" alt="The ClarityNet dashboard: a radar of devices and the device list" width="72%">
   <img src="https://raw.githubusercontent.com/lucidarasoft/clarity-net/main/docs/find-it.png" alt="Find it on a phone: a tablet was found and named" width="25%">
@@ -122,14 +125,14 @@ Prometheus, the API and MQTT work in server mode (Docker, Linux service, Home As
 | | ClarityNet | [NetAlertX](https://github.com/netalertx/NetAlertX) | [WatchYourLAN](https://github.com/aceberg/WatchYourLAN) | [Fing](https://www.fing.com) |
 |---|---|---|---|---|
 | Open source | Yes, Apache-2.0 | Yes, GPL-3.0 | Yes, MIT | No |
-| Windows and macOS app | Yes | ? | ? | Yes |
+| Windows and macOS | Yes (Windows installer; macOS with Python) | ? | ? | Yes |
 | Docker / Linux server | Yes | Yes | Yes | Fing Agent |
 | Home Assistant add-on | Yes | Yes | ? | ? |
 | No account or cloud needed | Yes | Yes | Yes | Account for sync |
 | Built-in sign-in with 2FA | Yes | ? | No (uses an outside sign-in tool) | ? |
-| Alerts | 9 channels, grouped | 80+ services (Apprise) | Many services (Shoutrrr) | In the Fing app |
+| Alerts | Desktop notices and 9 services, grouped | 80+ services (Apprise) | Many services (Shoutrrr) | In the Fing app |
 | Find a device by turning its Wi-Fi off and on | Yes | ? | ? | ? |
-| Several subnets or sites at once | No (one network at a time) | Yes | Yes (several interfaces) | ? |
+| Several subnets or sites at once | No (one network at a time) | Yes (sync nodes) | Yes (several interfaces) | ? |
 | Plugins | No | Yes | ? | ? |
 | API and Prometheus metrics | Yes | Yes | Yes | ? |
 
@@ -155,6 +158,7 @@ To report a security problem privately, see [SECURITY.md](https://github.com/luc
 
 Bug reports and pull requests are welcome. Start with
 [CONTRIBUTING.md](https://github.com/lucidarasoft/clarity-net/blob/main/CONTRIBUTING.md): a few commands to run it and its tests.
+Please follow the [Code of Conduct](https://github.com/lucidarasoft/clarity-net/blob/main/CODE_OF_CONDUCT.md).
 
 ## License
 

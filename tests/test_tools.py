@@ -360,8 +360,8 @@ class HomeAssistantAddon(unittest.TestCase):
         self.assertIn('version: "0.0.0"', self.CONFIG)                               # the job's sed finds this line
 
 
-DOC_FILES = [ROOT / "README.md", ROOT / "SECURITY.md", ROOT / "CONTRIBUTING.md", ROOT / "ha-addon" / "claritynet" / "DOCS.md",
-             *sorted((ROOT / "docs").glob("*.md"))]
+DOC_FILES = [ROOT / "README.md", ROOT / "SECURITY.md", ROOT / "CONTRIBUTING.md", ROOT / "CODE_OF_CONDUCT.md",
+             ROOT / "ha-addon" / "claritynet" / "DOCS.md", *sorted((ROOT / "docs").glob("*.md"))]
 LINK = re.compile(r'\]\(([^)\s]+)\)|(?:href|src)="([^"]+)"')
 OWN = re.compile(r"https://(?:github\.com/lucidarasoft/clarity-net/blob/main/|raw\.githubusercontent\.com/lucidarasoft/clarity-net/main/)(.+)")
 FENCE = re.compile(r"```.*?```", re.S)

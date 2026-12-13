@@ -32,7 +32,7 @@ sudo claritynet --service on
 journalctl -u claritynet
 ```
 
-**A Windows PC or Mac that stays on.** Windows: in the installer, tick **Run ClarityNet as a server all the time**
+**A Windows PC or Mac that stays on.** Windows: in the installer, tick **24/7 monitoring**
 (or, in a terminal opened as administrator: `claritynet --service on`). Mac: install with `pipx install claritynet`,
 then `sudo claritynet --service on`. Then open `http://127.0.0.1:8765` on that computer.
 
