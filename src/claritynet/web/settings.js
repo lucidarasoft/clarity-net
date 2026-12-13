@@ -558,7 +558,7 @@ function serverRow() {
 const STOP_HOW = {
   docker: "Run this command on the computer that runs Docker.",
   "home-assistant": "In Home Assistant, open Settings > Add-ons > ClarityNet, then select Stop.",
-  terminal: "Press Ctrl+C in the terminal window where ClarityNet runs.",
+  terminal: "Press Ctrl+C in the terminal window that started ClarityNet.",
 };
 function serverRows() {
   const b = S.boot || {};
@@ -589,13 +589,13 @@ function svHTML() {
   const lines = off ? ["ClarityNet will no longer start when the computer starts.", "It runs only while you are signed in, like other apps. Your data is kept."]
     : ["ClarityNet starts with the computer and runs 24/7, even when no one is signed in.", "Open it from your phone or any device at home, with a password.",
        ...(win ? ["The ClarityNet icon stays in the notification area while you are signed in.",
-                  "The desktop app will close, and ClarityNet will start again in server mode. This page then opens it."] : [])];
+                  "The desktop app will close, and ClarityNet will start again in server mode. This page then opens ClarityNet in server mode."] : [])];
   let how;
   if (win) how = `<p class="sv-ask">${I.shield}Windows asks for approval.</p>${svLive(b, off)}`;
   else {
     how = `<p class="sv-sub">Run this command in Terminal on this computer:</p>${(b.command || []).map(cmdBox).join("")}`;
     if (!off && S.platform === "Linux") how += `<p class="sv-small">Before you run it, quit this app: Settings > Quit ClarityNet.</p>`
-      + `<div class="sv-backup"><p>The service keeps its own data. To keep your names, download a backup first, then restore it in the server.</p>`
+      + `<div class="sv-backup"><p>The service keeps its own data. To keep your names, download a backup first, then restore it on the server.</p>`
       + `<button class="btn sm" type="button" data-bk="download">${I.download}Download backup</button></div>`;
     else if (!off) how += `<p class="sv-small">The desktop app will close, and ClarityNet will start again in server mode.</p>`;
     how += `<div class="pw-acts sv-acts"><button class="btn sm" type="button" data-sv="done">Done</button></div>`;
@@ -624,7 +624,7 @@ function svServerHTML() {
 function svLive(b, off) {
   const what = off ? "off" : "on", moving = svMoving(b), failed = !moving && b.state === "failed";
   let note = "";
-  if (b.state === "wait") note = `<p class="sv-note" role="status">Look for the Windows prompt. It may wait in the taskbar.</p>`;
+  if (b.state === "wait") note = `<p class="sv-note" role="status">Look for the Windows prompt. It may be waiting in the taskbar.</p>`;
   else if (failed && b.why === "refused") note = `<p class="a-err" role="alert">Not turned ${what}. Windows approval was not given.</p>`;
   else if (failed && b.why === "timeout") note = `<p class="a-err" role="alert">No approval was given.</p>`;
   else if (failed) note = `<div class="a-err sv-err" role="alert"><b>Could not turn ${what} server mode.</b> ${esc(b.error || "")} `
@@ -737,7 +737,7 @@ function flashRow(what) {
    restoreCard: {name, file, preview} while that card shows (the rows stay as they are, so a choice made in the card
    stays); restoreError: why the last file was refused, under the row until the next try. */
 const BACKUP_MOST = 5 * 1024 * 1024;
-const RESTORE_HINT = {add: "Names, groups and notes fill only empty ones. History is joined.",
+const RESTORE_HINT = {add: "Names, groups and notes from the backup fill in only empty ones. The history is joined.",
                       replace: "The backup's networks and devices take the place of the ones here."};
 let restoreCard = null, restoreError = "";
 
@@ -790,7 +790,7 @@ async function previewBackup(file) {
   try {
     const answer = await api("/api/restore", "POST", {file: data, mode: "preview"});
     restoreOpen({name: file.name, file: data, preview: answer.preview});
-  } catch (err) { restoreOpen(null, err.fromScanner ? err.message : "ClarityNet doesn't answer. Check that it still runs, then try again."); }
+  } catch (err) { restoreOpen(null, err.fromScanner ? err.message : "ClarityNet doesn't answer. Check that it is still running, then try again."); }
 }
 
 async function runRestore(button) {
@@ -810,7 +810,7 @@ async function runRestore(button) {
     delete button.dataset.sure;
     button.disabled = false;
     button.textContent = "Restore";
-    $("bk-err").textContent = err.fromScanner ? err.message : "ClarityNet doesn't answer. Check that it still runs, then try again.";
+    $("bk-err").textContent = err.fromScanner ? err.message : "ClarityNet doesn't answer. Check that it is still running, then try again.";
   }
 }
 
@@ -907,7 +907,7 @@ $("settings").addEventListener("click", event => {
       return change("/api/settings", {internet: value}, value ? `Internet check on: ${label}` : "Internet check off");
     }
     if (name === "new_net") return change("/api/settings", {new_net: value}, NEW_NET_DONE[value]);
-    if (name === "notify") return change("/api/settings", {notify: !cfg().notify}, cfg().notify ? "Desktop alerts off" : "Desktop alerts on");
+    if (name === "notify") return change("/api/settings", {notify: !cfg().notify}, cfg().notify ? "Desktop notifications off" : "Desktop notifications on");
     if (name === "tray") {
       const on = cfg().tray === false;
       return change("/api/settings", {tray: on}, on ? "The icon shows the next time you sign in to Windows" : "The icon is hidden");

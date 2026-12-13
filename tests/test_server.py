@@ -690,7 +690,7 @@ class Channels(unittest.TestCase):
 
     def test_problems_name_the_field(self):
         self.assertEqual(self.client.post("/api/channels", {"action": "add", "kind": "ntfy", "topic": "no spaces"}),
-                         (400, {"error": "Type a topic: letters, numbers, - and _ only, at most 64.", "field": "topic"}))
+                         (400, {"error": "Type a topic. Use only letters, numbers, - and _, at most 64 characters.", "field": "topic"}))
         self.assertEqual(self.client.post("/api/channels", {"action": "fly"}), (400, {"error": "That alert channel could not be read."}))
         self.assertEqual(self.client.post("/api/channels", {"action": "test", "kind": "ntfy", "server": self.fake.url, "topic": "t"}),
                          (200, {"ok": True, "text": "Sent"}))                # a test before saving: what the form holds

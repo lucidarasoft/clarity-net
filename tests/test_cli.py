@@ -342,7 +342,7 @@ class StartAndStop(unittest.TestCase):
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as page:
             self.assertIn(b'"kind": "setup"', page.read())                       # its password lives in memory only
         self.assertIn("WARN  First start: open http://127.0.0.1:", out.getvalue())
-        self.assertIn("INFO  Data: made-up, in memory only. Nothing is saved.", out.getvalue())
+        self.assertIn("INFO  Data: sample devices, in memory only. Nothing is saved.", out.getvalue())
         self.assertNotIn("Data folder", out.getvalue())                         # it would name the real folder
         self.stop_with_a_signal(thread)                                         # Ctrl+C
         self.assertFalse((self.data / "auth.json").exists())
@@ -429,7 +429,7 @@ class StartAndStop(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             cli.show_setup(auth.Auth(None), server, "http://192.168.1.4:8799")
         self.assertRegex(out.getvalue(), r"WARN  First start: open http://192\.168\.1\.4:8799 and enter the setup code \S+\n"
-                                         r".*WARN  On this computer, open http://127\.0\.0\.1:8799 instead: no setup code needed there\.\n")
+                                         r".*WARN  On this computer, open http://127\.0\.0\.1:8799 instead\. No setup code is needed there\.\n")
         for listen, tls, proxied in (("192.168.1.4", None, False), ("0.0.0.0", ("c", "k"), False), ("0.0.0.0", None, True)):
             server = mock.Mock(listen=listen, tls=tls, server_address=(listen, 8799), proxied=lambda ip, p=proxied: p)
             with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -763,7 +763,7 @@ class RestoreAndService(unittest.TestCase):
         code, out = self.main("--service", "on", "--port", "9000")
         self.assertEqual((code, asked[-1]), (0, ["ClarityNet.exe", "--service", "on", "--port", "9000"]))
         self.assertIn("Windows asks for approval.", out)
-        self.assertIn("Turned off the start at sign-in: the server at boot replaces it.", out)
+        self.assertIn("Turned off the start at sign-in, because server mode replaces it.", out)
         self.assertIn("It runs as PC\\Ann (no password stored), with your data in " + str(self.data) + ".", out)
         self.assertIn('"--tray" "--data"', start.read_text(encoding="utf-8"))      # in its place: the server's icon
         cli.start_tray.assert_called_once_with()
@@ -775,7 +775,7 @@ class RestoreAndService(unittest.TestCase):
             self.assertIn(said, out)
         direct.assert_not_called()
         with mock.patch.object(cli, "boot_server", return_value=False):
-            self.assertEqual(self.main("--service", "off"), (0, "\n  ClarityNet doesn't run at boot.\n\n"))   # nothing to ask for
+            self.assertEqual(self.main("--service", "off"), (0, "\n  Server mode is not on.\n\n"))   # nothing to ask for
 
     def test_service_user_and_data(self):
         """--data with --service: that folder is read (running.json), never made or written."""

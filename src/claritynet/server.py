@@ -749,7 +749,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.body().get("on") is not False or not switch:
                 raise ValueError
             switch.turn_off_here()
-            log("INFO", f"Server mode turned off by {self.who}. ClarityNet stops now and no longer starts at boot.")
+            log("INFO", f"Server mode turned off by {self.who}. ClarityNet stops now and no longer starts with the computer.")
             threading.Timer(0.5, self.server.shutdown).start()     # after this answer is sent; cli.main saves
             return {"off": True}
         if not self.headers.get("Origin"):

@@ -3,22 +3,22 @@
    The sign-in card, on its own page (auth.js) and in place of the dashboard when a session ends (core.js signedOut).
    Loaded first in both, so it uses no dashboard helper; its names start with "auth" or "SIGN". */
 const SIGN_TIPS = {
-  keepsigned: "Stays signed in on this device for 30 days after your last visit. Untick it on a shared computer: you are then signed out after 12 hours.",
+  keepsigned: "Stays signed in on this device for 30 days after your last visit. Untick it on a shared computer. Then you are signed out after 12 hours.",
   throttle: "ClarityNet waits a little after many wrong passwords, so nobody can guess yours. If you forgot it, see Forgot password.",
   throttlecode: "ClarityNet waits a little after many wrong codes, so nobody can guess the code. The code is in the server's log.",
   throttletwo: "ClarityNet waits a little after many wrong codes, so nobody can guess them.",
-  otp: "The 6-digit code your authenticator app shows for ClarityNet. It changes every 30 seconds. Always wrong? Check the time on the server and on your phone.",
-  recoverycode: "One of the 10 codes you saved when you turned on two-step verification. Each works once. Lost them too? Run claritynet --set-password --reset-two-step on the server.",
+  otp: "The 6-digit code your authenticator app shows for ClarityNet. It changes every 30 seconds. If it is always wrong, check the time on the server and on your phone.",
+  recoverycode: "One of the 10 codes you saved when you turned on two-step verification. Each one works once. If you lost them too, run claritynet --set-password --reset-two-step on the server.",
   passphrase: "Four random words are easy to remember and hard to guess. Write them down or keep them in a password manager.",
-  unencrypted: "Fine on your home Wi-Fi. For more safety, use HTTPS or Tailscale. See the server guide.",
+  unencrypted: "This is fine on your home Wi-Fi. For more safety, use HTTPS or a VPN like Tailscale. See the server guide.",
 };
 /* The path before every address the page asks for: Home Assistant's panel puts its own in front (server.page_for). */
 const BASE = /*BASE*/"";
 const AUTH_SHORT = 15, AUTH_LONG = 128;                       // the password rules' lengths (auth.py)
 const authChars = text => [...text.normalize("NFKC")].length;  // each character once, as the server counts
 /* How to set a new password on the server itself, for "Forgot password?". */
-const AUTH_FORGOT = "Run this on the server: <code>claritynet --set-password</code><br>Docker: <code>docker exec -it claritynet claritynet --set-password</code>"
-  + "<br>Linux service: <code>sudo claritynet --set-password</code><br>Every device is then signed out.";
+const AUTH_FORGOT = "Run this on the server: <code>claritynet --set-password</code><br>In Docker: <code>docker exec -it claritynet claritynet --set-password</code>"
+  + "<br>For the Linux service: <code>sudo claritynet --set-password</code><br>Every device is then signed out.";
 const AUTH_STAR = `<svg class="star" viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0,-11 L2.6,-2.6 L11,0 L2.6,2.6 L0,11 L-2.6,2.6 L-11,0 L-2.6,-2.6 Z"/><circle r="2"/></svg>`;
 const authInfo = key => `<button class="info" type="button" data-tip="${key}" aria-label="More information" aria-expanded="false">i</button>`;
 
@@ -139,7 +139,7 @@ async function authPost(path, data) {
     const wait = res.status === 429 ? Number(res.headers.get("Retry-After")) || Number(body.wait) || 0 : 0;
     return res.ok ? {ok: true, body} : {error: body.error || "That didn't work. Try again.", field: body.field || "", status: res.status, wait};
   } catch (err) {
-    return {error: "ClarityNet doesn't answer. Check that it still runs, then try again.", field: ""};
+    return {error: "ClarityNet doesn't answer. Check that it is still running, then try again.", field: ""};
   }
 }
 

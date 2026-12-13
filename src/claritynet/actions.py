@@ -196,10 +196,10 @@ def set_startup(on, port=DEFAULT_PORT):
     before = ""
     if SYSTEM in ADMIN and boot_server() and not server_turned_off():
         if not as_admin():
-            raise ScanError("ClarityNet starts at boot as a server. To start it at sign-in instead, first turn server mode "
-                            "off: claritynet --service off" + (" (Windows asks for approval)." if SYSTEM == "Windows" else " with sudo."))
+            raise ScanError("ClarityNet is in server mode, so it starts with the computer. To start it at sign-in instead, "
+                            "first turn server mode off with: claritynet --service off" + (" (Windows asks for approval)." if SYSTEM == "Windows" else " with sudo."))
         set_service(False)
-        before = "Removed the server at boot (it is one or the other). "
+        before = "Turned off server mode (ClarityNet uses server mode or the start at sign-in, not both). "
     cmd = launch_command(port)
     if SYSTEM == "Windows":
         text = batch_start(cmd)
@@ -352,9 +352,9 @@ def set_service(on, port=DEFAULT_PORT, user=None, stop=None):
         os.chmod(SERVICE_FILE.with_name(name), 0o644)
     for step in (("daemon-reload",), ("enable", "claritynet"), ("enable", "--now", *UPDATE_UNITS[1:]), ("restart", "claritynet")):
         systemctl(*step)
-    return ["ClarityNet runs as a service now. It starts at every boot.", f"Dashboard: {dashboard_address(port)}",
+    return ["ClarityNet runs as a service now. It starts each time the computer starts.", f"Dashboard: {dashboard_address(port)}",
             "See the setup code with: journalctl -u claritynet",
-            "With Automatic updates on (Settings, About), it updates itself at night."]
+            "With Automatic updates on (Settings > About and updates), it updates itself at night."]
 
 
 def service_status():
@@ -448,7 +448,7 @@ def set_task(on, port, user=None, stop=None):
     folders and leaves their sign-in start to them (cli.service_elevated, or the desktop app as it quits)."""
     if not on:
         if not boot_server():
-            return ["ClarityNet doesn't run at boot."]
+            return ["Server mode is not on."]
         if stop:
             stop()                                # a server that runs saves its data first
         run(["schtasks", "/end", "/tn", TASK], timeout=60)       # not running: fine
@@ -456,7 +456,7 @@ def set_task(on, port, user=None, stop=None):
         server_off_file().unlink(missing_ok=True)
         if user is None:
             set_tray(False)                       # the icon at sign-in was for that server
-        return ["Removed the ClarityNet server at boot.", f"Your data is kept in {cache_dir()}."]
+        return ["Server mode is off.", f"Your data is kept in {cache_dir()}."]
     own = user is None
     cmd, user = boot_command(cache_dir(), port), user or windows_user()
     if has_control(cmd) or has_control([user]):
@@ -479,7 +479,7 @@ def set_task(on, port, user=None, stop=None):
 
 def task_on(user, port):
     """What --service on says on Windows once the server at boot runs."""
-    return ["ClarityNet runs as a server now. It starts at every boot, before anyone signs in.",
+    return ["ClarityNet runs in server mode now. It starts each time the computer starts, before anyone signs in.",
             f"It runs as {user} (no password stored), with your data in {cache_dir()}.", *after_on(port)]
 
 
@@ -525,9 +525,9 @@ def set_daemon(on, port, stop=None):
     run(["launchctl", "bootout", f"system/{DAEMON_LABEL}"], timeout=60)   # stops a running one cleanly (SIGTERM); none: fine
     if not on:
         if not DAEMON.is_file():
-            return ["ClarityNet doesn't run at boot."]
+            return ["Server mode is not on."]
         DAEMON.unlink()
-        return ["Removed the ClarityNet server at boot.", f"Your data is kept in {data}."]
+        return ["Server mode is off.", f"Your data is kept in {data}."]
     with DAEMON.open("w", encoding="utf-8", newline="") as file:
         file.write(daemon_plist(boot_command(data, port), user, home))
     os.chmod(DAEMON, 0o644)
@@ -538,7 +538,7 @@ def set_daemon(on, port, stop=None):
         DAEMON.unlink()
         raise ScanError("macOS didn't start it (launchctl bootstrap). Nothing changed.")
     agent = home / "Library" / "LaunchAgents" / "com.lucidarasoft.claritynet.plist"    # startup_file() of that user
-    return [*sign_in_start_off(agent), "ClarityNet runs as a server now. It starts at every boot, before anyone signs in.",
+    return [*sign_in_start_off(agent), "ClarityNet runs in server mode now. It starts each time the computer starts, before anyone signs in.",
             f"It runs as {user}, with your data in {data}.", *after_on(port)]
 
 
@@ -547,12 +547,12 @@ def sign_in_start_off(entry):
     if not entry.exists():
         return []
     entry.unlink()
-    return ["Turned off the start at sign-in: the server at boot replaces it."]
+    return ["Turned off the start at sign-in, because server mode replaces it."]
 
 
 def after_on(port):
     return [f"Dashboard: {dashboard_address(port)}",
-            f"When you open it for the first time, open http://127.0.0.1:{port} on this computer and create a password. "
+            f"The first time, open http://127.0.0.1:{port} on this computer and create a password. "
             "No setup code is needed there."]
 
 
@@ -640,12 +640,12 @@ def boot_status():
         start = f"Start it: sudo launchctl kickstart system/{DAEMON_LABEL}"
         add = "Add it with: sudo claritynet --service on"
     if code != 0:
-        return [f"ClarityNet doesn't run at boot. {add}"], False
+        return [f"Server mode is not on. {add}"], False
     if server_turned_off():
-        return ["Server mode was turned off in Settings, so ClarityNet doesn't run at boot. Turn it on again with: "
+        return ["Server mode was turned off in Settings. Turn it on again with: "
                 "claritynet --service on (Windows asks for approval)"], False
     running = knock("127.0.0.1", port, timeout=1.0)[0] == "open"
-    lines = [f"ClarityNet server at boot: {'running' if running else 'not running'}", f"Port: {port}"]
+    lines = [f"ClarityNet server mode: {'running' if running else 'not running'}", f"Port: {port}"]
     if running:
         return [*lines, f"Dashboard: {dashboard_address(port)}"], True
     return [*lines, start], False

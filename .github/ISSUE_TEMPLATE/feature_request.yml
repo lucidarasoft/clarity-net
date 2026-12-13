@@ -21,4 +21,4 @@ body:
   - type: textarea
     id: other
     attributes:
-      label: Other ways you tried
+      label: What else have you tried?

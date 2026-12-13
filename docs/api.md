@@ -2,22 +2,22 @@
 # API and integrations
 
 Home Assistant, Prometheus, Grafana or your own scripts can read ClarityNet in server mode (`--server`) with an
-**access token**, without your password. The `/api/v1` responses below keep their field names: new fields may come, none goes
-away or changes meaning within version 1.
+**access token**, without your password. The `/api/v1` responses below keep their field names. New fields may be added, but within
+version 1 no field is removed or changes its meaning.
 
 ## Make a token
 
 1. Open Settings (the gear) > Integrations > API access tokens > **New token**.
-2. Give it a name (for example `Home Assistant`), choose what it can do and when it ends:
-   - **Read only** (usual): it can read devices and events.
+2. Give it a name (for example `Home Assistant`), and choose what it can do and when it ends:
+   - **Read only** (the usual choice): it can read devices and events.
    - **Read and change**: it can also use the dashboard's own change requests (scan now, rename a device, settings).
    - Ends after 30 days, 90 days, 1 year, or never.
-   - Type your password: a new token gives access, so ClarityNet asks for it again.
-3. Copy the token now (it starts with `cn_`). It is shown only once; ClarityNet keeps only a hash of it
-   (SHA-256), so nobody can read it back. Lost it? Remove it and make a new one.
+   - Type your password. A new token gives access to your data, so ClarityNet asks for your password again.
+3. Copy the token now (it starts with `cn_`). It is shown only once. ClarityNet keeps only a hash of it
+   (SHA-256), so nobody can read it back. If you lose it, remove it and make a new one.
 
-Send it in every request as `Authorization: Bearer cn_...`. Settings shows each token's last use; **Remove** stops
-that app or script at once. A token can never change the password, see sign-ins or make tokens.
+Send it in every request as `Authorization: Bearer cn_...`. Settings shows when each token was last used. **Remove** stops
+that app or script at once. A token can never change the password, see sign-ins or make other tokens.
 
 ## Read devices
 
@@ -40,13 +40,13 @@ curl -H "Authorization: Bearer cn_..." http://192.168.1.20:8765/api/v1/devices
 | `kind` | `router`, `computer`, `phone`, `tv`, `speaker`, `printer`, `console`, `plug` or `unknown` |
 | `ip`, `mac` | Its address now, and its hardware address (`""` when unknown) |
 | `maker` | Who made it (`""` when unknown) |
-| `online` | Seen in the last scan |
+| `online` | `true` when it was seen in the last scan |
 | `last_seen` | When it was last seen (seconds since 1970, UTC), or `null` |
-| `known` | You marked it as known (this server and the router always are) |
-| `watched` | **Alert when it joins or leaves** is on |
+| `known` | `true` when you marked it as known (this server and the router are always known) |
+| `watched` | `true` when **Alert when it joins or leaves** is on |
 | `important` | Minutes it may be offline before an alert (5, 15 or 60), or `0` when it is not important |
 
-The list is the network ClarityNet scans now, devices that left included (`"online": false`).
+The list shows the network that ClarityNet scans now. It also has the devices that left (`"online": false`).
 
 ## Read events
 
@@ -60,23 +60,26 @@ curl -H "Authorization: Bearer cn_..." "http://192.168.1.20:8765/api/v1/events?s
 ]}
 ```
 
-Devices that joined (`joined`), came back (`back`) or left (`left`), and important devices offline (`offline`) or back
-(`online`), after `since` (seconds since 1970), oldest first. Events about the network itself have `"key": ""` and
-`"name": ""`: the internet check stopped or started answering (`internet_down`, `internet_back`), scans keep failing or
-work again (`scans_failing`, `scans_ok`).
-`since` is needed. To ask only for new ones, send the `time` of the last event you got.
+The list has events after `since` (seconds since 1970), oldest first:
+
+- devices that joined (`joined`), came back (`back`) or left (`left`)
+- important devices that went offline (`offline`) or came back (`online`)
+- events about the network itself, with `"key": ""` and `"name": ""`: the internet check stopped or started
+  answering (`internet_down`, `internet_back`), or scans keep failing or work again (`scans_failing`, `scans_ok`)
+
+`since` is required. To get only new events, send the `time` of the last event you got.
 
 ## Status codes
 
 | Status | When |
 |---|---|
 | 200 | It worked |
-| 400 | Something in the request is wrong (for example no `since`); `{"error": "..."}` says what |
+| 400 | Something in the request is wrong (for example no `since`). `{"error": "..."}` says what is wrong |
 | 401 | No token, a wrong one, or one that was removed or ended |
-| 403 | The token can't do that (a read-only token asked for a change, or any token asked for the owner's settings) |
-| 429 | Too many wrong tokens from this address: wait the seconds in `Retry-After` |
+| 403 | The token cannot do that (a read-only token asked for a change, or any token asked for the owner's settings) |
+| 429 | Too many wrong tokens from this address. Wait for the number of seconds in `Retry-After` |
 
-Wrong tokens count like wrong passwords, from that address only. Only devices on your home network get an answer
+Wrong tokens count the same as wrong passwords, for that address only. Only devices on your home network get an answer
 (see `--allow-from` in the [server guide](server.md)). With HTTPS on, use `https://`.
 
 ## Prometheus metrics
@@ -84,8 +87,9 @@ Wrong tokens count like wrong passwords, from that address only. Only devices on
 `GET /metrics` gives device counts, device status and response times in the Prometheus text format, ready for
 Grafana. It is off until you turn it on:
 
-1. Settings > **Integrations** > turn on **Prometheus metrics**. The scrape address shows under it, with Copy.
-2. Press **Make a token**, type your password, and copy it (a read-only token named `Prometheus`, valid for 1 year; any token works).
+1. Open Settings > **Integrations** and turn on **Prometheus metrics**. The scrape address shows under it, with a Copy button.
+2. Press **Make a token**, type your password, and copy the token. This makes a read-only token named `Prometheus` that
+   is valid for 1 year. Any other token also works.
 3. Add a scrape job to `prometheus.yml`:
 
 ```yaml
@@ -99,7 +103,7 @@ scrape_configs:
     # scheme: https                  # with HTTPS on
 ```
 
-With metrics off, `/metrics` answers 404; without a token (or with a wrong one) 401. A session cookie is not enough.
+When metrics are off, `/metrics` answers 404. Without a token, or with a wrong one, it answers 401. A session cookie is not enough.
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
@@ -111,20 +115,24 @@ With metrics off, `/metrics` answers 404; without a token (or with a wrong one) 
 | `claritynet_last_scan_timestamp_seconds` | gauge | | When the last scan ended (seconds since 1970) |
 | `claritynet_scans_failed_total` | counter | | Scans that failed since ClarityNet started |
 | `claritynet_alerts_sent_total` | counter | `channel` (`ntfy`, `telegram`, ...), `result` (`sent`, `failed`) | Alerts handed to alert channels since ClarityNet started |
-| `claritynet_build_info` | gauge | `version`, `build` | Always 1; the version that runs |
+| `claritynet_build_info` | gauge | `version`, `build` | Always 1. The labels show the version that is running |
 
-Only devices you named, marked as known, watch or chose as important get their own `claritynet_device_*` series
-(this server and the router are always known), so visitors never fill Prometheus. Renaming a device starts a new
-series under the new name; `key` stays the same.
+Only devices that you named, marked as known, watch or chose as important get their own `claritynet_device_*` series
+(this server and the router are always known). So visitors never fill Prometheus. Renaming a device starts a new
+series under the new name, but `key` stays the same.
 
-**Grafana panels to start with:** a time series of `claritynet_devices{state="online"}`; a state timeline of
-`claritynet_device_up` (legend `{{name}}`); `claritynet_internet_answer_ms` as a line; and a stat panel with
-`time() - claritynet_last_scan_timestamp_seconds` (seconds since the last scan, red above 900).
+**Grafana panels to start with:**
+
+- a time series of `claritynet_devices{state="online"}`
+- a state timeline of `claritynet_device_up` (legend `{{name}}`)
+- `claritynet_internet_answer_ms` as a line
+- a stat panel with `time() - claritynet_last_scan_timestamp_seconds` (seconds since the last scan, red above 900)
 
 ## Home Assistant example
 
-For home or away of each phone, the easier way is **Settings > Integrations > Home Assistant (MQTT)**: watched devices
-show up as device trackers automatically ([server guide](server.md#home-assistant)). The API suits your own sensors.
+To see whether each phone is home or away, the easier way is **Settings > Integrations > Home Assistant (MQTT)**.
+Watched devices then show up as device trackers automatically ([server guide](server.md#home-assistant)). Use the API
+for your own sensors.
 
 A sensor with the number of devices online, in `configuration.yaml`:
 
@@ -155,7 +163,7 @@ print(sum(device["online"] for device in devices), "devices online")
 
 A webhook channel with a **Secret** (Settings > Alerts) signs each alert. The header
 `X-ClarityNet-Signature: sha256=<hex>` holds the HMAC-SHA256 of the raw body bytes, made with the secret as the key.
-Make the same HMAC on your side and compare, in constant time, before you trust the alert:
+Make the same HMAC on your side and compare the two in constant time before you trust the alert:
 
 ```python
 import hashlib, hmac
@@ -165,5 +173,5 @@ def from_claritynet(body: bytes, header: str, secret: str) -> bool:
     return hmac.compare_digest(good, header or "")
 ```
 
-Use the body exactly as it arrived, before any JSON parsing. The format of the body is in
+Use the body exactly as it arrived, before any JSON parsing. The body format is described in
 [Alerts > Webhook format](alerts.md#webhook-format).

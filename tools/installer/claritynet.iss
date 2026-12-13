@@ -61,7 +61,7 @@ CloseApplications=no
 ChangesEnvironment=yes
 
 [Messages]
-WelcomeLabel2=This installs ClarityNet {#AppVersion}.%n%nYou can see every device on your network, and know which one is which.%n%nPrivate: no account and no cloud. Your device list is stored only on this computer.
+WelcomeLabel2=This installs ClarityNet {#AppVersion}.%n%nYou can see every device on your network, and know which one is which.%n%nIt is private: it needs no account and no cloud, and your device list is stored only on this computer.
 
 [Tasks]
 ; One line each at the default wizard width (about 70 characters fit; these are at most 62). The "ask" variants
@@ -248,7 +248,7 @@ begin
   Note.Top := WizardForm.TasksList.Top + WizardForm.TasksList.Height + ScaleY(10);
   Note.Width := WizardForm.TasksList.Width;
   Note.WordWrap := True;
-  Note.Caption := 'Server mode runs ClarityNet 24/7, even when no one is signed in. Open it from any device at home, or through a VPN, with a password. For this and the firewall, Windows asks for administrator approval after the files are copied. Without it, ClarityNet still installs and works.';
+  Note.Caption := 'Server mode runs ClarityNet 24/7, even when no one is signed in. Open it from any device at home, or through a VPN, with a password. For server mode and the firewall, Windows asks for administrator approval after the files are copied. If you say no, it still installs and works.';
 end;
 
 { After the person chose to install (an update of a running copy, too). }
@@ -271,7 +271,7 @@ begin
   else if WizardIsTaskSelected('firewall') or WizardIsTaskSelected('firewallask') then
     FirewallLine := 'Windows Firewall: not set up, because administrator approval was not given. ClarityNet works, but it may see fewer device names.'
   else
-    FirewallLine := 'Windows Firewall: not set up (not chosen). ClarityNet works, but it may see fewer device names.';
+    FirewallLine := 'Windows Firewall: not set up, because it was not chosen. ClarityNet works, but it may see fewer device names.';
   Log(FirewallLine);
   { A silent update never sets it up again: the task already starts this same ClarityNet.exe. }
   if (WizardIsTaskSelected('server') or WizardIsTaskSelected('serverask')) and not WizardSilent() then
@@ -292,7 +292,7 @@ begin
   if CurPageID <> wpFinished then
     exit;
   if ServerLine = '' then
-    ServerLine := 'ClarityNet also has an icon in the taskbar: click it to open the dashboard.';
+    ServerLine := 'ClarityNet also has an icon in the notification area, next to the clock. Click it to open the dashboard.';
   WizardForm.FinishedLabel.Caption := TrimRight(WizardForm.FinishedLabel.Caption) + #13#10#13#10 +
     'Installed in: ' + ExpandConstant('{app}') + #13#10#13#10 + FirewallLine + #13#10#13#10 + ServerLine;
   WizardForm.FinishedLabel.AdjustHeight();

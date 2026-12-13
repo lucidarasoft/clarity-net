@@ -300,7 +300,7 @@ async function saveMqtt(form) {
   S = answer;
   leaveForm();
   render(true);
-  toast(was ? "Saved" : "Home Assistant (MQTT) on. Watched devices show up there", I.check);
+  toast(was ? "Saved" : "Home Assistant (MQTT) is on. Watched devices show up there", I.check);
   loadActivity();
 }
 
@@ -316,7 +316,7 @@ async function mqttAction(button) {
   S = answer;
   leaveForm();
   render(true);
-  toast("Home Assistant (MQTT) off. Its entities are removed", I.check);
+  toast("Home Assistant (MQTT) is off. Its entities are removed", I.check);
   loadActivity();
 }
 
@@ -539,12 +539,12 @@ function homeAddress() {
 /* Family view: off, one card to turn it on; on, the password (a page), the address to share, and the family devices
    signed in, each with Sign out. */
 function familyPage() {
-  if (!S.family) return [group("off", "", emptyCard("Family view is off", "Let others at home look, not change.",
+  if (!S.family) return [group("off", "", emptyCard("Family view is off", "Let others at home look, but not change anything.",
     '<button class="btn sm solid" type="button" data-fam="on" data-opens="family/password">Turn on</button>'), "family")];
   const url = homeAddress(), fam = (sessionRows || []).filter(r => r.role === "viewer");
   return [
-    group("fam", "", setRow("Family view", "family", '<button class="btn sm" type="button" data-fam="off">Turn off</button>', "On. They can look, not change")
-      + goRow('data-fam="change"', "family/password", "Family password", "A new one signs your family out")
+    group("fam", "", setRow("Family view", "family", '<button class="btn sm" type="button" data-fam="off">Turn off</button>', "On. They can look, but not change anything")
+      + goRow('data-fam="change"', "family/password", "Family password", "A new password signs your family out")
       + setRow("Address for family", "familyshare", `<button class="copy" type="button" data-copy="${esc(url)}" data-said="the address" aria-label="Copy the address" title="Copy">${I.copy}</button>`,
                `<span class="fv-url">${esc(url)}</span>`)),
     group("devs", "Family devices", !sessionRows ? looking : fam.length ? `<ul class="ss-list">${fam.map(sessionRow).join("")}</ul>` : '<p class="sg-wait">Nobody signed in yet</p>'),
@@ -557,7 +557,7 @@ function familyFormHTML() {
     ${authPassword("fv-pass", "Family password", "new-password", true)}
     ${authPassword("fv-again", "Family password again", "new-password")}
     <div class="a-suggest"><button class="a-link" type="button" data-fam="suggest">Suggest a passphrase</button>${info("passphrase")}</div>
-    <p class="a-note" id="fv-written" hidden aria-live="polite">You can copy it to share on the next step.</p>
+    <p class="a-note" id="fv-written" hidden aria-live="polite">You can copy it on the next step, to share it.</p>
     ${againHTML("fv-cur")}
     <div class="pw-acts"><button class="btn sm" type="button" data-fam="cancel">Cancel</button><button class="btn sm solid fv-go" type="submit">${famForm === "on" ? "Turn on" : "Save password"}</button></div>
   </form>`;
@@ -591,7 +591,7 @@ async function familyAction(button) {
     try {
       S = await api("/api/viewer", "POST", {off: true});
       render(true);
-      toast("Family view off. Family devices are signed out", I.check, 3600);
+      toast("Family view is off. Family devices are signed out", I.check, 3600);
       loadSessions();
       const on = shownLayer.querySelector('[data-fam="on"]');
       if (on) on.focus({preventScroll: true});

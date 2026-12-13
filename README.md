@@ -12,7 +12,7 @@
 <p align="center">
   ClarityNet scans your home or office network and shows every phone, computer and smart device in a live dashboard.<br>
   It helps you name each device, and it can alert you when a new device joins.<br>
-  Free and open source. No account and no cloud. Your device list is stored only on your computer or server.
+  It is free and open source, and it needs no account and no cloud. Your device list is stored only on your computer or server.
 </p>
 <h3 align="center">
   <a href="#windows">Windows</a> ·
@@ -24,7 +24,7 @@
 </h3>
 <p align="center">
   <img src="https://raw.githubusercontent.com/lucidarasoft/clarity-net/main/docs/dashboard.png" alt="The ClarityNet dashboard: a radar of devices and the device list" width="72%">
-  <img src="https://raw.githubusercontent.com/lucidarasoft/clarity-net/main/docs/find-it.png" alt="Find it on a phone: a tablet was found and named" width="25%">
+  <img src="https://raw.githubusercontent.com/lucidarasoft/clarity-net/main/docs/find-it.png" alt="Find a device on a phone: a tablet was found and named" width="25%">
 </p>
 
 ## Install
@@ -33,26 +33,26 @@
 
 Download `ClarityNet-Setup-<version>.exe` from the
 **[latest release](https://github.com/lucidarasoft/clarity-net/releases/latest)** and run it. No administrator rights
-needed. For 24/7 monitoring, tick **Server mode** in the installer, or later use Settings > General > **Server mode**.
-It then runs from every boot, and you open it from other devices.
+needed. For 24/7 monitoring, tick **Server mode** in the installer, or turn it on later in Settings > General > **Server mode**.
+ClarityNet then starts each time the computer starts, and you can open it from other devices.
 
 ### macOS
 
-There is no Mac app: install it with Python 3.8 or newer and [pipx](https://pipx.pypa.io) (`brew install pipx`), or
-with `pip install claritynet`.
+There is no Mac app. Install ClarityNet with Python 3.8 or newer and [pipx](https://pipx.pypa.io) (`brew install pipx`),
+or with `pip install claritynet`.
 
 ```
 pipx install claritynet
 claritynet
 ```
 
-`claritynet --startup on` starts it when you sign in. `sudo claritynet --service on` runs it in server mode, 24/7
-from every boot, before anyone signs in.
+`claritynet --startup on` starts it when you sign in. `sudo claritynet --service on` runs it in server mode: it then
+starts each time the Mac starts, before anyone signs in.
 
 ### Linux
 
-On a Linux desktop, the same as macOS: `pipx install claritynet`, then `claritynet`. For server mode, 24/7 from every
-boot (a systemd service):
+On a Linux desktop, install it the same way as on macOS: `pipx install claritynet`, then `claritynet`. Server mode is a
+systemd service that starts each time the computer starts:
 
 ```
 sudo pipx install --global claritynet
@@ -64,7 +64,7 @@ The log shows the address and a one-time setup code. Open the address on any dev
 
 ### Docker
 
-24/7 on a Raspberry Pi, NAS or Linux server:
+Run ClarityNet Run ClarityNet 24/7 on a Raspberry Pi, NAS or Linux server:
 
 ```
 docker run -d --name claritynet --network host --restart unless-stopped \
@@ -83,25 +83,25 @@ A browser on the server itself needs no code: open `http://127.0.0.1:8765` there
 Settings > Add-ons > Add-on store > menu (three dots) > Repositories, add
 `https://github.com/lucidarasoft/clarity-net#home-assistant`, then install **ClarityNet**.
 
-More ways to install (single file, `pip`, NAS): the
+For more ways to install (single file, `pip`, NAS), see the
 [install guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/guide.md#install) and the
 [server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md).
-To try a demo with sample devices: `claritynet --demo`. Only scan networks you own or have permission to scan.
+To try a demo with sample devices, run `claritynet --demo`. Only scan networks you own or have permission to scan.
 
 ### Desktop app or Server mode (24/7 monitoring)
 
-ClarityNet has two modes: the desktop app and server mode. You can change later.
+ClarityNet has two modes: the desktop app and server mode. You can change the mode later.
 
 | | Desktop app | Server mode |
 |---|---|---|
-| Runs | While you are signed in (tray icon on Windows) | All day, from every boot, before anyone signs in |
+| Runs | While you are signed in (tray icon on Windows) | All the time: it starts when the computer starts, before anyone signs in |
 | Open the dashboard | On this computer | On any device at home (phone, tablet, computer), or from anywhere through a VPN |
-| Sign-in | Not needed: only this computer can open it | Owner password, two-step verification (2FA), read-only family view |
-| Alerts | Desktop notices and phone alerts | Phone alerts |
+| Sign-in | Not needed, because only this computer can open it | Owner password, two-step verification (2FA), read-only family view |
+| Alerts | Desktop notifications and phone alerts | Phone alerts |
 | Integrations | Webhooks | Prometheus and Grafana, REST API, Home Assistant (MQTT), webhooks |
 | Turn it on | The Windows installer, or `claritynet` | Settings > General > **Server mode**, the installer's **Server mode** box, `claritynet --service on`, Docker or the Home Assistant add-on |
 
-In the desktop app: Settings > General > Server mode. Guide: [server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md).
+For more, see the [server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md).
 
 ## Features
 
@@ -113,7 +113,7 @@ In the desktop app: Settings > General > Server mode. Guide: [server guide](http
 
 ### Device identification
 - Device names from DHCP, mDNS, NetBIOS and UPnP, and the device maker
-- **Find it:** turn a device's Wi-Fi off and on, and ClarityNet shows which one it is
+- **Find a device:** turn a device's Wi-Fi off and on, and ClarityNet shows which one it is
 - **Who's this?** cards help you name new devices one by one
 - Service detection (web page, file sharing, printing), only on networks you trust
 
@@ -124,7 +124,7 @@ In the desktop app: Settings > General > Server mode. Guide: [server guide](http
 - Mark a new device as known from the alert (**It's mine** button in ntfy)
 
 ### Server mode (24/7 monitoring)
-- Docker (amd64, arm64, 32-bit ARM), Linux service, Windows or Mac service, Home Assistant add-on
+- Docker (amd64, arm64, 32-bit ARM), Linux service, Windows or macOS service, Home Assistant add-on
 - Open the dashboard from any device at home, or from anywhere through a VPN (Tailscale, WireGuard), with a password
 - Add it to your phone's home screen
 - Uptime and offline alerts for important devices, such as a NAS, camera or printer
@@ -132,7 +132,8 @@ In the desktop app: Settings > General > Server mode. Guide: [server guide](http
 ### Security and privacy
 - Owner password, two-step verification (2FA), and a read-only family password
 - No account, no cloud, no tracking. The dashboard and saved reports work offline
-- Signed automatic updates that keep your names and history; backup and restore
+- Signed automatic updates that keep your names and history
+- Backup and restore
 
 ## Integrations
 
@@ -145,8 +146,8 @@ In the desktop app: Settings > General > Server mode. Guide: [server guide](http
 | **Notifications** | ntfy, Pushover, Gotify, Telegram, Discord, Slack, Microsoft Teams and email |
 | **Health check** | `/healthz` for Uptime Kuma, Docker and other monitors |
 
-Prometheus, the API and MQTT work in server mode ([Server mode](#desktop-app-or-server-mode-247-monitoring)). Set them up in
-Settings > **Integrations**. Guide:
+Prometheus, the API and MQTT work only in [server mode](#desktop-app-or-server-mode-247-monitoring). Set them up in
+Settings > **Integrations**. See
 [API and integrations](https://github.com/lucidarasoft/clarity-net/blob/main/docs/api.md).
 
 ## Screenshots
@@ -166,15 +167,15 @@ Settings > **Integrations**. Guide:
 | Home Assistant add-on | Yes | Yes | ? | ? |
 | No account or cloud needed | Yes | Yes | Yes | Account for sync |
 | Built-in sign-in with 2FA | Yes | ? | No (uses an outside sign-in tool) | ? |
-| Alerts | Desktop notices and 9 services, grouped | 80+ services (Apprise) | Many services (Shoutrrr) | In the Fing app |
+| Alerts | Desktop notifications and 9 services, grouped | 80+ services (Apprise) | Many services (Shoutrrr) | In the Fing app |
 | Find a device by turning its Wi-Fi off and on | Yes | ? | ? | ? |
 | Several subnets or sites at once | No (one network at a time) | Yes (sync nodes) | Yes (several interfaces) | ? |
 | API and Prometheus metrics | Yes | Yes | Yes | ? |
 | Plugins | No | Yes | ? | ? |
 
-From each project's own README or website. "?" means we could not confirm it, not that
+This table comes from each project's own README or website. "?" means we could not confirm it, not that
 it is missing. Fing is known for its device recognition, and NetAlertX for its many plugins and support for several
-sites. ClarityNet aims to be the easiest to install on any computer, with few but useful alerts.
+sites. ClarityNet aims to be easy to install on any computer, and to send few but useful alerts.
 
 ## Documentation
 
@@ -186,14 +187,14 @@ sites. ClarityNet aims to be the easiest to install on any computer, with few bu
 
 ## Privacy and security
 
-Your device list is stored only on your computer or server. ClarityNet checks GitHub once a day for a signed update (no names,
-no ID; `--no-update-check` stops it), and sends alerts only to the channels you add.
+Your device list is stored only on your computer or server. ClarityNet checks GitHub once a day for a signed update.
+This check sends no device names and no ID, and `--no-update-check` turns it off. Alerts go only to the channels you add.
 To report a security problem privately, see [SECURITY.md](https://github.com/lucidarasoft/clarity-net/blob/main/SECURITY.md).
 
 ## Contributing
 
 Bug reports and pull requests are welcome. Start with
-[CONTRIBUTING.md](https://github.com/lucidarasoft/clarity-net/blob/main/CONTRIBUTING.md): a few commands to run it and its tests.
+[CONTRIBUTING.md](https://github.com/lucidarasoft/clarity-net/blob/main/CONTRIBUTING.md). It shows how to run ClarityNet and its tests.
 Please follow the [Code of Conduct](https://github.com/lucidarasoft/clarity-net/blob/main/CODE_OF_CONDUCT.md).
 
 ## License

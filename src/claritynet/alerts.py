@@ -978,7 +978,7 @@ class Alerts:
     def _clean_ntfy(self, config, secret, typed):
         topic = self._text(typed, "topic")
         if not TOPIC.fullmatch(topic):
-            raise Invalid("Type a topic: letters, numbers, - and _ only, at most 64.", "topic")
+            raise Invalid("Type a topic. Use only letters, numbers, - and _, at most 64 characters.", "topic")
         config.update(server=web_address(typed("server", NTFY) or NTFY, "server"), topic=topic)
         if secret.get("token") and not TOKEN.fullmatch(secret["token"]):
             raise Invalid("That token has letters ntfy doesn't use. Copy it again.", "token")

@@ -885,7 +885,7 @@ class Auth:
             if strict:
                 raise AuthError(f"Can't read the password file {self.path}. "
                                 "Run claritynet --set-password to set the password again.") from None
-            log("WARN", f"Can't read {self.path}; the password from before is still used.")
+            log("WARN", f"Can't read {self.path}. The password from before is still used.")
             return
         if self.stored and stored != self.stored:  # --set-password: the owner gets in at once, whatever the waits
             self.throttle.clear()

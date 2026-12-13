@@ -15,8 +15,8 @@ Only the maintainers can read your report.
 
 ## Supported versions
 
-Only the newest release. ClarityNet updates itself (or shows the command, for Docker and some installs), so
-please update first and check that the problem is still there.
+Only the newest release is supported. ClarityNet updates itself (for Docker and some installs, it shows the command to
+update). Please update first and check that the problem is still there.
 
 ## In scope
 
@@ -32,4 +32,4 @@ opened from the open internet (the [server guide](docs/server.md#remote-access) 
 
 ## More
 
-What ClarityNet does to keep you safe, and the check against OWASP ASVS: [docs/security.md](docs/security.md).
+To read how ClarityNet protects your data, and its check against OWASP ASVS, see [docs/security.md](docs/security.md).

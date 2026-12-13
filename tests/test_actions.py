@@ -135,7 +135,7 @@ class SignInStart(unittest.TestCase):
                 with mock.patch.object(actions, "as_admin", return_value=True):
                     said = actions.set_startup(True)
                 service.assert_called_once_with(False)
-                self.assertTrue(said.startswith("Removed the server at boot (it is one or the other). Added "), said)
+                self.assertTrue(said.startswith("Turned off server mode (ClarityNet uses server mode or the start at sign-in, not both). Added "), said)
                 actions.set_startup(False)
 
     def test_turning_off_twice_is_fine(self):
@@ -412,35 +412,35 @@ class WindowsTask(unittest.TestCase):
                          subprocess.list2cmdline(["--server", "--data", str(support.SANDBOX / "data"), "--port", "9000"]))
         self.assertNotIn("Password", self.xml)
         self.assertFalse(actions.startup_enabled())
-        self.assertEqual(lines[0], "Turned off the start at sign-in: the server at boot replaces it.")
+        self.assertEqual(lines[0], "Turned off the start at sign-in, because server mode replaces it.")
         self.assertIn("It runs as FAMILY-PC\\Ann Lee (no password stored), with your data in " + str(support.SANDBOX / "data") + ".", lines)
         self.assertIn("Dashboard: http://192.168.1.20:9000", lines)
-        self.assertIn("When you open it for the first time, open http://127.0.0.1:9000 on this computer and create a password. "
+        self.assertIn("The first time, open http://127.0.0.1:9000 on this computer and create a password. "
                       "No setup code is needed there.", lines)
         self.assertFalse(any("Firewall" in line for line in lines))           # the installer's rule covers ClarityNet.exe
         status, running = actions.service_status()
-        self.assertEqual((status, running), (["ClarityNet server at boot: running", "Port: 9000", "Dashboard: http://192.168.1.20:9000"], True))
+        self.assertEqual((status, running), (["ClarityNet server mode: running", "Port: 9000", "Dashboard: http://192.168.1.20:9000"], True))
 
     def test_python_copies_hear_about_the_firewall(self):
         lines = actions.set_service(True)
         self.assertIn(f"Windows Firewall may block phones: allow {self.PROGRAM[0]} on private networks.", lines)
 
     def test_status_off_and_stopped(self):
-        self.assertEqual(actions.service_status(), (["ClarityNet doesn't run at boot. Add it with: claritynet --service on "
+        self.assertEqual(actions.service_status(), (["Server mode is not on. Add it with: claritynet --service on "
                                                      "(Windows asks for approval)"], False))
         actions.set_service(True)
         with mock.patch.object(actions, "knock", return_value=(None, None)):
             lines, running = actions.service_status()
         self.assertFalse(running)
-        self.assertEqual(lines[:2], ["ClarityNet server at boot: not running", "Port: 8765"])
+        self.assertEqual(lines[:2], ["ClarityNet server mode: not running", "Port: 8765"])
         self.assertIn("run claritynet --service on again", lines[-1])
 
     def test_off_removes_it_and_keeps_the_data(self):
-        self.assertEqual(actions.set_service(False), ["ClarityNet doesn't run at boot."])
+        self.assertEqual(actions.set_service(False), ["Server mode is not on."])
         actions.set_service(True)
         self.calls.clear()
         stop = mock.Mock()
-        self.assertEqual(actions.set_service(False, stop=stop)[:2], ["Removed the ClarityNet server at boot.",
+        self.assertEqual(actions.set_service(False, stop=stop)[:2], ["Server mode is off.",
                                                                      f"Your data is kept in {support.SANDBOX / 'data'}."])
         self.assertEqual([c[1] for c in self.calls], ["/query", "/end", "/delete"])
         stop.assert_called_once_with()                                      # a server that runs saves its data first
@@ -470,7 +470,7 @@ class WindowsTask(unittest.TestCase):
         lines = actions.set_service(True, 9000, user="FAMILY-PC\\Bo")
         self.assertEqual(self.parts()("t:Principals/t:Principal/t:UserId"), "FAMILY-PC\\Bo")
         self.assertTrue(actions.startup_enabled())
-        self.assertEqual(lines[0], "ClarityNet runs as a server now. It starts at every boot, before anyone signs in.")
+        self.assertEqual(lines[0], "ClarityNet runs in server mode now. It starts each time the computer starts, before anyone signs in.")
         with self.assertRaises(actions.ServiceFailed) as bad:
             actions.set_service(True, user="FAMILY-PC\\Bo\r\nX")
         self.assertEqual(bad.exception.code, 3)
@@ -519,14 +519,14 @@ class MacDaemon(unittest.TestCase):
         self.assertEqual(self.calls, [["launchctl", "bootout", "system/com.lucidarasoft.claritynet.server"],
                                       ["launchctl", "bootstrap", "system", str(self.daemon)]])
         self.assertFalse(agent.exists())
-        self.assertEqual(lines[0], "Turned off the start at sign-in: the server at boot replaces it.")
+        self.assertEqual(lines[0], "Turned off the start at sign-in, because server mode replaces it.")
         self.assertIn(f"It runs as ann, with your data in {data}.", lines)
-        self.assertEqual(actions.service_status(), (["ClarityNet server at boot: running", "Port: 9000", "Dashboard: http://192.168.1.20:9000"], True))
+        self.assertEqual(actions.service_status(), (["ClarityNet server mode: running", "Port: 9000", "Dashboard: http://192.168.1.20:9000"], True))
 
     def test_off_and_refusals(self):
-        self.assertEqual(actions.set_service(False), ["ClarityNet doesn't run at boot."])
+        self.assertEqual(actions.set_service(False), ["Server mode is not on."])
         actions.set_service(True)
-        self.assertEqual(actions.set_service(False)[0], "Removed the ClarityNet server at boot.")
+        self.assertEqual(actions.set_service(False)[0], "Server mode is off.")
         self.assertFalse(self.daemon.exists())
         self.assertEqual(actions.service_status()[1], False)
         self.answer = (5, "")

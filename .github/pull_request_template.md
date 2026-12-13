@@ -10,7 +10,8 @@ Update: normal
 Closes #
 
 ### Checklist
-- [ ] Tests added in `tests/test_<module>.py` (a bug fix has a test that fails without it); `python -m unittest discover -s tests` passes
+- [ ] Tests added in `tests/test_<module>.py` (a bug fix has a test that fails without the fix)
+- [ ] `python -m unittest discover -s tests` passes
 - [ ] Standard library only, Python 3.8 and newer
-- [ ] UI text short and in simple English; explanations behind an "i" pill
+- [ ] UI text is short and in simple English, and explanations are behind an "i" pill
 - [ ] Checked light and dark themes and phone width (for page changes)

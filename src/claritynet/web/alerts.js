@@ -85,7 +85,7 @@ const channelTitle = p => p.name || CHANNEL_KINDS[p.kind].name;
 const savedText = (p, field, o) => !p ? "" : o.saved ? `${p.site}/${p[field]}` : o.secret ? p[field] || "" : "";
 
 function desktopRow(c) {
-  return `<li class="pl-row pl-here" data-key="desktop">${channelIcon("desktop")}<div><b>This computer${info("alerts")}</b><small>Desktop notices</small></div>${setSwitch("notify", c.notify)}</li>`;
+  return `<li class="pl-row pl-here" data-key="desktop">${channelIcon("desktop")}<div><b>This computer${info("alerts")}</b><small>Desktop notifications</small></div>${setSwitch("notify", c.notify)}</li>`;
 }
 
 /* Where it sends (the address for email), whether it takes only important alerts, and the last send: when it worked,
@@ -200,7 +200,7 @@ function channelData(form) {
 /* A problem the page can see at once (the server checks again): [box, message], or null. */
 function channelProblem(form) {
   const kind = form.dataset.kind;
-  if (kind === "ntfy" && !/^[-_A-Za-z0-9]{1,64}$/.test($("pl-topic").value.trim())) return [$("pl-topic"), "Type a topic: letters, numbers, - and _ only, at most 64."];
+  if (kind === "ntfy" && !/^[-_A-Za-z0-9]{1,64}$/.test($("pl-topic").value.trim())) return [$("pl-topic"), "Type a topic. Use only letters, numbers, - and _, at most 64 characters."];
   for (const [field, , o] of CHANNEL_KINDS[kind].fields) {
     const box = $("pl-" + field);
     if (o.need && !box.value.trim() && !(box.dataset.saved && !channelClear.has(box.id))) return [box, o.need];
@@ -318,7 +318,7 @@ function calmRows(c) {
       + setRow("New devices still alert", "quietbreak", setSwitch("quietbreak", q.new_break, "New devices still alert"), "", "set-dep") : "")
     + setRow("Daily summary", "summary", setSwitch("summary", s.on, "Daily summary"), s.on ? `Every day at ${hm(s.at)}` : "One message a day")
     + (s.on ? `<div class="set-row set-dep cm-times">${timeBox("summary", "at", "At", s.at)}<p class="a-err cm-err" id="cm-summary-err" aria-live="polite"></p></div>` : "")
-    + setRow("Hourly limit", "alertlimit", "", "10 alerts per channel, then they wait in Activity");
+    + setRow("Hourly limit", "alertlimit", "", "10 alerts an hour for each channel. The rest stay in Activity");
 }
 function calmSwitch(name) {
   const q = quietOf(cfg()), s = summaryOf(cfg());

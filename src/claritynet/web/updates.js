@@ -31,7 +31,7 @@ function laterMenu(latest) {
 /* The command line a tool updates this copy with, ready to copy. */
 const commandChip = command => `<div class="u-cmd"><code>${esc(command)}</code><button class="copy" type="button" data-copy="${esc(command)}" aria-label="Copy command" title="Copy">${I.copy}</button></div>`;
 /* Docker: the compose command, then the one for docker run (the container is started again by hand). */
-const dockerRun = u => u.also ? `<small class="u-also">Using docker run? Pull the image, then start the container again.</small>${commandChip(u.also)}` : "";
+const dockerRun = u => u.also ? `<small class="u-also">If you use docker run, pull the image, then start the container again.</small>${commandChip(u.also)}` : "";
 
 /* What the update row says now: [state class, icon, title, small line, buttons, more below the text], or null when
    there is nothing to say (a source build: the version line says it). */
@@ -90,7 +90,7 @@ function updateBlock(u) {
     + (button ? `<div class="u-acts">${button}</div>` : "") + "</div>";
   if (!["installer-user", "installer-all", "pyz", "pip", "systemd", "demo"].includes(u.how)) return status;   // a tool or Docker updates it
   const note = u.locked ? "Set when ClarityNet was started" : !u.auto ? "Asks you first" : u.server ? "Installs at night (2 to 5 am)"
-    : u.admin ? "Downloads automatically; installing asks for administrator approval" : "Installs while this page is closed";
+    : u.admin ? "Downloads automatically. Installing asks for administrator approval" : "Installs while this page is closed";
   return status + `<div class="ab-row"><div><b>Automatic updates${info("autoupdate")}</b><small>${note}</small></div>`
     + `<button class="switch" type="button" role="switch" data-upd="auto" aria-checked="${u.auto}" aria-label="Automatic updates"${u.locked ? " disabled" : ""}><span class="track"><span class="thumb"></span></span></button></div>`;
 }
@@ -112,7 +112,7 @@ function updateNotice() {
             uBtn("install", "Update", true, u.admin ? I.shield : "") + (L ? laterMenu(L) : "")],
     limited: ["", I.gauge, `ClarityNet ${v} is ready to download` + chipped, reason || "You're on a limited connection",
               uBtn("download", `Download (${L ? fileSize(L.size) : ""})`, true) + (L ? laterMenu(L) : "")],
-    failed: ["is-warn", I.alert, "The update didn't finish", `ClarityNet ${esc(S.version)} still runs. Your data is safe.`,
+    failed: ["is-warn", I.alert, "The update didn't finish", `ClarityNet ${esc(S.version)} is still running. Your data is kept.`,
              uBtn("install", "Try again", true) + (L ? laterMenu(L) : "")],
   }[u.notice];
   if (!parts) return null;
@@ -205,7 +205,7 @@ function openRun(version) {
 /* Two minutes (three for an installer) and no answer: say how to start ClarityNet again. */
 function lostRun() {
   const u = upd(), how = (u && START_AGAIN[u.how]) || "Start ClarityNet again.";
-  $("upd-run").innerHTML = `<h2 id="upd-run-title">ClarityNet hasn't come back</h2><p class="u-run-note">${esc(how)} Your data is safe.</p>`
+  $("upd-run").innerHTML = `<h2 id="upd-run-title">ClarityNet has not started again</h2><p class="u-run-note">${esc(how)} Your data is kept.</p>`
     + `<div class="u-acts">${uBtn("reload", "Try again", true)}${uBtn("close", "Close")}</div>`;
 }
 $("upd-run").addEventListener("click", event => {

@@ -75,7 +75,7 @@ function networkRow(n, inMenu) {
       title="${lim.on ? "Limited data on. Click to turn off" : "Limited data off. Click to turn on"}">${I.gauge}</button>` : ""}
     ${inMenu ? "" : `<button class="bell door${n.ports ? " on" : ""}" type="button" data-ports="${id}" aria-pressed="${n.ports}" aria-label="Port checks on ${name}"
       title="${n.ports ? "Port checks on. Click to turn off" : "Port checks off. Click to turn on"}">${n.ports ? I.door : I.dooroff}</button>`}
-    ${hasBells() && !ro ? `<button class="bell${n.alerts ? " on" : ""}" type="button" data-bell="${id}" aria-pressed="${n.alerts}" aria-label="Desktop alerts from ${name}"
+    ${hasBells() && !ro ? `<button class="bell${n.alerts ? " on" : ""}" type="button" data-bell="${id}" aria-pressed="${n.alerts}" aria-label="Desktop notifications from ${name}"
       title="${n.alerts ? "Alerts on. Click to turn off" : "Alerts off. Click to turn on"}">${n.alerts ? I.bellSm : I.bellOffSm}</button>` : ""}</${inMenu ? "div" : "li"}>`;
 }
 
@@ -102,11 +102,11 @@ function networkMenu() {
 function alertsNote(note) {
   const off = !readOnly() && !alertsAny() && S.networks.length > 1;
   note.hidden = !off;
-  if (off) setHTML(note, `<span class="an-ico">${I.bellOffSm}</span><p><b>${S.server ? "Alerts are not set up" : "Desktop alerts are off"}</b><small>Turn them on to choose which networks alert.</small></p>
+  if (off) setHTML(note, `<span class="an-ico">${I.bellOffSm}</span><p><b>${S.server ? "Alerts are not set up" : "Desktop notifications are off"}</b><small>Turn them on to choose which networks alert.</small></p>
     <button class="btn sm" type="button" data-notify>${S.server ? "Set up" : "Turn on"}</button>`);
 }
 function alertsOn() {
-  if (!S.server) return change("/api/settings", {notify: true}, "Desktop alerts on");
+  if (!S.server) return change("/api/settings", {notify: true}, "Desktop notifications on");
   closeMenu();
   openSettings("alerts/add");
 }
