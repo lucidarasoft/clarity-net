@@ -175,7 +175,8 @@ class WindowsInstaller(unittest.TestCase):
         self.assertIn('\r\n@"%~dp0..\\ClarityNet.exe" %*\r\n@exit /b %errorlevel%\r\n', cmd)
         self.assertNotIn("start", cmd.split("\r\n")[-3])
 
-    def test_the_app_writes_to_the_terminal_that_started_it(self):
+    @mock.patch.object(launch, "redirected", return_value=None)          # no pipe or file (msvcrt is Windows only)
+    def test_the_app_writes_to_the_terminal_that_started_it(self, _):
         import ctypes
         windll = mock.Mock()
         windll.kernel32.AttachConsole.return_value = 0                     # Start menu, installer, task, tray: silent
