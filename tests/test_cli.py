@@ -100,6 +100,39 @@ class Commands(unittest.TestCase):
             cli.main()
         self.assertEqual(stop.exception.code, 1)
 
+    def test_tray_shows_only_the_icon_for_the_server(self):
+        """--tray (Windows, from the sign-in entry): the icon for the server at boot, once per person; it never scans."""
+        with args_for("--tray"), mock.patch.object(cli, "SYSTEM", "Linux"), contextlib.redirect_stdout(io.StringIO()) as out, \
+                self.assertRaises(SystemExit) as stop:
+            cli.main()
+        self.assertEqual((stop.exception.code, out.getvalue()), (2, "\n  --tray works on Windows only.\n\n"))
+        for one, made in ((False, 0), (True, 1)):
+            with args_for("--tray"), mock.patch.object(cli, "SYSTEM", "Windows"), mock.patch.object(cli, "only_one", return_value=one), \
+                    mock.patch.object(cli, "Companion") as companion, mock.patch.object(cli, "Scanner") as scanner, \
+                    self.assertRaises(SystemExit) as stop:
+                cli.main()
+            self.assertEqual((stop.exception.code, companion.call_count, companion.return_value.run.call_count), (0, made, made))
+            scanner.assert_not_called()
+
+    def test_the_server_at_boot_stops_at_once_when_turned_off_on_its_page(self):
+        switch = mock.Mock(by="task")
+        for off in (True, False):
+            with args_for("--server"), mock.patch.object(cli, "find_running", return_value=None), \
+                    mock.patch.object(cli, "started_by", return_value="task"), mock.patch.object(cli, "ServerSwitch", return_value=switch), \
+                    mock.patch.object(cli, "server_turned_off", return_value=off), mock.patch.object(cli, "set_tray") as set_tray, \
+                    mock.patch.object(cli, "start_server", side_effect=RuntimeError("started")), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                if off:
+                    cli.main()
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "started"):
+                        cli.main()
+            if off:
+                self.assertIn("Server mode was turned off in Settings, so ClarityNet doesn't start.", out.getvalue())
+                set_tray.assert_not_called()
+            else:
+                set_tray.assert_called_once_with(True)                  # its icon at sign-in, as the option says
+
     def test_second_start_hands_over_to_the_running_copy(self):
         with args_for("--every", "5", "--subnet", "10.0.0.0/24"), mock.patch.object(cli, "find_running", return_value=8765), \
                 mock.patch.object(cli, "call", return_value={}) as call, mock.patch.object(cli.webbrowser, "open") as browser, \
@@ -277,7 +310,8 @@ class StartAndStop(unittest.TestCase):
         self.assertEqual((state["server"], state["listen"], state["startup"]), (True, f"http://127.0.0.1:{port}/", None))
         self.assertEqual(state["settings"]["every"], 300)
         self.assertEqual(json.loads(self.store_file.read_text(encoding="utf-8"))["settings"]["every"], 300)   # remembered
-        self.assertIn("INFO  A scan every 5 min", out.getvalue())
+        self.assertIn("INFO  ClarityNet scans every 5 min and writes one line for each scan.", out.getvalue())
+        self.assertIn("INFO  To stop it, press Ctrl+C in this window, or run claritynet --quit in another terminal.", out.getvalue())
         refused = urllib.request.Request(f"http://127.0.0.1:{port}/api/quit", data=b"{}",
                                          headers={"X-ClarityNet": "1", "Content-Type": "application/json"})
         with self.assertRaises(urllib.error.HTTPError) as answer:                 # a browser can't stop a server
@@ -719,7 +753,8 @@ class RestoreAndService(unittest.TestCase):
                         mock.patch.object(cli, "elevate", side_effect=elevate), mock.patch.object(cli, "startup_file", return_value=start),
                         mock.patch.object(cli, "set_service", direct), mock.patch.object(cli, "boot_server", return_value=True),
                         mock.patch.object(cli, "switch_command", side_effect=lambda what, port: ["ClarityNet.exe", "--service", what, "--port", str(port)]),
-                        mock.patch.object(cli, "windows_user", return_value="PC\\Ann"), mock.patch.object(actions_mod, "local_ip", return_value="192.168.1.20")):
+                        mock.patch.object(cli, "windows_user", return_value="PC\\Ann"), mock.patch.object(actions_mod, "local_ip", return_value="192.168.1.20"),
+                        mock.patch.object(cli, "start_tray"), mock.patch.object(actions_mod, "SYSTEM", "Windows")):
             patcher.start()
             self.addCleanup(patcher.stop)
         start.parent.mkdir(parents=True, exist_ok=True)
@@ -730,7 +765,8 @@ class RestoreAndService(unittest.TestCase):
         self.assertIn("Windows asks for approval.", out)
         self.assertIn("Turned off the start at sign-in: the server at boot replaces it.", out)
         self.assertIn("It runs as PC\\Ann (no password stored), with your data in " + str(self.data) + ".", out)
-        self.assertFalse(start.exists())
+        self.assertIn('"--tray" "--data"', start.read_text(encoding="utf-8"))      # in its place: the server's icon
+        cli.start_tray.assert_called_once_with()
         for answer, said in ((cli.CANCELLED, "Not turned off. Windows approval was not given."), (None, "No approval was given."),
                              (2, cli.SERVICE_EXIT[2]), (4, cli.SERVICE_EXIT[4])):
             answers[:] = [answer]

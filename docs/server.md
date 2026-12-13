@@ -82,9 +82,10 @@ screen** (over HTTPS: **Install app**). ClarityNet then opens full screen with i
 Next: [phone alerts](alerts.md#phone-alerts-in-2-minutes), and for each phone you care about, turn on **Alert when
 it joins or leaves** in its details.
 
-In server mode ClarityNet scans every 5 minutes (1, 5 or 15), writes one log line per scan, and has no browser window,
-tray icon or desktop notifications. Settings > General lists the addresses to open it, each with Copy. Stop it with
-Ctrl+C, `claritynet --quit`, or your system's normal stop; it saves your data first. Try a demo with sample devices:
+In server mode ClarityNet scans every 5 minutes (1, 5 or 15), writes one log line per scan, and has no browser window
+or desktop notifications. Settings > General lists the addresses to open it, each with Copy, and says how to stop it
+for the way it was started. Started in a terminal: press Ctrl+C in that terminal window, or run `claritynet --quit`
+in another terminal on the server computer. ClarityNet saves your data before it stops. Try a demo with sample devices:
 `claritynet --server --demo` (it keeps everything in memory: nothing is saved, and your real data is not touched).
 
 ## Docker
@@ -165,12 +166,19 @@ the [releases](https://github.com/lucidarasoft/clarity-net/releases/latest) in `
 ## Windows or Mac at boot
 
 ClarityNet starts each time the computer starts, even before anyone signs in. It runs as your user and uses your
-normal data folder. It has no tray icon: open it in a browser.
+normal data folder. Open it in a browser.
 
 - **Windows:** a scheduled task that starts a minute after Windows starts. Windows keeps no password for it, so
   changing your Windows password changes nothing. The easy way: Settings > General > **Server mode** > **Turn on**.
-  Windows asks for approval (an administrator's password, if your account is not one); the app then closes and the
-  page opens the server.
+  Windows asks for approval (an administrator's password, if your account is not one). Then the desktop app closes,
+  ClarityNet starts again in server mode, and the page opens it.
+- **Windows icon:** while you are signed in, a ClarityNet icon in the notification area (next to the clock) opens
+  the dashboard. Its menu: **Open ClarityNet**, **Scan now**, **Hide this icon** (only the icon goes; ClarityNet keeps
+  running) and **Stop ClarityNet** (after you confirm, it stops until Windows restarts). To show a hidden icon again:
+  Settings > General > **Show the ClarityNet icon in the notification area**.
+- **Windows, stop or turn off from any device:** Settings > General > **Stop ClarityNet** stops it until Windows
+  restarts. **Server mode** > **Turn off** stops it and it no longer starts with Windows (no approval needed); to use
+  ClarityNet again, open it from the Start menu.
 - **Mac:** a LaunchDaemon that starts ClarityNet at every boot, as you (never as root).
 
 The command, for each way you installed it (Windows: a normal terminal; Windows asks for approval):

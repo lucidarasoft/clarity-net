@@ -415,7 +415,8 @@ class WindowsTask(unittest.TestCase):
         self.assertEqual(lines[0], "Turned off the start at sign-in: the server at boot replaces it.")
         self.assertIn("It runs as FAMILY-PC\\Ann Lee (no password stored), with your data in " + str(support.SANDBOX / "data") + ".", lines)
         self.assertIn("Dashboard: http://192.168.1.20:9000", lines)
-        self.assertIn("First time? Set the password at http://127.0.0.1:9000 on this computer (no setup code needed here).", lines)
+        self.assertIn("When you open it for the first time, open http://127.0.0.1:9000 on this computer and create a password. "
+                      "No setup code is needed there.", lines)
         self.assertFalse(any("Firewall" in line for line in lines))           # the installer's rule covers ClarityNet.exe
         status, running = actions.service_status()
         self.assertEqual((status, running), (["ClarityNet server at boot: running", "Port: 9000", "Dashboard: http://192.168.1.20:9000"], True))
@@ -660,12 +661,51 @@ class Switch(unittest.TestCase):
         with mock.patch.object(actions, "SYSTEM", "Linux"), mock.patch.object(actions, "SYSTEMD", support.SANDBOX / "no-systemd"):
             self.assertEqual(actions.ServerSwitch(8765).state()["can"], "no")
 
-    def test_a_server_shows_how_to_turn_it_off_only_when_started_at_boot(self):
-        with mock.patch.object(actions, "shown_command", return_value="claritynet --service off"):
-            self.assertIsNone(actions.ServerSwitch(8765, server=True).state())
+    def test_a_server_says_how_it_was_started_and_how_to_stop_it(self):
+        with mock.patch.object(actions, "shown_command", return_value="sudo claritynet --service off"):
+            for by, command in (("daemon", ["sudo claritynet --service off"]), ("systemd", ["sudo claritynet --service off"]),
+                                ("docker", ["docker stop claritynet"]), ("home-assistant", []), ("terminal", []), ("task", [])):
+                self.assertEqual(actions.ServerSwitch(8765, server=True, by=by).state(),
+                                 {"state": "server", "by": by, "port": 8765, "command": command})
+
+    def test_started_by(self):
+        with mock.patch.dict(actions.os.environ, {"CLARITYNET_INSTALL": "Docker"}):
+            self.assertEqual(actions.started_by(), "docker")
+        with mock.patch.dict(actions.os.environ, {"CLARITYNET_INSTALL": ""}), mock.patch.object(actions, "SYSTEM", "Windows"), \
+                mock.patch.object(actions, "session_zero", return_value=True):
             self.set_up = True
-            self.assertEqual(actions.ServerSwitch(8765, server=True).state(),
-                             {"state": "server", "can": "command", "command": ["claritynet --service off"]})
+            self.assertEqual(actions.started_by(), "task")               # session 0 and the task is there (setUp)
+            self.set_up = False
+            self.assertEqual(actions.started_by(), "terminal")           # session 0 with no task: by hand (SSH)
+        with mock.patch.dict(actions.os.environ, {"CLARITYNET_INSTALL": ""}), mock.patch.object(actions, "SYSTEM", "Linux"):
+            self.assertEqual(actions.started_by(), "terminal")
+
+    def test_turned_off_on_the_task_servers_page(self):
+        """Its page turns server mode off with no administrator rights: a file says off (the task stops the server at
+        once at each boot), the icon's sign-in entry goes, and the desktop app shows it off. --service on removes it."""
+        entry = actions.startup_file()
+        actions.server_off_file().parent.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(actions.server_off_file().unlink, missing_ok=True)
+        with mock.patch.object(actions, "SYSTEM", "Windows"), mock.patch.object(actions, "run", return_value=(0, "<Task/>")):
+            actions.set_tray(True)
+            self.assertIn('"--tray" "--data"', entry.read_text(encoding="utf-8"))
+            with self.assertRaisesRegex(ScanError, "command"):
+                actions.ServerSwitch(8765, server=True, by="terminal").turn_off_here()
+            self.set_up = True
+            actions.ServerSwitch(8765, server=True, by="task").turn_off_here()
+            self.assertTrue(actions.server_turned_off())
+            self.assertFalse(entry.exists())
+            self.assertEqual(actions.ServerSwitch(8765).state()["state"], "off")
+            lines, running = actions.boot_status()
+            self.assertFalse(running)
+            self.assertIn("turned off in Settings", lines[0])
+            actions.server_off_file().unlink()
+            actions.ServerSwitch(8765, server=True, by="task").tray(True)
+            self.assertTrue(entry.exists())
+            actions.ServerSwitch(8765, server=True, by="terminal").tray(False)   # not the task's server: nothing
+            self.assertTrue(entry.exists())
+            actions.set_tray(False)
+            self.assertFalse(entry.exists())
 
     def test_shown_commands(self):
         with mock.patch.object(actions, "program", return_value=("frozen", Path("C:/Program Files/ClarityNet/ClarityNet.exe"))):

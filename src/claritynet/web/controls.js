@@ -175,7 +175,7 @@ $("export-menu").addEventListener("click", async event => {
 $("get-makers").addEventListener("click", async event => {
   const button = event.currentTarget;
   button.disabled = true;
-  button.textContent = "Downloading…";
+  button.textContent = "Downloading";
   try {
     S = await api("/api/makers", "POST");
     render(true);

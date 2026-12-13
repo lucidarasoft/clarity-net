@@ -186,7 +186,10 @@ const TIPS = {
   envvars: "Some settings were given when ClarityNet started (environment variables). Change them where it is started, like your Docker compose file or the add-on's Configuration tab.",
   server: "Server mode: ClarityNet runs on this computer 24/7, and you open it from other devices. Features that open things on this computer's own screen are hidden.",
   servermode: ["Server mode runs ClarityNet 24/7, from every boot.", "- Open it from any device at home, or through a VPN", "- A password, with 2FA if you want it",
-               "- Family view and connected apps", "- No tray icon: open it in a browser"],
+               "- Family view and connected apps", "- On Windows, a small icon in the notification area opens it on this computer"],
+  trayicon: ["A small ClarityNet icon next to the clock, while you are signed in to Windows on this computer.", "- Click it to open ClarityNet",
+             "- Hide this icon: only the icon goes. ClarityNet keeps running", "- Stop ClarityNet: it stops until Windows restarts",
+             "Turn this on again here to show the icon at your next sign-in."],
   addresses: "Open one of these on any phone, tablet or computer at home. Away from home, use a VPN like Tailscale or WireGuard.",
   security: "Who can open this dashboard, and how. A new password signs out every other device.",
   hapassword: "Inside Home Assistant you need no ClarityNet password. ClarityNet's own address (the port, for phones and other computers) asks for one. Set it here to use that address.",
@@ -209,7 +212,7 @@ const TIPS = {
   tokenhow: "For example: curl -H \"Authorization: Bearer cn_...\" http://<server>:8765/api/v1/devices. The API guide (docs/api.md) has more.",
   again: "A new token, a family password and two-step verification let someone in, so ClarityNet asks for your password first. Then nobody can do it on a device you left signed in.",
   forgot: "Run this on the server: claritynet --set-password. Docker: docker exec -it claritynet claritynet --set-password. Linux service: sudo claritynet --set-password. Every device is then signed out.",
-  serverstop: "To stop it, use the server itself: press Ctrl+C where it runs, run claritynet --quit, or stop its Docker container or service. It saves your data first.",
+  serverstop: "ClarityNet saves your data, then stops. Other devices cannot open it until it starts again. Windows starts it again when the computer restarts.",
   reset: "Deletes every remembered device, name, group, note and all history. Settings stay.",
   backup: "A file with your networks, device names, groups and notes. Load it on another ClarityNet to keep them. Passwords and alert secrets are never in it.",
   restore: ["Load a backup file, for example from your old laptop. You see what is in it first.", "- Add to what's here: names, groups and notes fill only empty ones, and history is joined",
@@ -568,7 +571,7 @@ function showTip(button, pin) {
   popFor = button;
   pinned = !!pin;
   button.setAttribute("aria-expanded", "true");
-  tipPlace(pop, button, !!button.dataset.at);
+  tipPlace(pop, button);
   pop.classList.add("show");
 }
 function hideTip() {
@@ -578,7 +581,7 @@ function hideTip() {
   pop.classList.remove("show");
 }
 document.addEventListener("click", event => {
-  if (event.target.closest("#pop")) return;                    // a tap inside an open tip (a phone's sheet) keeps it
+  if (event.target.closest("#pop")) return;                    // a tap inside an open tip (scrolling a long one) keeps it
   const button = event.target.closest(POPS);
   if (button) {
     event.stopPropagation();

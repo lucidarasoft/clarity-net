@@ -50,7 +50,7 @@ function wireSetup(form) {
     if (go.disabled) return;
     const problem = code && code.value.replace(/-/g, "").length !== 8 ? [code, "Type the 8 letters and numbers of the setup code."] : authNewProblem(pass, again);
     if (problem) { authSay(...problem); return problem[0].focus(); }
-    authBusy(go, "Saving…");
+    authBusy(go, "Saving");
     const answer = await authPost("/api/setup", {code: code ? code.value : "", password: pass.value});
     if (answer.ok) {
       try { sessionStorage.setItem("claritynet:welcome", "1"); } catch (err) { /* private mode */ }
@@ -85,7 +85,7 @@ function hideTip() {
 }
 document.addEventListener("click", event => {
   const button = event.target.closest(".info");
-  if (event.target.closest("#pop")) return;                    // a tap inside an open tip (a phone's sheet) keeps it
+  if (event.target.closest("#pop")) return;                    // a tap inside an open tip (scrolling a long one) keeps it
   if (!button) return hideTip();
   event.preventDefault();                                     // inside a label: don't tick the box
   if (pop.dataset.for === button.dataset.tip && pinned) hideTip(); else showTip(button, true);

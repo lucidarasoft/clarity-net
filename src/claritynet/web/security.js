@@ -32,7 +32,7 @@ function againSay(answer, id, other, go) {
 }
 /* Security: the password and two-step verification (each a page), the newest signed-in devices and the newest activity
    (each with "See all": a page of its own). */
-const looking = '<p class="sg-wait">Looking…</p>';
+const looking = '<p class="sg-wait">Looking</p>';
 function securityPage() {
   const t = S.two_step || {on: false, left: 0}, unset = noPassword(), rows = sessionRows || [], log = activity || [];
   const left = t.left <= 2 ? `<b class="ts-low">${count(t.left, "recovery code", "recovery codes")} left</b>` : `${t.left} recovery codes left`;
@@ -124,7 +124,7 @@ async function makeToken(form) {
   if (!name.value.trim()) { authSay(name, "Give the token a name, like Home Assistant."); return name.focus(); }
   if (againMissing("tk-cur")) return;
   const pick = what => form.querySelector(`[data-tk="${what}"][aria-pressed="true"]`).dataset.value;
-  authBusy(go, "Making…");
+  authBusy(go, "Making");
   const answer = await authPost("/api/tokens/new", {name: name.value.trim(), rights: pick("rights"), days: +pick("days"), ...againSent("tk-cur")});
   authBusy(go);
   if (answer.status === 401) return signedOut();
@@ -174,7 +174,7 @@ function metricsRows() {
   return setRow("Prometheus metrics", "", setSwitch("metrics", on, "Prometheus metrics"), on ? "Device counts and response times at /metrics" : "Off")
     + (on ? `<div class="set-path mx-url"><span title="${esc(url)}">${esc(url)}</span>`
       + `<button class="copy" type="button" data-copy="${esc(url)}" data-said="the address" aria-label="Copy the scrape address" title="Copy">${I.copy}</button></div>`
-      + goRow('data-mx="token"', "apps/metrics-token", "Make a token", tokenRows ? note : "Looking…") : "");
+      + goRow('data-mx="token"', "apps/metrics-token", "Make a token", tokenRows ? note : "Looking") : "");
 }
 
 function metricsAskHTML() {
@@ -198,7 +198,7 @@ async function makeMetricsToken(go) {
   const taken = new Set((tokenRows || []).map(t => t.name));
   let name = "Prometheus";
   for (let n = 2; taken.has(name); n++) name = `Prometheus ${n}`;
-  authBusy(go, "Making…");
+  authBusy(go, "Making");
   const answer = await authPost("/api/tokens/new", {name, rights: "read", days: 365, ...againSent("mx-cur")});
   authBusy(go);
   if (answer.status === 401) return signedOut();
@@ -223,7 +223,7 @@ function mqttNote(m) {
   const watched = (S.devices || []).filter(d => d.watch && d.mac).length, st = m.status || {};
   if (!m.on) return m.host ? "Off" : "Watched devices as home or away";
   if (st.state === "error") return `<span class="mq-bad">${esc(st.text)}</span>`;
-  if (st.state !== "connected") return "Connecting…";
+  if (st.state !== "connected") return "Connecting";
   return `Connected · ${watched ? `${watched} watched ${plural(watched, "device", "devices")}` : "Watch a device to add it"}`;
 }
 
@@ -283,7 +283,7 @@ async function testMqtt(button) {
   const said = $("mq-said"), problem = mqttProblem();
   if (problem) { authSay(...problem); return problem[0].focus(); }
   said.className = "pl-said busy";
-  said.innerHTML = `<span class="u-spin" aria-hidden="true"></span>Connecting…`;
+  said.innerHTML = `<span class="u-spin" aria-hidden="true"></span>Connecting`;
   const answer = await mqttPost({action: "test", mqtt: mqttData($("mq-form"))}, button);
   if (!said.isConnected) return;
   if (!answer) { said.className = "pl-said"; said.textContent = ""; return; }
@@ -477,7 +477,7 @@ async function twoAction(button) {
 /* The secret and its QR code (after the password, when there is one). `go`: the button that waits. */
 async function beginTwoStep(go) {
   if (go.disabled || againMissing("ts-cur")) return;
-  authBusy(go, "Starting…");
+  authBusy(go, "Starting");
   const answer = await authPost("/api/two-step", {action: "begin", ...againSent("ts-cur")});
   authBusy(go);
   if (answer.status === 401) return signedOut();
@@ -491,7 +491,7 @@ async function confirmTwoStep(form) {
   const field = $("ts-code"), go = form.querySelector(".ts-go"), code = field.value.replace(/\s/g, "");
   if (go.disabled) return;
   if (!/^\d{6}$/.test(code)) { authSay(field, "Type the 6 digits your app shows."); return field.focus(); }
-  authBusy(go, "Checking…");
+  authBusy(go, "Checking");
   const answer = await authPost("/api/two-step", {action: "confirm", code});
   authBusy(go);
   if (answer.status === 401) return signedOut();
@@ -513,7 +513,7 @@ async function turnOffTwoStep(form) {
   const pass = $("ts-pass"), go = form.querySelector(".ts-go");
   if (go.disabled) return;
   if (!pass.value) { authSay(pass, "Type your password."); return pass.focus(); }
-  authBusy(go, "Turning off…");
+  authBusy(go, "Turning off");
   const answer = await authPost("/api/two-step", {action: "off", password: pass.value});
   authBusy(go);
   if (answer.status === 401) return signedOut();
@@ -606,7 +606,7 @@ async function saveFamily(form) {
   if (problem) { authSay(...problem); return problem[0].focus(); }
   if (againMissing("fv-cur")) return;
   const changing = famForm === "change";
-  authBusy(go, "Saving…");
+  authBusy(go, "Saving");
   const answer = await authPost("/api/viewer", {password: pass.value, ...againSent("fv-cur")});
   authBusy(go);
   if (answer.status === 401) return signedOut();
@@ -674,7 +674,7 @@ async function savePassword(form) {
   if (go.disabled) return;
   const problem = cur && !cur.value ? [cur, "Type your current password."] : authNewProblem(pass, again);
   if (problem) { authSay(...problem); return problem[0].focus(); }
-  authBusy(go, "Saving…");
+  authBusy(go, "Saving");
   const answer = await authPost("/api/password", cur ? {current: cur.value, new: pass.value} : {new: pass.value});
   authBusy(go);
   if (answer.status === 401) return signedOut();

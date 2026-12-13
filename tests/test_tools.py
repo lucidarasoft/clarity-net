@@ -163,7 +163,7 @@ class WindowsInstaller(unittest.TestCase):
 
     def test_the_claritynet_command(self):
         """bin\\claritynet.cmd on the PATH: it waits for ClarityNet.exe (output before the next prompt, its exit code,
-        keys to it); the server step runs as the person who started the installer, not as the administrator who approved."""
+        keys to it) and calls it straight, so a pipe or a file gets its output (start /wait drops them); the server step runs as the person who started the installer, not as the administrator who approved."""
         script = (ROOT / "tools" / "installer" / "claritynet.iss").read_text(encoding="utf-8")
         self.assertIn('Source: "claritynet.cmd"; DestDir: "{app}\\bin"', script)
         self.assertIn("ChangesEnvironment=yes", script)
@@ -172,7 +172,8 @@ class WindowsInstaller(unittest.TestCase):
         self.assertIn("ExecAsOriginalUser(ExpandConstant('{app}\\ClarityNet.exe'), '--service on'", script)
         self.assertNotIn("ShellExec('runas', ExpandConstant('{app}\\ClarityNet.exe')", script)
         cmd = (ROOT / "tools" / "installer" / "claritynet.cmd").read_bytes().decode("utf-8")
-        self.assertIn('@start "" /wait "%~dp0..\\ClarityNet.exe" %*\r\n@exit /b %errorlevel%\r\n', cmd)
+        self.assertIn('\r\n@"%~dp0..\\ClarityNet.exe" %*\r\n@exit /b %errorlevel%\r\n', cmd)
+        self.assertNotIn("start", cmd.split("\r\n")[-3])
 
     def test_the_app_writes_to_the_terminal_that_started_it(self):
         import ctypes
@@ -187,7 +188,21 @@ class WindowsInstaller(unittest.TestCase):
             launch.use_console()
             self.assertIs(sys.stdin, opened.return_value)
         windll.kernel32.AttachConsole.assert_called_with(-1)              # ATTACH_PARENT_PROCESS
-        self.assertEqual([c.args[:2] for c in opened.call_args_list], [("CONOUT$", "w"), ("CONOUT$", "w"), ("CONIN$", "r")])
+        self.assertEqual([c.args[:2] for c in opened.call_args_list], [("CONIN$", "r"), ("CONOUT$", "w"), ("CONOUT$", "w")])
+
+    @unittest.skipUnless(sys.platform == "win32" and Path(sys.executable).with_name("pythonw.exe").is_file(), "Windows")
+    def test_output_reaches_a_pipe_or_a_file(self):
+        """`claritynet --version | more` or `> out.txt`: a program with no console of its own (pythonw.exe here, like
+        ClarityNet.exe) writes to the pipe or the file, not only to a terminal."""
+        code = (f"import sys; sys.path.insert(0, {str(ROOT / 'tools' / 'installer')!r}); import launch; "
+                "launch.use_console(); print('ClarityNet 1.1'); print('to stderr', file=sys.stderr)")
+        cmd = [str(Path(sys.executable).with_name("pythonw.exe")), "-I", "-c", code]
+        piped = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        self.assertEqual((piped.stdout.strip(), piped.stderr.strip()), (b"ClarityNet 1.1", b"to stderr"))
+        name = support.SANDBOX / f"{self.id()}.txt"
+        with open(name, "wb") as file:
+            subprocess.run(cmd, stdout=file, stderr=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(name.read_bytes().strip(), b"ClarityNet 1.1")
 
 
 class OneFileBuild(unittest.TestCase):

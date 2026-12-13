@@ -27,11 +27,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import auth as signin
 from . import metrics
-from .actions import desktop_notify, open_on_computer, probe, set_startup, sign_in_start_off, startup_file, wake
+from .actions import desktop_notify, open_on_computer, probe, set_startup, set_tray, sign_in_start_off, start_tray, startup_file, wake
 from .alerts import Invalid, label, sessions_link
 from .log import log, plain
 from .store import BACKUP_MOST, CLEAN
-from .system import MAC, ScanError, local_addresses
+from .system import MAC, SYSTEM, ScanError, local_addresses
 from .vendors import download_vendors
 
 WEB = Path(__file__).with_name("web")
@@ -632,14 +632,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(403, {"error": VIEWING_ONLY})
             return
         if self.path == "/api/quit":
-            if self.scanner.server and not self.from_command_line():     # nobody stops a server from a phone by mistake
-                self.send_json(403, {"error": "Not on a server."})
+            started = self.scanner.switch.by if self.scanner.switch else ""   # a server: its command line, or the
+            if self.scanner.server and not (self.from_command_line() or started == "task" and self.rights == "owner"):
+                self.send_json(403, {"error": "Not on a server."})          # owner's Stop on the task's server (a confirm)
                 return
             self.send_json(200, {"ok": True})
             if self.scanner.switch and self.scanner.switch.busy():
                 sign_in_start_off(startup_file())     # the new server at boot asked: it replaces the sign-in start
+                if SYSTEM == "Windows":           # and its icon shows now, in this desktop (the server has none)
+                    set_tray(self.scanner.store.settings["tray"])
+                    if self.scanner.store.settings["tray"]:
+                        start_tray()
             if not self.scanner.server:           # a server writes its own last line (cli.main)
                 print("\n  Stopped from the dashboard.\n")
+            elif not self.from_command_line():
+                log("INFO", "Stopped by the owner from the dashboard. It starts again when Windows restarts.")
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
         if self.path not in self.POST:
@@ -690,6 +697,8 @@ class Handler(BaseHTTPRequestHandler):
             self.scanner.start()                  # the internet check was turned on: measure it now
         if "updates" in data and self.scanner.updater:
             self.scanner.updater.wake()           # automatic updates turned on or off: look again now
+        if "tray" in data and self.scanner.switch:
+            self.scanner.switch.tray(store.settings["tray"])     # the sign-in entry of the icon
 
     def clear(self):
         data = self.body()
@@ -729,12 +738,20 @@ class Handler(BaseHTTPRequestHandler):
         set_startup(bool(self.body().get("on")), self.server.asked_port)
 
     def service(self):
-        """Settings > General > Server mode on Windows: {"on": true | false}. Only this desktop app's own page: never a
-        server (so never a family session or a phone), never a token, and the browser must name this page (Origin;
-        curl and other programs on this computer get 403). The body gives only on or off: the command, port, folder
-        and account come from this program (ServerSwitch). The Windows approval prompt is the real consent. Answers
-        202 {port} at once; S.boot shows how it goes."""
-        self.desktop_only()
+        """Settings > General > Server mode on Windows: {"on": true | false}. The desktop app: only its own page, never
+        a token, and the browser must name this page (Origin; curl and other programs on this computer get 403). The
+        body gives only on or off: the command, port, folder and account come from this program (ServerSwitch). The
+        Windows approval prompt is the real consent. Answers 202 {port} at once; S.boot shows how it goes.
+        A server the Windows task started: {"on": false} from the owner (never a family session or a token) or its
+        icon (the command line's key) turns server mode off there (ServerSwitch.turn_off_here), then it stops."""
+        if self.scanner.server:
+            switch = self.scanner.switch
+            if self.body().get("on") is not False or not switch:
+                raise ValueError
+            switch.turn_off_here()
+            log("INFO", f"Server mode turned off by {self.who}. ClarityNet stops now and no longer starts at boot.")
+            threading.Timer(0.5, self.server.shutdown).start()     # after this answer is sent; cli.main saves
+            return {"off": True}
         if not self.headers.get("Origin"):
             raise Forbidden("Not allowed")
         on = self.body().get("on")
@@ -742,6 +759,13 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError
         self.scanner.switch.start(on)
         return Accepted(port=self.server.asked_port)
+
+    def tray(self):
+        """The notification area icon of a Windows server at boot (ClarityNet --tray, tray.Companion): the counts for its
+        tooltip (scanner.counts), when the server started, and whether the icon is on. Its key only: no browser asks."""
+        if not self.from_command_line():
+            raise Forbidden("Not allowed")
+        return {"counts": self.scanner.counts, "started": self.scanner.started, "tray": self.scanner.store.settings["tray"]}
 
     def open_on(self):
         self.desktop_only()
@@ -1067,6 +1091,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/restore": (restore, "That file could not be read."),
         "/api/startup": (startup, "That setting could not be read."),
         "/api/service": (service, "Server mode is changing already."),
+        "/api/tray": (tray, UNREADABLE),
         "/api/open": (open_on, "That can't be opened here."),
         "/api/ping": (ping, "That device is not on the network right now."),
         "/api/makers": (makers, UNREADABLE),

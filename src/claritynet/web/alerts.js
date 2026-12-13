@@ -237,7 +237,7 @@ async function testChannel(button) {
   const form = $("pl-form"), said = $("pl-said"), problem = channelProblem(form);
   if (problem) { authSay(...problem); return problem[0].focus(); }
   said.className = "pl-said busy";
-  said.innerHTML = `<span class="u-spin" aria-hidden="true"></span>Sending…`;
+  said.innerHTML = `<span class="u-spin" aria-hidden="true"></span>Sending`;
   const answer = await channelPost({...channelData(form), action: "test"}, button);
   if (!said.isConnected) return;
   if (!answer) { said.className = "pl-said"; said.textContent = ""; return; }

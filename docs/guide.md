@@ -51,11 +51,11 @@ The dashboard opens in your browser. The program keeps scanning while it runs; t
 Only after **Gone after** (Settings > Scanning, 10 minutes by default, and at least two scans) does Activity say it
 left, at the time it was last seen.
 
-**One copy at a time.** If ClarityNet is already running, starting it again opens its dashboard. To stop it: Settings >
-**Quit ClarityNet**.
+**Starting it again** while ClarityNet runs opens the dashboard of the copy that runs; it does not start a second
+copy. To stop ClarityNet: Settings > **Quit ClarityNet**.
 
-**Windows tray icon:** hover for the device count, click to open the page, right-click to scan now or quit. A small
-orange dot means new devices joined.
+**Windows tray icon:** hover for the device count, click to open the page, right-click for **Scan now** or **Quit
+ClarityNet**. A small orange dot means new devices joined.
 
 ## Commands
 
@@ -75,7 +75,7 @@ orange dot means new devices joined.
 | `claritynet --updates off` | Don't install updates automatically; only notify me |
 | `claritynet --no-update-check` | Never ask GitHub for a new version |
 | `claritynet --quit` | Stop the running copy, after it saves |
-| `claritynet --server` | Server mode: run 24/7, with no browser or tray: see the [server guide](server.md) |
+| `claritynet --server` | Server mode: run 24/7 and open it from other devices: see the [server guide](server.md) |
 | `claritynet --help` | Every option, with its `CLARITYNET_` variable |
 
 ## Updates

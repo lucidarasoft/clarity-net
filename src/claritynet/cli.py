@@ -25,8 +25,9 @@ from pathlib import Path
 
 from . import version_text
 from .actions import (ADMIN, APPROVAL_WAIT, CANCELLED, DEFAULT_PORT, SERVICE_CACHE, SERVICE_DATA, SERVICE_EXIT, ServerSwitch,
-                      ServiceFailed, boot_server, elevate, service_installed, service_status, set_service, set_startup,
-                      sign_in_start_off, startup_file, switch_command, task_on, windows_user)
+                      ServiceFailed, boot_server, desktop_notify, elevate, server_turned_off, service_installed, service_status,
+                      set_service, set_startup, set_tray, sign_in_start_off, start_tray, started_by, startup_file,
+                      switch_command, task_on, windows_user)
 from .alerts import Alerts, Invalid
 from .auth import Auth, AuthError, Refused, SecurityLog, private_write, read_auth, write_password
 from .log import log, set_mode
@@ -35,7 +36,7 @@ from .scanner import Scanner
 from .server import DashboardServer, TlsError, page_for, port_answers, print_devices, scan_line
 from .store import BACKUP_MOST, NOT_BACKUP, Store, internet_target, store_file
 from .system import MAX_ADDRESSES, SYSTEM, ScanError, as_admin, as_root
-from .tray import Tray
+from .tray import Companion, Tray, only_one
 from .update import UpdateError, Updater, how, self_test, service_update
 from .vendors import cache_dir, load_vendors, set_data_dir
 
@@ -383,10 +384,37 @@ def service_elevated(what, port):
         lines = [SERVICE_EXIT.get(code, SERVICE_EXIT[1])]
     elif what == "on":
         lines = [*sign_in_start_off(startup_file()), *task_on(windows_user(), port)]
+        set_tray(True)                            # its icon, now and at each sign-in (the server removes it when off)
+        start_tray()
     else:
+        set_tray(False)
         lines = ["Removed the ClarityNet server at boot.", f"Your data is kept in {cache_dir()}."]
     print("\n" + "".join(f"  {line}\n" for line in lines))
     return code
+
+
+def tray_only():
+    """--tray (Windows, from the sign-in entry the server at boot writes): only the notification area icon for that
+    server (tray.Companion), once for each person. Exit code."""
+    if SYSTEM != "Windows":
+        print("\n  --tray works on Windows only.\n")
+        return 2
+    if not only_one():                            # it shows already
+        return 0
+
+    def ask(path, data):
+        port = recorded_port()
+        return call(port, path, data, timeout=5) if port else None
+
+    def open_page():
+        entry = running_entry()
+        if entry.get("port"):
+            webbrowser.open(f"{'https' if entry.get('tls') is True else 'http'}://127.0.0.1:{entry['port']}/")
+
+    def entry_gone():
+        return not startup_file().exists()
+    Companion(ask, open_page, entry_gone, desktop_notify).run()
+    return 0
 
 
 def answers_soon(port, wait=20):
@@ -623,6 +651,8 @@ def make_parser():
     add("--service-update", action="store_true", help=argparse.SUPPRESS)   # the Linux service's update helper (root)
     add("--service-user", metavar="USER", help=argparse.SUPPRESS)   # Windows: the account --service on runs the server as
     add("--quit", action="store_true", help="stop the ClarityNet that runs, after it saves its data")
+    add("--tray", action="store_true", help="Windows: show only the notification area icon for the ClarityNet server "
+                                            "that runs on this computer (its sign-in entry starts it)")
     add("--set-password", action="store_true", help="server mode: set the owner password (asks twice), then exit")
     add("--reset-two-step", action="store_true", help="with --set-password: also turn two-step verification off (a lost phone)")
     add("--password-file", metavar="FILE", env="PASSWORD_FILE",
@@ -759,6 +789,8 @@ def main():
 
     if args.quit:
         sys.exit(quit_running(args.port))
+    if args.tray:
+        sys.exit(tray_only())
     running = None if args.save or args.demo else find_running(args.port)
     if args.update:
         sys.exit(update_running(running) if running else update_here())
@@ -778,12 +810,13 @@ def main():
         store.configure(changes)
     tray = None                                   # the Windows tray icon, made once the dashboard runs
 
-    def show_counts():
-        if tray:
+    def show_counts():                            # the icon here, or the one at sign-in of the server at boot (/api/tray)
+        if tray or switch and switch.by == "task":
             shot = scanner.snapshot()
             here, latest = [d for d in shot["devices"] if not d["away"]], (shot.get("update") or {}).get("latest")
-            tray.show(len(here), sum(d["responding"] for d in here), sum(d["new"] for d in here),
-                      latest["version"] if latest and shot["update"]["can"] else "")
+            scanner.counts = (len(here), sum(d["responding"] for d in here), sum(d["new"] for d in here))
+            if tray:
+                tray.show(*scanner.counts, latest["version"] if latest and shot["update"]["can"] else "")
 
     def scan_done(sweep):
         if args.server:
@@ -797,7 +830,16 @@ def main():
     alerts = None if args.save else Alerts(store, None if args.demo else cache_dir() / "secrets.json", server=args.server,   # a report sends none
                                            state_path=None if args.demo else cache_dir() / "alerts.json")
     mqtt = Mqtt(store, alerts.secrets) if args.server else None     # Home Assistant presence (Settings > Integrations)
-    switch = None if args.save or args.server and SYSTEM not in ADMIN else ServerSwitch(args.port, args.demo, args.server)
+    switch = None if args.save else ServerSwitch(args.port, args.demo, args.server, started_by() if args.server and not args.demo else "terminal")
+    if switch and switch.by == "task":            # the server at boot on Windows
+        if server_turned_off():
+            log("INFO", "Server mode was turned off in Settings, so ClarityNet doesn't start. Your data is kept. "
+                        "To use it again, open ClarityNet from the Start menu.")
+            return
+        try:
+            set_tray(store.settings["tray"])      # the icon at sign-in, as Settings > General says
+        except OSError as problem:
+            log("WARN", f"The icon at sign-in could not be set: {problem}")
     scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store, updater=updater, server=args.server, env=used,
                       alerts=alerts, mqtt=mqtt, switch=switch)
 
@@ -830,7 +872,9 @@ def main():
             log("INFO", f"Settings from the environment: {', '.join(used)}")
         for address in scanner.addresses:
             log("INFO", f"Dashboard: {address}")
-        log("INFO", f"A scan every {store.settings['every'] // 60} min, one line each. Stop it with Ctrl+C or claritynet --quit.")
+        log("INFO", f"ClarityNet scans every {store.settings['every'] // 60} min and writes one line for each scan.")
+        log("INFO", "To stop it, press Ctrl+C in this window, or run claritynet --quit in another terminal." if switch.by == "terminal"
+            else "To stop it, open Settings > General on the dashboard.")
         show_setup(auth, server, scanner.addresses[0])
         if SYSTEM == "Darwin":
             log("INFO", mac_note)
@@ -838,7 +882,7 @@ def main():
         if port != args.port:
             print(f"\n  Port {args.port} is used by another program, so the dashboard uses port {port} this time.")
         print(f"\n  Dashboard: {url}")
-        print("  Scanning now. Leave this running; press Ctrl+C here (or Quit in Settings) to stop.")
+        print("  Scanning now. Leave this window open. To stop ClarityNet, press Ctrl+C here, or use Settings > Quit ClarityNet.")
         if SYSTEM == "Darwin":
             print(f"  {mac_note}")
     def stop_server():

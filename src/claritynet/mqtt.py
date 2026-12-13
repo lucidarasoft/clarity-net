@@ -289,7 +289,7 @@ class Mqtt:
         with self.lock:
             self.generation += 1
         if config["on"]:
-            self.say("connecting", "Connecting…")      # new settings: the last problem may be gone
+            self.say("connecting", "Connecting")      # new settings: the last problem may be gone
         self.wake.set()
         return None
 
@@ -389,7 +389,7 @@ class Mqtt:
             with self.lock:
                 retry = self.status["state"] == "error"
             if not retry:                         # while it fails, the page keeps showing why
-                self.say("connecting", "Connecting…")
+                self.say("connecting", "Connecting")
             try:
                 link = Link(config, self.password(), self.client, will=(STATUS, b"offline"))
             except MqttError as problem:

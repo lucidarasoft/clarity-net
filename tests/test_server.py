@@ -515,6 +515,7 @@ class ServiceRoute(unittest.TestCase):
 
     def setUp(self):
         self.switch = mock.Mock(spec=actions_mod.ServerSwitch)
+        self.switch.by = "terminal"
         self.switch.state.return_value = {"state": "off"}
         self.switch.busy.return_value = False
         self.scanner = Scanner(store=Store(None), switch=self.switch)
@@ -543,21 +544,28 @@ class ServiceRoute(unittest.TestCase):
         self.assertEqual(self.post({"on": True}, self.here)[0], 400)
         self.switch.start.side_effect = ScanError("Not in the demo.")
         self.assertEqual(self.post({"on": True}, self.here), (500, {"error": "Not in the demo."}))
-        self.scanner.server = True                                      # never on a server: no phone or family session
-        self.switch.start.reset_mock(side_effect=True)
-        self.assertEqual(self.post({"on": False}, self.here), (403, {"error": "Not on a server."}))
+        self.scanner.server = True                                      # a server: never turned on, and off only
+        self.switch.start.reset_mock(side_effect=True)                  # where the Windows task started it
+        self.assertEqual(self.post({"on": True}, self.here)[0], 400)
+        self.switch.turn_off_here.side_effect = ScanError("Run the command shown on this page.")
+        self.assertEqual(self.post({"on": False}, self.here), (500, {"error": "Run the command shown on this page."}))
         self.switch.start.assert_not_called()
         self.assertIn("/api/service", server.NO_TOKEN)                   # an access token can never do it
         self.assertIn("boot", server.VIEWER_HIDDEN)
         self.assertIn("boot", server.LIVE_ONLY)                          # a saved report leaves it out
 
     def test_the_quit_from_the_new_server_removes_the_sign_in_start(self):
-        for busy, calls in ((False, 0), (True, 1)):
+        """Windows: the icon of the new server takes its place, and shows now (when Settings > General says so)."""
+        for busy, tray, calls in ((False, True, 0), (True, True, 1), (True, False, 1)):
             self.switch.busy.return_value = busy
+            self.scanner.store.settings["tray"] = tray
             with mock.patch.object(server, "sign_in_start_off") as off, mock.patch.object(self.dashboard, "shutdown"), \
-                    contextlib.redirect_stdout(io.StringIO()):
+                    mock.patch.object(server, "SYSTEM", "Windows"), mock.patch.object(server, "set_tray") as set_tray, \
+                    mock.patch.object(server, "start_tray") as start_tray, contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(self.client.post("/api/quit")[0], 200)
-            self.assertEqual(off.call_count, calls)
+            self.assertEqual((off.call_count, set_tray.call_count, start_tray.call_count), (calls, calls, calls if tray else 0))
+            if calls:
+                set_tray.assert_called_once_with(tray)
 
 
 class ServerMode(unittest.TestCase):
@@ -588,6 +596,29 @@ class ServerMode(unittest.TestCase):
             self.assertEqual(self.client.post("/api/settings", {"every": 900, "notify": True})[0], 200)
         notify.assert_not_called()
         self.assertEqual(self.scanner.store.settings["every"], 900)
+
+    def test_the_task_server_turns_off_and_stops_from_its_page(self):
+        """The Windows task's server: Turn off (server mode) and Stop ClarityNet on its page, for the owner. Its icon
+        (--tray) asks for counts with the key only, and its option changes the sign-in entry."""
+        switch = self.scanner.switch = mock.Mock(spec=actions_mod.ServerSwitch)
+        switch.by, switch.state.return_value = "task", {"state": "server", "by": "task"}
+        self.scanner.counts = (5, 4, 1)
+        with mock.patch.object(self.dashboard, "shutdown") as shutdown, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.client.post("/api/service", {"on": False}), (200, {"off": True}))
+            switch.turn_off_here.assert_called_once_with()
+            self.assertEqual(self.client.post("/api/quit")[0], 200)              # Stop ClarityNet, after a confirm
+            for _ in range(20):
+                if shutdown.call_count == 2:
+                    break
+                time.sleep(0.1)
+            self.assertEqual(shutdown.call_count, 2)
+        self.assertEqual(self.client.post("/api/tray"), (403, {"error": "Not allowed"}))
+        status, _, raw = self.client.call("POST", "/api/tray", {}, headers={"X-ClarityNet-Key": "local-key"})
+        self.assertEqual((status, json.loads(raw)), (200, {"counts": [5, 4, 1], "started": self.scanner.started, "tray": True}))
+        self.assertEqual(self.client.post("/api/settings", {"tray": False})[0], 200)
+        switch.tray.assert_called_once_with(False)
+        switch.by = "terminal"                                                   # started by hand: Ctrl+C there
+        self.assertEqual(self.client.post("/api/quit"), (403, {"error": "Not on a server."}))
 
     def test_the_page_cannot_quit_the_command_line_can(self):
         self.assertEqual(self.client.post("/api/quit"), (403, {"error": "Not on a server."}))

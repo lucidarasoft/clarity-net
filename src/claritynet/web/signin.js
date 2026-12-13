@@ -38,18 +38,22 @@ function tipHTML(value) {
   }
   return html + (list ? `<ul>${list}</ul>` : "");
 }
-/* Put the tip by its pill: above it, or below when there is no room. On a phone a tip docks at the bottom like a
-   sheet, so a long one stays readable (`inline`: a one-line tip, like an exact time, always floats). While it shows,
-   the pill is described by it (a toggletip: #pop is role=status). */
-function tipPlace(pop, button, inline) {
-  const dock = !inline && matchMedia("(max-width: 599px) and (pointer: coarse)").matches;
-  pop.classList.toggle("dock", dock);
+/* Put the tip by its pill, on phones too (a popover, like other apps): above it, or below when there is more room
+   there; always inside the screen, and a tip longer than the room scrolls on its own. While it shows, the pill is
+   described by it (a toggletip: #pop is role=status). */
+function tipPlace(pop, button) {
+  const r = button.getBoundingClientRect(), gap = 10, edge = 8;
+  const room = {up: r.top - gap - edge, down: innerHeight - r.bottom - gap - edge};
+  pop.style.maxHeight = "";
   pop.scrollTop = 0;
   button.setAttribute("aria-describedby", "pop");
-  if (dock) { pop.style.left = pop.style.top = ""; return; }
-  const r = button.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
-  pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + "px";
-  pop.style.top = (r.top - h - 10 < 8 ? r.bottom + 10 : r.top - h - 10) + "px";
+  const w = pop.offsetWidth, full = pop.offsetHeight;
+  const side = full <= room.up || full > room.down && room.up > room.down ? "up" : "down";
+  const h = Math.min(full, room[side]);
+  pop.style.maxHeight = h < full ? h + "px" : "";
+  pop.classList.toggle("scroll", h < full);                   // too long for the room: it scrolls on its own
+  pop.style.left = Math.max(edge, Math.min(innerWidth - w - edge, r.left + r.width / 2 - w / 2)) + "px";
+  pop.style.top = (side === "up" ? r.top - gap - h : r.bottom + gap) + "px";
 }
 /* "Not encrypted", a quiet line for plain HTTP from another device. The auth page has it from the server (AUTH.plain);
    the sign-in card inside the dashboard sees it in the address (authPlainHere). */
@@ -233,7 +237,7 @@ function wireSignin(form, done) {
     if (pending) return sendCode(go);
     const pass = form.querySelector("#a-pass");
     if (!pass.value) { authSay(pass, "Type your password."); return pass.focus(); }
-    authBusy(go, "Signing in…");
+    authBusy(go, "Signing in");
     const answer = await authPost("/api/login", {password: pass.value, keep: form.querySelector("#a-keep").checked});
     if (answer.ok && answer.body.need === "code") {
       pending = answer.body.pending;
@@ -250,7 +254,7 @@ function wireSignin(form, done) {
     const field = form.querySelector("#a-code"), typed = field.value.trim();
     if (!recovery && !/^\d{6}$/.test(typed.replace(/\s/g, ""))) { authSay(field, "Type the 6 digits your app shows."); return field.focus(); }
     if (recovery && typed.replace(/[\s-]/g, "").length !== 10) { authSay(field, "Type the 10 letters and numbers of a recovery code."); return field.focus(); }
-    authBusy(go, "Checking…");
+    authBusy(go, "Checking");
     const answer = await authPost("/api/login/code", recovery ? {pending, recovery: typed} : {pending, code: typed});
     if (answer.ok) return done();
     authBusy(go);

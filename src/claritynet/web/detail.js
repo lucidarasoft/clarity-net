@@ -32,7 +32,7 @@ function detailHTML(d) {
   ].join("");
 
   let live = "";
-  if (p && p.busy) live = `<div class="live c12" ${at()}><span class="spin"></span>Checking ${esc(d.ip)}, three tries…</div>`;
+  if (p && p.busy) live = `<div class="live c12" ${at()}><span class="spin"></span>Checking ${esc(d.ip)}, three tries</div>`;
   else if (p) {
     const got = p.results.filter(r => r.ms != null), avgPing = got.length ? got.reduce((a, r) => a + r.ms, 0) / got.length : null;
     const width = ms => Math.max(.08, Math.min(1, Math.log10(Math.max(ms, .3) / .3) / Math.log10(1000 / .3))).toFixed(3);

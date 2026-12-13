@@ -105,6 +105,7 @@ class Scanner:
         self.internet = {"online": None, "target": "", "ms": None}   # see _scan
         self.hearing = False                                      # listening for devices that join
         self.started = round(time.time())                         # when this program started, for "Running since"
+        self.counts = None                                        # (devices here, online, new) after a scan: the tray's
         self._began = time.monotonic()                            # the same, for health()
         self.finding, self._find_stop = None, threading.Event()   # the "Find it" watch, see find()
         self.checking = {}                                        # key -> [ports knocked, of how many]: port checks running

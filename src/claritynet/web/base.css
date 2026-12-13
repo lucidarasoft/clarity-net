@@ -157,9 +157,8 @@ svg.i{display:block;flex:none}
 .pop li+li{margin-top:3px}
 .pop p+ul{margin-top:4px}
 .pop code{font:500 12px var(--mono);overflow-wrap:anywhere}
-/* a phone: a tip docks at the bottom as a sheet (no scrim); it scrolls on its own when long */
-@media (max-width:599px) and (pointer:coarse){
-  .pop.dock{left:8px;right:8px;top:auto;bottom:calc(8px + env(safe-area-inset-bottom));max-width:none;max-height:50vh;overflow-y:auto;overscroll-behavior:contain;padding:14px 16px;border-radius:14px;font-size:14px;transform:translateY(16px)}
-  .pop.dock.show{transform:none;pointer-events:auto}
-}
+/* a tip opens next to its "i", inside the screen; one too long for the room there scrolls on its own */
+.pop.scroll{overflow-y:auto;overscroll-behavior:contain}
+.pop.scroll.show{pointer-events:auto}
+@media (max-width:599px){.pop{max-width:calc(100vw - 16px);font-size:14px}}
 .pop kbd{display:inline-block;min-width:20px;margin-right:6px;padding:1px 5px;border-radius:4px;background:rgba(127,127,127,.3);font:500 12px var(--sans);text-align:center}
