@@ -538,7 +538,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200 if ok else 503, {"ok": True, **update} if ok else {"ok": False, "why": why, **update})
 
     def metrics(self):
-        """/metrics for Prometheus (metrics.render): server mode with Settings > Connected apps > Prometheus metrics on
+        """/metrics for Prometheus (metrics.render): server mode with Settings > Integrations > Prometheus metrics on
         (else 404), and an access token (read only is enough); never a session cookie."""
         if not self.server.auth or not self.scanner.store.settings["metrics"]:
             self.send_json(404, {"error": "Not found"})
@@ -915,7 +915,7 @@ class Handler(BaseHTTPRequestHandler):
         self.note(f"channel_{what}", config.get("name") or label(config))
 
     def integrations(self):
-        """Settings > Connected apps > Home Assistant (MQTT): {"action": "save" | "test", "mqtt": {...}} (mqtt.Mqtt.act).
+        """Settings > Integrations > Home Assistant (MQTT): {"action": "save" | "test", "mqtt": {...}} (mqtt.Mqtt.act).
         A save is a line in the security log."""
         mqtt, data = self.scanner.mqtt, self.body()
         if not mqtt:
@@ -994,7 +994,7 @@ class Handler(BaseHTTPRequestHandler):
         auth.two_step_off(self.password_in(data), address, device)
 
     def tokens(self):
-        """Settings > Connected apps > Access tokens: the list (never a token or its hash)."""
+        """Settings > Integrations > Access tokens: the list (never a token or its hash)."""
         return {"tokens": self.server.auth.tokens.public()}
 
     def new_token(self):

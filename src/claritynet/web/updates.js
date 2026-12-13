@@ -63,7 +63,7 @@ function updateView(u) {
   }
   if (L) {
     const reason = L.reason ? `<span class="u-reason">${esc(L.reason)}</span>` : "";
-    const by = u.server ? "Installs by itself at night" : "Installs by itself while this page is closed";
+    const by = u.server ? "Installs automatically at night" : "Installs automatically while this page is closed";
     if (u.auto && ready && !u.admin) return ["new", I.arrowUp, `${v} is ready` + levelChip(L.level), (reason || by) + service,
       uBtn("install", "Install now", true) + laterMenu(L) + whatsNew, ""];
     if (u.limited && !ready) return ["new", I.gauge, `Version ${v} is available` + levelChip(L.level), reason || `You're on a limited connection${info("limiteddata")}`,
@@ -90,7 +90,7 @@ function updateBlock(u) {
     + (button ? `<div class="u-acts">${button}</div>` : "") + "</div>";
   if (!["installer-user", "installer-all", "pyz", "pip", "systemd", "demo"].includes(u.how)) return status;   // a tool or Docker updates it
   const note = u.locked ? "Set when ClarityNet was started" : !u.auto ? "Asks you first" : u.server ? "Installs at night (2 to 5 am)"
-    : u.admin ? "Downloads by itself; installing asks for administrator approval" : "Installs while this page is closed";
+    : u.admin ? "Downloads automatically; installing asks for administrator approval" : "Installs while this page is closed";
   return status + `<div class="ab-row"><div><b>Automatic updates${info("autoupdate")}</b><small>${note}</small></div>`
     + `<button class="switch" type="button" role="switch" data-upd="auto" aria-checked="${u.auto}" aria-label="Automatic updates"${u.locked ? " disabled" : ""}><span class="track"><span class="thumb"></span></span></button></div>`;
 }
@@ -181,7 +181,7 @@ $("settings").addEventListener("click", updClick);
 function runHTML(version) {
   return `<h2 id="upd-run-title">Updating to ${esc(version)}</h2><ol class="u-steps">`
     + ["Saving your data", "Installing", "Starting again"].map((text, i) => `<li data-step="${i + 1}"><span class="u-dot">${I.check}</span>${text}</li>`).join("")
-    + `</ol><p class="u-run-note">This page reconnects by itself.${info("updating")}</p>`;
+    + `</ol><p class="u-run-note">This page reconnects automatically.${info("updating")}</p>`;
 }
 function markRun(step) {
   runStep = step;

@@ -1,11 +1,11 @@
 <!-- ClarityNet by LucidaraSoft (https://lucidarasoft.com) | Author: Oshan Pitigala | SPDX-License-Identifier: Apache-2.0 -->
-# Alerts
+# Alerts and notifications
 
-ClarityNet can tell you when a new device joins, a device you watch comes or goes, an important device like your
-NAS goes offline, or the internet stops. Everything is in Settings > **Alerts**.
+ClarityNet can notify you when a new device joins, a watched device joins or leaves, an important device like your
+NAS goes offline, or the internet goes down. Everything is in Settings > **Alerts**.
 
-Contents: [Phone alerts in 2 minutes](#phone-alerts-in-2-minutes) | [Where alerts go](#where-alerts-go) |
-[What sends an alert](#what-sends-an-alert) | [Important devices](#important-devices) | [Calm alerts](#calm-alerts) |
+Contents: [Phone alerts in 2 minutes](#phone-alerts-in-2-minutes) | [Alert channels](#alert-channels) |
+[Alert types](#alert-types) | [Important devices](#important-devices) | [Grouping and quiet hours](#grouping-and-quiet-hours) |
 [Links in alerts](#links-in-alerts) | [Webhook format](#webhook-format)
 
 ## Phone alerts in 2 minutes
@@ -20,9 +20,9 @@ With [ntfy](https://ntfy.sh), a free phone app:
 
 <img src="phone-alerts.png" alt="Adding ntfy on a phone: the QR code to subscribe" width="300">
 
-## Where alerts go
+## Alert channels
 
-**Send alerts to** lists the channels. **This computer** gives desktop notices (not in server mode). Each channel has
+**Send alerts to** lists the channels. **This computer** shows desktop notifications (not in server mode). Each channel has
 **Send a test**, and its form says how to get what it needs.
 
 | Channel | What you need |
@@ -41,18 +41,18 @@ topic on ntfy.sh. Make one in ntfy under Account > Access tokens (or `ntfy token
 to its address, like `https://ntfy.example.com`.
 
 Each channel takes **All alerts** or **Only important** (important devices, the internet and scan problems).
-Sending never holds up a scan: each alert is tried 3 times, and the channel shows the last problem. Tokens,
+Sending never delays a scan: each alert is tried 3 times, and the channel shows the last problem. Tokens,
 passwords and webhook addresses stay in `secrets.json` in the data folder; the page shows only their last 4
 characters, and they never go into logs, saved reports or backups.
 
-## What sends an alert
+## Alert types
 
-**Tell me when** has one switch for each:
+**Notify me when** has one switch for each:
 
 | Event | Starts |
 |---|---|
 | A new device joins | On |
-| A watched device comes or goes (turn on **Alert on come and go** in a device) | On |
+| A watched device joins or leaves (turn on **Alert when it joins or leaves** in a device) | On |
 | An important device is offline longer than its time, and when it is back | On |
 | The internet stops answering (2 checks in a row; needs the internet check), and when it is back | On |
 | Scans keep failing (3 in a row), and when they work again | On in server mode |
@@ -69,14 +69,14 @@ For devices that should always be on, like a NAS, camera or printer: open the de
 was gone. Each important device also shows its **Uptime** (last 24 hours and 7 days, and its last outages), and
 Insights shows them all in one card.
 
-## Calm alerts
+## Grouping and quiet hours
 
-For every channel, and for desktop notices too:
+For every channel, and for desktop notifications too:
 
 - Everything one scan finds comes as one message ("3 new devices: Galaxy-Tab, iPhone, Unknown (Espressif)").
 - At most 10 messages an hour per channel. Then one "More alerts held back", and the rest wait for the summary.
 - **Quiet hours** (for example 23:00 to 07:00): nothing is sent. When they end, each channel gets one message with what
-  happened. **New devices still alert** lets strangers through at once.
+  happened. With **New devices still alert** on, unknown devices are still sent at once.
 - **Daily summary** at a time you pick: devices seen, new devices, outages and internet downtime.
 
 Times follow the clock of the computer that runs ClarityNet (Docker: set `TZ`).

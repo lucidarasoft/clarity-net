@@ -1,5 +1,5 @@
 /* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
-/* ---------- Settings (server mode): Family view, Security and Connected apps, and their form pages ----------
+/* ---------- Settings (server mode): Family view, Security and Integrations, and their form pages ----------
    Sessions, tokens and the activity log are fetched when their page opens. pwOpen: the password page is open;
    tokenForm: the "New token" page; tokenMade: {name, token} just made, shown once; tokensAll: every token shown. */
 let sessionRows = null, pwOpen = false;
@@ -65,18 +65,20 @@ const RIGHTS = [["read", "Read only"], ["change", "Read and change"]];
 const TOKEN_DAYS = [[30, "30 days"], [90, "90 days"], [365, "1 year"], [0, "Never"]];
 const fullDay = at => new Date(at * 1000).toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"});
 
-/* Connected apps: Home Assistant, Prometheus and access tokens (10, then "Show all"). */
+/* Integrations: Home Assistant, Prometheus, access tokens (10, then "Show all") and a way to webhooks (in Alerts). */
 function appsPage() {
   const m = S.mqtt, rows = tokenRows || [], shown = tokensAll ? rows : rows.slice(0, TOKENS_SHOWN);
+  const hooks = ((S.alerts || {}).channels || []).filter(p => p.kind === "webhook").length;
   const tokens = !tokenRows ? looking : !rows.length
-    ? emptyCard("No tokens yet", "Make one for Home Assistant or your own scripts.", '<button class="btn sm solid" type="button" data-tok="new" data-opens="apps/token">New token</button>')
+    ? emptyCard("No tokens yet", "Make one to use the API from your own scripts or apps.", '<button class="btn sm solid" type="button" data-tok="new" data-opens="apps/token">New token</button>')
     : `<ul class="ss-list">${shown.map(tokenRow).join("")}</ul>`
       + (rows.length > shown.length ? `<button class="btn sm ss-more" type="button" data-tok="all">Show all ${rows.length}</button>` : "")
-      + goRow('data-tok="new"', "apps/token", "New token", "For a program that reads ClarityNet", `<span class="go-ico">${PLUS}</span>`);
+      + goRow('data-tok="new"', "apps/token", "New token", "For a script or app that uses the API", `<span class="go-ico">${PLUS}</span>`);
   return [
     m && group("ha", "Home Assistant", goRow('data-mq="open"', "apps/mqtt", "Home Assistant (MQTT)", mqttNote(m), m.on ? "" : '<span class="go-val">Set up</span>'), "mqtt"),
-    group("prom", "Prometheus", metricsRows(), "metrics"),
-    group("tokens", "Access tokens", tokens, "tokens"),
+    group("prom", "Prometheus and Grafana", metricsRows(), "metrics"),
+    group("tokens", "API access tokens", tokens, "tokens"),
+    group("hooks", "Webhooks", goRow('data-go="alerts"', "alerts", "Send alerts to a webhook", hooks ? `${count(hooks, "webhook", "webhooks")} set up` : "Add one in Settings > Alerts"), "webhooks"),
   ];
 }
 
@@ -140,7 +142,7 @@ async function removeToken(button) {
   try {
     tokenRows = (await api("/api/tokens/remove", "POST", {id: button.dataset.id})).tokens;
     renderSettings();
-    toast(`Removed ${row ? row.name : "the token"}. It works no more`, I.check);
+    toast(`Removed ${row ? row.name : "the token"}. It no longer works`, I.check);
     const next = shownLayer.querySelector('[data-tok="remove"]') || shownLayer.querySelector('[data-tok="new"]');
     if (next) next.focus({preventScroll: true});
     loadActivity();
@@ -169,7 +171,7 @@ let mxAsk = false;
 function metricsRows() {
   const on = !!cfg().metrics, url = metricsAddress(), made = (tokenRows || []).filter(t => t.name.startsWith("Prometheus"));
   const last = made[0], note = !made.length ? "Read only, for Prometheus" : `${last.name} · ${last.used ? "Used " + ago(last.used) : "Not used yet"}`;
-  return setRow("Prometheus metrics", "", setSwitch("metrics", on, "Prometheus metrics"), on ? "Counts and answer times at /metrics" : "Off")
+  return setRow("Prometheus metrics", "", setSwitch("metrics", on, "Prometheus metrics"), on ? "Device counts and response times at /metrics" : "Off")
     + (on ? `<div class="set-path mx-url"><span title="${esc(url)}">${esc(url)}</span>`
       + `<button class="copy" type="button" data-copy="${esc(url)}" data-said="the address" aria-label="Copy the scrape address" title="Copy">${I.copy}</button></div>`
       + goRow('data-mx="token"', "apps/metrics-token", "Make a token", tokenRows ? note : "Looking…") : "");

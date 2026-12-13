@@ -1,19 +1,19 @@
 <!-- ClarityNet by LucidaraSoft (https://lucidarasoft.com) | Author: Oshan Pitigala | SPDX-License-Identifier: Apache-2.0 -->
-# ClarityNet API for apps and scripts
+# API and integrations
 
-Home Assistant, Prometheus or your own scripts can read ClarityNet in server mode (`--server`) with an **access
-token**, without your password. The `/api/v1` answers below keep their field names: new fields may come, none goes
+Home Assistant, Prometheus, Grafana or your own scripts can read ClarityNet in server mode (`--server`) with an
+**access token**, without your password. The `/api/v1` responses below keep their field names: new fields may come, none goes
 away or changes meaning within version 1.
 
 ## Make a token
 
-1. Open Settings (the gear) > Connected apps > Access tokens > **New token**.
+1. Open Settings (the gear) > Integrations > Access tokens > **New token**.
 2. Give it a name (for example `Home Assistant`), choose what it can do and when it ends:
    - **Read only** (usual): it can read devices and events.
    - **Read and change**: it can also use the dashboard's own change requests (scan now, rename a device, settings).
    - Ends after 30 days, 90 days, 1 year, or never.
    - Type your password: a new token lets a program in, so ClarityNet asks for it again.
-3. Copy the token now (it starts with `cn_`). It is shown only once; ClarityNet keeps only a scrambled form
+3. Copy the token now (it starts with `cn_`). It is shown only once; ClarityNet keeps only a hash of it
    (SHA-256), so nobody can read it back. Lost it? Remove it and make a new one.
 
 Send it in every request as `Authorization: Bearer cn_...`. Settings shows each token's last use; **Remove** stops
@@ -66,7 +66,7 @@ Devices that joined (`joined`), came back (`back`) or left (`left`), and importa
 work again (`scans_failing`, `scans_ok`).
 `since` is needed. To ask only for new ones, send the `time` of the last event you got.
 
-## Answers
+## Status codes
 
 | Status | When |
 |---|---|
@@ -81,9 +81,10 @@ Wrong tokens count like wrong passwords, from that address only. Only devices on
 
 ## Prometheus metrics
 
-`GET /metrics` gives counts and answer times in the Prometheus text format. It is off until you turn it on:
+`GET /metrics` gives device counts, device status and response times in the Prometheus text format, ready for
+Grafana. It is off until you turn it on:
 
-1. Settings > **Connected apps** > turn on **Prometheus metrics**. The scrape address shows under it, with Copy.
+1. Settings > **Integrations** > turn on **Prometheus metrics**. The scrape address shows under it, with Copy.
 2. Press **Make a token**, type your password, and copy it (a read-only token named `Prometheus`, valid for 1 year; any token works).
 3. Add a scrape job to `prometheus.yml`:
 
@@ -122,8 +123,8 @@ series under the new name; `key` stays the same.
 
 ## Home Assistant example
 
-For home or away of each phone, the easier way is **Settings > Connected apps > Home Assistant (MQTT)**: watched devices
-show up as device trackers by themselves ([server guide](server.md#home-assistant)). The API suits your own sensors.
+For home or away of each phone, the easier way is **Settings > Integrations > Home Assistant (MQTT)**: watched devices
+show up as device trackers automatically ([server guide](server.md#home-assistant)). The API suits your own sensors.
 
 A sensor with the number of devices online, in `configuration.yaml`:
 

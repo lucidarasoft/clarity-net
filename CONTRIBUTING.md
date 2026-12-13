@@ -2,7 +2,7 @@
 
 Thank you for helping. ClarityNet uses only the Python standard library (3.8 or newer): please keep it that way.
 
-## Start in one minute
+## Quick start
 
 ```
 git clone https://github.com/lucidarasoft/clarity-net
@@ -17,7 +17,7 @@ Every change in behaviour gets a test in the module's file in `tests/`; a bug fi
 fix. UI text is short; explanations go in the "i" tips (`TIPS` in `src/claritynet/web/core.js`). Check light and dark
 themes and a phone width.
 
-## Project
+## Project layout
 
 ```
 clarity-net/

@@ -14,18 +14,18 @@
 </p>
 <p align="center">
   <b><a href="https://github.com/lucidarasoft/clarity-net/releases/latest">Download for Windows</a></b> ·
-  <code>pipx install claritynet</code> · <a href="#get-it">Docker, Linux service, Home Assistant</a>
+  <code>pipx install claritynet</code> · <a href="#install">Docker, Linux service, Home Assistant</a>
 </p>
 <p align="center">
-  <a href="#features">Features</a> · <a href="#how-it-compares">Compare</a> · <a href="#guides">Guides</a> ·
-  <a href="https://lucidarasoft.com">LucidaraSoft</a>
+  <a href="#features">Features</a> · <a href="#integrations">Integrations</a> · <a href="#comparison">Comparison</a> ·
+  <a href="#documentation">Documentation</a> · <a href="https://lucidarasoft.com">LucidaraSoft</a>
 </p>
 <p align="center">
   <img src="https://raw.githubusercontent.com/lucidarasoft/clarity-net/main/docs/dashboard.png" alt="The ClarityNet dashboard: a radar of devices and the device list" width="72%">
   <img src="https://raw.githubusercontent.com/lucidarasoft/clarity-net/main/docs/find-it.png" alt="Find it on a phone: a tablet was found and named" width="25%">
 </p>
 
-## Get it
+## Install
 
 **Windows:** download `ClarityNet-Setup-<version>.exe` from the
 **[latest release](https://github.com/lucidarasoft/clarity-net/releases/latest)** and run it. No administrator rights needed.
@@ -37,7 +37,7 @@ pipx install claritynet
 claritynet
 ```
 
-**All day on a Raspberry Pi, NAS or Linux server, with Docker:**
+**Docker** (24/7 on a Raspberry Pi, NAS or Linux server):
 
 ```
 docker run -d --name claritynet --network host --restart unless-stopped \
@@ -50,58 +50,74 @@ docker logs claritynet
 
 The log shows the address and a one-time setup code. Open the address on your phone and choose a password.
 
-**All day on Linux without Docker** (a system service, starts at every boot):
+**Linux service** (24/7 without Docker, starts at every boot):
 
 ```
 sudo pipx install --global claritynet
 sudo claritynet --service on
 ```
 
-**Home Assistant OS:** Settings > Add-ons > Add-on store > menu (three dots) > Repositories, add
+**Home Assistant add-on:** Settings > Add-ons > Add-on store > menu (three dots) > Repositories, add
 `https://github.com/lucidarasoft/clarity-net#home-assistant`, then install **ClarityNet**.
 
-More ways (one file with no install, `pip`, a Windows PC or Mac at boot, NAS): the
+More ways to install (single file, `pip`, Windows or Mac service, NAS): the
 [install guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/guide.md#install) and the
 [server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md).
-Try it first with made-up devices: `claritynet --demo`. Only scan networks you own or may scan.
+To try a demo with sample devices: `claritynet --demo`. Only scan networks you own or have permission to scan.
 
 ## Features
 
-**See your network**
-- Live radar and device list, Wi-Fi or cable
-- Who is home when: presence timelines and an Activity log you can search
-- Insights: devices online by hour, regulars and visitors, uptime of important devices
-- Each network apart (home, office, cafe), known by its router
+### Device discovery
+- Live radar and device list, for Wi-Fi and wired devices
+- Presence timeline for each device, and an activity log you can search
+- Insights: devices online by hour, regular devices and visitors, uptime of important devices
+- Separate history for each network (home, office, cafe), recognised by its router
 
-**Know which device is which**
-- Names devices give themselves (DHCP, mDNS, NetBIOS, UPnP) and the maker
-- **Find it:** turn a device's Wi-Fi off and on, ClarityNet points to it
-- **Who's this?** cards to name new devices one by one
-- What a device offers (web page, file sharing, printing), checked slowly and only on networks you trust
+### Device identification
+- Device names from DHCP, mDNS, NetBIOS and UPnP, and the device maker
+- **Find it:** turn a device's Wi-Fi off and on, and ClarityNet shows which one it is
+- **Who's this?** cards help you name new devices one by one
+- Service detection (web page, file sharing, printing), only on networks you trust
 
-**Get told**
-- A new device joins, a device you watch comes or goes, an important device is offline, the internet stops
-- To your phone with ntfy, Pushover, Gotify, Telegram, Discord, Slack, Microsoft Teams, email or a webhook
-- Calm: one message per scan, quiet hours, a daily summary, an hourly limit
-- An "It's mine" button in ntfy alerts marks a new device as known
+### Alerts and notifications
+- New device joins, watched device joins or leaves, important device offline, internet down
+- Send to ntfy, Pushover, Gotify, Telegram, Discord, Slack, Microsoft Teams, email or a webhook
+- Fewer, grouped alerts: one message per scan, quiet hours, a daily summary and an hourly limit
+- Mark a new device as known from the alert (**It's mine** button in ntfy)
 
-**Run it all day**
-- Docker (amd64, arm64, 32-bit ARM), Linux service, Windows or Mac at boot, Home Assistant add-on
-- Owner password, two-step verification (2FA), and a view-only family password
-- Open it from any phone at home; add it to the home screen
-- Home Assistant (MQTT), a read API with tokens, Prometheus metrics, a health check
+### 24/7 monitoring
+- Docker (amd64, arm64, 32-bit ARM), Linux service, Windows or Mac service, Home Assistant add-on
+- Open the dashboard from any phone or computer at home, and add it to your phone's home screen
+- Uptime and offline alerts for important devices, such as a NAS, camera or printer
 
-**Private by design**
-- No account, no cloud, no tracking; the page loads nothing from the internet
-- Only the Python standard library; one Windows installer with its own Python
-- Signed automatic updates, with your names and history kept; backup and restore
+### Security and privacy
+- Owner password, two-step verification (2FA), and a read-only family password
+- No account, no cloud, no tracking. The dashboard and saved reports work offline
+- Signed automatic updates that keep your names and history; backup and restore
+
+## Integrations
+
+| Integration | What you get |
+|---|---|
+| **Prometheus and Grafana** | Device counts, device status and response times at `/metrics`, ready for Grafana dashboards |
+| **REST API** | Devices and events as JSON, with access tokens you can remove at any time |
+| **Home Assistant** | An add-on, and presence over MQTT: watched devices show up as home or away, with no YAML |
+| **Webhooks** | Each alert as JSON to your own address (n8n, Node-RED, Home Assistant), with an optional signature |
+| **Notifications** | ntfy, Pushover, Gotify, Telegram, Discord, Slack, Microsoft Teams and email |
+| **Health check** | `/healthz` for Uptime Kuma, Docker and other monitors |
+
+Prometheus, the API and MQTT work in server mode (Docker, Linux service, Home Assistant add-on or
+`claritynet --server`). Set them up in Settings > **Integrations**. Guide:
+[API and integrations](https://github.com/lucidarasoft/clarity-net/blob/main/docs/api.md).
+
+## Screenshots
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/lucidarasoft/clarity-net/main/docs/insights.png" alt="Insights in the dark theme: devices online by hour, the last 7 days, most online devices and uptime" width="66%">
   <img src="https://raw.githubusercontent.com/lucidarasoft/clarity-net/main/docs/phone-alerts.png" alt="Adding ntfy alerts on a phone: scan the QR code to subscribe" width="27%">
 </p>
 
-## How it compares
+## Comparison
 
 | | ClarityNet | [NetAlertX](https://github.com/netalertx/NetAlertX) | [WatchYourLAN](https://github.com/aceberg/WatchYourLAN) | [Fing](https://www.fing.com) |
 |---|---|---|---|---|
@@ -109,29 +125,29 @@ Try it first with made-up devices: `claritynet --demo`. Only scan networks you o
 | Windows and macOS app | Yes | ? | ? | Yes |
 | Docker / Linux server | Yes | Yes | Yes | Fing Agent |
 | Home Assistant add-on | Yes | Yes | ? | ? |
-| Works with no account or cloud | Yes | Yes | Yes | Account for sync |
+| No account or cloud needed | Yes | Yes | Yes | Account for sync |
 | Built-in sign-in with 2FA | Yes | ? | No (uses an outside sign-in tool) | ? |
-| Alerts | 9 services, calm by design | 80+ services (Apprise) | Many services (Shoutrrr) | In the Fing app |
-| Point to a device by turning its Wi-Fi off and on | Yes | ? | ? | ? |
+| Alerts | 9 channels, grouped | 80+ services (Apprise) | Many services (Shoutrrr) | In the Fing app |
+| Find a device by turning its Wi-Fi off and on | Yes | ? | ? | ? |
 | Several subnets or sites at once | No (one network at a time) | Yes | Yes (several interfaces) | ? |
 | Plugins | No | Yes | ? | ? |
 | API and Prometheus metrics | Yes | Yes | Yes | ? |
 
 From each project's own README or website. "?" means we could not confirm it, not that
 it is missing. Fing is known for its device recognition, and NetAlertX for its many plugins and support for several
-sites. ClarityNet aims to be the easiest to start on any computer, and calm to live with.
+sites. ClarityNet aims to be the easiest to install on any computer, with few but useful alerts.
 
-## Guides
+## Documentation
 
-- [Install and use](https://github.com/lucidarasoft/clarity-net/blob/main/docs/guide.md): every way to install, commands, updates, your data
-- [Alerts](https://github.com/lucidarasoft/clarity-net/blob/main/docs/alerts.md): phone alerts, what they say, quiet hours, webhooks
-- [Server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md): Docker, Linux service, NAS, Home Assistant, sign-in, HTTPS, problems and fixes
-- [API](https://github.com/lucidarasoft/clarity-net/blob/main/docs/api.md): tokens, devices, events, Prometheus
-- [Security](https://github.com/lucidarasoft/clarity-net/blob/main/docs/security.md): what ClarityNet does to keep you safe
+- [Install and use](https://github.com/lucidarasoft/clarity-net/blob/main/docs/guide.md): all install options, commands, updates, your data
+- [Alerts and notifications](https://github.com/lucidarasoft/clarity-net/blob/main/docs/alerts.md): channels, alert types, quiet hours, webhooks
+- [Server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md): Docker, Linux service, NAS, Home Assistant, sign-in, HTTPS, troubleshooting
+- [API and integrations](https://github.com/lucidarasoft/clarity-net/blob/main/docs/api.md): access tokens, devices, events, Prometheus and Grafana, Home Assistant
+- [Security](https://github.com/lucidarasoft/clarity-net/blob/main/docs/security.md): how ClarityNet protects your data
 
 ## Privacy and security
 
-Your device list stays on your computer or server. ClarityNet asks GitHub once a day for a signed update (no names,
+Your device list stays on your computer or server. ClarityNet checks GitHub once a day for a signed update (no names,
 no ID; `--no-update-check` stops it), and sends alerts only to the channels you add.
 To report a security problem privately, see [SECURITY.md](https://github.com/lucidarasoft/clarity-net/blob/main/SECURITY.md).
 

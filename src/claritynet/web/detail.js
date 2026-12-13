@@ -86,7 +86,7 @@ function detailHTML(d) {
       </select></label>`}
       <label class="fld"><span>Group${info("group")}</span><input class="grp" list="groups" maxlength="30" autocomplete="off" value="${esc(d.group)}" placeholder="For example: Living room"></label>
       <label class="fld"><span>Note${info("note")}</span><textarea class="note" maxlength="500" rows="2" placeholder="For example: Dad's work laptop">${esc(d.note)}</textarea></label>
-      <div class="toggles">${d.self || d.gateway ? "" : toggleRow("Known", "known", d.known, "known")}${d.self ? "" : toggleRow("Alert on come and go", "watch", d.watch, "watch")
+      <div class="toggles">${d.self || d.gateway ? "" : toggleRow("Known", "known", d.known, "known")}${d.self ? "" : toggleRow("Alert when it joins or leaves", "watch", d.watch, "watch")
         + toggleRow("Important", "important", !!d.important, "important") + (d.important ? importantTime(d) : "")}</div>
       ${d.self ? "" : `<button class="link danger" type="button" data-act="clear-device">Clear this device's history</button>`}
     </section>`;

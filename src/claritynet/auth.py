@@ -703,7 +703,7 @@ class Tokens:
             data = None
         items = data.get("tokens") if isinstance(data, dict) else None
         if not isinstance(items, list):
-            log("WARN", f"Access tokens in {self.path.name} could not be read, so none works. Make new ones in Settings > Connected apps.")
+            log("WARN", f"Access tokens in {self.path.name} could not be read, so none works. Make new ones in Settings > Integrations.")
             return
         for item in items:
             if (isinstance(item, dict) and all(isinstance(item.get(k), str) for k in ("id", "name", "hash"))
@@ -715,7 +715,7 @@ class Tokens:
         return {k: item[k] for k in ("id", "name", "rights", "made", "ends", "used")}
 
     def public(self):
-        """Every token for Settings > Connected apps, the newest first: never the token or its hash."""
+        """Every token for Settings > Integrations, the newest first: never the token or its hash."""
         with self.lock:
             return sorted(map(self._public, self.items.values()), key=lambda item: -item["made"])
 

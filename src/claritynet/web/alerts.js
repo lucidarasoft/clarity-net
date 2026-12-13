@@ -1,5 +1,5 @@
 /* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
-/* ---------- Settings > Alerts: where alerts go, the channel forms, Tell me when, quiet times ---------- */
+/* ---------- Settings > Alerts: where alerts go, the channel forms, Notify me when, quiet times ---------- */
 /* Alerts, all in one place: where they go (this computer's desktop notices, the channels the owner adds, and the address
    their links open), and, while any alerts go somewhere, what they tell, when, and from which networks. With nowhere
    to send them yet, the kinds of channel show at once, so the first one is one tap away. */
@@ -14,7 +14,7 @@ function alertsPage() {
   const any = alertsAny();
   return [
     group("to", "Send alerts to", to, "channels"),
-    any && group("when", "Tell me when", rulesHTML(c), "rules"),
+    any && group("when", "Notify me when", rulesHTML(c), "rules"),
     any && group("calm", "Quiet times", calmRows(c)),
     any && group("nets", "Which networks",
       setRow("New networks", "newnets", choice("new_net", [["ask", "Ask"], ["on", "On"], ["off", "Off"]], c.new_net || "ask"), S.server ? "When ClarityNet joins one" : "When this computer joins one")
@@ -285,9 +285,9 @@ function channelAction(button) {
   }
 }
 
-/* "Tell me when": a switch per event that sends alerts (to every channel and this computer's desktop notices). The
+/* "Notify me when": a switch per event that sends alerts (to every channel and this computer's desktop notices). The
    internet rule needs the internet check, and says so with a way to turn it on; sign-ins exist only on a server. */
-const RULES = [["new", "A new device joins", "rulenew"], ["watch", "A watched device comes or goes", "rulewatch"],
+const RULES = [["new", "A new device joins", "rulenew"], ["watch", "A watched device joins or leaves", "rulewatch"],
                ["important", "An important device is offline", "ruleimportant"], ["internet", "The internet stops answering", "ruleinternet"],
                ["scans", "Scans keep failing", "rulescans"], ["address", "A known device gets a new address", "ruleaddress"],
                ["signin", "Someone signs in from a new device", "rulesignin"], ["update", "A new version is out", "ruleupdate"]];

@@ -540,7 +540,7 @@ def make_parser():
     add("--no-browser", action="store_true", help="don't open the browser automatically")
     add("--demo", action="store_true", help="show made-up devices instead of scanning")
     add("--server", action="store_true", env="SERVER=1",
-        help="run all day with no browser or tray; open the dashboard from other devices")
+        help="run as a server, 24/7, with no browser or tray; open the dashboard from other devices")
     add("--listen", type=listen_type, metavar="ADDRESS", env="LISTEN",
         help=f"server mode: the address to listen on: {SERVER_LISTEN} (the default, every IPv4 address), "
              ":: (IPv6 too) or 127.0.0.1 (this computer only, behind a reverse proxy)")
@@ -572,7 +572,7 @@ def make_parser():
                                           "exit: names, groups and notes fill only empty ones, history is joined")
     add("--replace", action="store_true", help="with --restore: replace every network and device with the backup's")
     add("--updates", type=on_off, choices=("on", "off"), env="UPDATES",
-        help="install new versions by themselves while the dashboard page is closed (on, the default), "
+        help="install new versions automatically while the dashboard page is closed (on, the default), "
              "or only tell you (off); remembered. The variable sets it for one run and the page can't change it")
     add("--no-update-check", action="store_true", env="UPDATE_CHECK=off", help="never ask GitHub for a newer version")
     add("--quiet", action="store_true", env="QUIET=1", help="server mode: log only warnings and errors")
@@ -748,7 +748,7 @@ def main():
                                                  server=args.server)
     alerts = None if args.save else Alerts(store, None if args.demo else cache_dir() / "secrets.json", server=args.server,   # a report sends none
                                            state_path=None if args.demo else cache_dir() / "alerts.json")
-    mqtt = Mqtt(store, alerts.secrets) if args.server else None     # Home Assistant presence (Settings > Connected apps)
+    mqtt = Mqtt(store, alerts.secrets) if args.server else None     # Home Assistant presence (Settings > Integrations)
     scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store, updater=updater, server=args.server, env=used,
                       alerts=alerts, mqtt=mqtt)
 

@@ -28,7 +28,7 @@ const CAT_ICONS = {
   quit: `<path d="M12 3.5v8M7 6.5a7 7 0 1 0 10 0"/>`,
 };
 const CATS = [["general", "General"], ["scanning", "Scanning"], ["alerts", "Alerts"], ["networks", "Networks"], ["family", "Family view"],
-              ["security", "Security"], ["apps", "Connected apps"], ["data", "Data and backup"], ["about", "About and updates"]];
+              ["security", "Security"], ["apps", "Integrations"], ["data", "Data and backup"], ["about", "About and updates"]];
 const SERVER_CATS = ["family", "security", "apps"];
 const catsShown = () => CATS.filter(([key]) => !SERVER_CATS.includes(key) || (S && S.server));
 const catTitle = key => key === "about" && !S.update ? "About" : CATS.find(([k]) => k === key)[1];
@@ -396,7 +396,8 @@ function rootSummary(key) {
   if (key === "networks") return count(nets.length, "network", "networks") + (hasBells() ? ` · ${nets.filter(n => n.alerts).length} with alerts` : "");
   if (key === "family") return S.family ? "On" : "Off";
   if (key === "security") return noPassword() ? "Password not set" : (S.two_step || {}).on ? "Two-step on" : "Password only";
-  if (key === "apps") return [S.mqtt ? `Home Assistant ${S.mqtt.on ? "on" : "off"}` : "", `Metrics ${c.metrics ? "on" : "off"}`].filter(Boolean).join(" · ");
+  if (key === "apps") return !(S.mqtt && S.mqtt.on) && !c.metrics ? "Home Assistant, Prometheus, API, webhooks"     // none on yet: what is here
+    : [S.mqtt ? `Home Assistant ${S.mqtt.on ? "on" : "off"}` : "", `Prometheus ${c.metrics ? "on" : "off"}`].filter(Boolean).join(" · ");
   if (key === "data") return [dataSize((S.data || {}).bytes), count(nets.length, "network", "networks")].filter(Boolean).join(" · ");
   const u = upd();
   return [S.version, !u ? "" : u.how === "home-assistant" ? "Updated by Home Assistant" : u.latest ? "Update available"

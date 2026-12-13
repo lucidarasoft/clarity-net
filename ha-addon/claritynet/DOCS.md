@@ -35,9 +35,9 @@ ClarityNet can show the devices you watch as device trackers (home or away), wit
 
 1. Install the **Mosquitto broker** add-on and add the **MQTT** integration.
 2. Make a Home Assistant user for ClarityNet (**Settings > People**).
-3. In ClarityNet: **Settings > Connected apps > Home Assistant (MQTT)**. Broker: `localhost`, port 1883,
+3. In ClarityNet: **Settings > Integrations > Home Assistant (MQTT)**. Broker: `localhost`, port 1883,
    that user and its password. Choose **Test connection**, then **Save and turn on**.
-4. Open a device in ClarityNet and turn on **Alert on come and go**. It shows up in Home Assistant.
+4. Open a device in ClarityNet and turn on **Alert when it joins or leaves**. It shows up in Home Assistant.
 
 A device turns away after it is missing for the **Gone after** time (ClarityNet's Settings > Scanning). When
 ClarityNet stops, its entities show as unavailable. Turning the integration off removes them.
