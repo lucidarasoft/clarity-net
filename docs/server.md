@@ -32,8 +32,8 @@ sudo claritynet --service on
 journalctl -u claritynet
 ```
 
-**A Windows PC or Mac that stays on.** Windows: in the installer, tick **Server mode**
-(or, in a terminal opened as administrator: `claritynet --service on`). Mac: install with `pipx install claritynet`,
+**A Windows PC or Mac that stays on.** Windows: in ClarityNet, Settings > General > **Server mode** > **Turn on**
+(or tick **Server mode** in the installer). Windows asks for approval. Mac: install with `pipx install claritynet`,
 then `sudo claritynet --service on`. Then open `http://127.0.0.1:8765` on that computer.
 
 **Home Assistant OS.** Settings > Add-ons > Add-on store > menu (three dots) > **Repositories**, add
@@ -69,7 +69,7 @@ The log shows lines like these (your address and code differ):
 1. On your phone or laptop, open the address. `http://<computer name>.local:8765` often works too.
 2. Type the setup code. It works for 60 minutes; restart ClarityNet for a new one. A browser on the server itself
    needs no code if it opens `http://127.0.0.1:8765` (the server's network address asks for the code there too).
-3. Choose a password of at least 15 characters. **Suggest a passphrase** gives four easy words. Save it in your
+3. Choose a password of at least 15 characters. **Suggest a passphrase** makes a password of four random words. Save it in your
    password manager, then choose **Save and open**.
 4. Other devices sign in with that password. **Keep me signed in** keeps a device signed in for 30 days from its
    last visit.
@@ -119,7 +119,7 @@ docker run -d --name claritynet --network host --restart unless-stopped \
   ghcr.io/lucidarasoft/claritynet:1
 ```
 
-- Your data stays in the `claritynet` folder next to `compose.yaml`, through restarts and new images.
+- Your data is in the `claritynet` folder next to `compose.yaml`. Your data is kept after restarts and image updates.
 - The image has only two rights: `NET_RAW` (ping) and `NET_BIND_SERVICE` (hearing the names phones give when they
   join, on port 67). Its files can't change while it runs.
 - Another port: add `CLARITYNET_PORT: "9000"` under `environment` (not `--port`, so the health check follows).
@@ -144,8 +144,8 @@ the [releases](https://github.com/lucidarasoft/clarity-net/releases/latest) in `
 | Command | What it does |
 |---|---|
 | `claritynet --service status` | Is it running, on which port, where its data is |
-| `sudo claritynet --service on --port 9000` | Another port (run it again any time; it updates the service) |
-| `sudo claritynet --service off` | Remove the service. Your data stays in `/var/lib/claritynet` |
+| `sudo claritynet --service on --port 9000` | Another port (run it again to change the port; it updates the service) |
+| `sudo claritynet --service off` | Remove the service. Your data is kept in `/var/lib/claritynet` |
 | `sudo systemctl restart claritynet` | Start it again |
 | `sudo claritynet --set-password` | A new owner password (every device is signed out) |
 | `sudo claritynet --update` | Install a new version now |
@@ -164,26 +164,36 @@ the [releases](https://github.com/lucidarasoft/clarity-net/releases/latest) in `
 
 ## Windows or Mac at boot
 
-ClarityNet starts each time the computer starts, even before anyone signs in. It runs as you, keeps your data in your normal
-ClarityNet folder, and has no tray icon: open it in a browser.
+ClarityNet starts each time the computer starts, even before anyone signs in. It runs as your user and uses your
+normal data folder. It has no tray icon: open it in a browser.
 
 - **Windows:** a scheduled task that starts a minute after Windows starts. Windows keeps no password for it, so
-  changing your Windows password changes nothing. The installed app, from an administrator terminal:
-  `"%LOCALAPPDATA%\Programs\ClarityNet\ClarityNet.exe" --service on` (an install for everyone:
-  `"C:\Program Files\ClarityNet\ClarityNet.exe" --service on`).
+  changing your Windows password changes nothing. The easy way: Settings > General > **Server mode** > **Turn on**.
+  Windows asks for approval (an administrator's password, if your account is not one); the app then closes and the
+  page opens the server.
 - **Mac:** a LaunchDaemon that starts ClarityNet at every boot, as you (never as root).
+
+The command, for each way you installed it (Windows: a normal terminal; Windows asks for approval):
+
+| Installed with | Turn it on |
+|---|---|
+| The Windows installer | `claritynet --service on` (open a new terminal after you install) |
+| `pip` or `pipx` on Windows | `claritynet --service on`, or always: `py -m claritynet --service on` |
+| The `.pyz` file | `py claritynet.pyz --service on` (in its folder; Mac: `sudo python3 claritynet.pyz --service on`) |
+| From source | `py run.py --service on` |
+| `pipx` on a Mac | `sudo claritynet --service on` |
 
 | Command | What it does |
 |---|---|
 | `claritynet --service status` | Is it running, on which port |
-| `claritynet --service on --port 9000` | Another port (run it again any time) |
-| `claritynet --service off` | Remove it (as administrator, or with `sudo` on a Mac). Your data stays |
+| `claritynet --service on --port 9000` | Another port (run it again to change the port) |
+| `claritynet --service off` | Remove it (Mac: with `sudo`). Your data is kept |
 
 - `--service on` turns off **Start at sign-in**, and turning on **Start at sign-in** removes the server at boot.
 - The computer must not sleep: Windows Settings > System > Power > **Never** (when plugged in); Mac: System
   Settings > Energy > **Prevent automatic sleeping**.
-- Windows Firewall: the installer's rule lets phones in. Running from Python (`pip`, `.pyz`) instead? Allow that
-  `python.exe` on private networks.
+- Windows Firewall: the installer's rule lets phones in; turning server mode on adds it when it is missing. Running
+  from Python (`pip`, `.pyz`) instead? Allow that `python.exe` on private networks.
 - Updates: the Windows app installed **for me only** updates automatically at night. An install **for everyone** needs an
   administrator for each update, so Settings shows a download link instead. On a Mac, the `.pyz` or `pip` copy
   updates automatically at night.
@@ -422,12 +432,18 @@ Docker: `--port 9000`.
 **"HTTPS can't start: ..."** ClarityNet can't read the certificate or the key, or they don't belong together. Check
 both paths (in Docker, the paths inside the container) and that the key has no password.
 
-**Windows: "Windows refused schtasks /create."** Run the terminal as administrator. On a work computer, a policy may
-block tasks that run while nobody is signed in.
+**Windows: "Windows did not accept the task that starts the server."** On a work computer, a policy may block tasks
+that run while nobody is signed in. If an administrator approved it for your standard account, Windows may also refuse
+a task for another account. Then ask your administrator, or run `claritynet --server` while you are signed in.
 
-**Windows or Mac: `--service status` says "not running".** Restart the computer, or start it now: Windows
-`schtasks /run /tn ClarityNet` (as administrator), Mac
-`sudo launchctl kickstart system/com.lucidarasoft.claritynet.server`.
+**Windows: "Not turned on. Windows approval was not given."** Try again and choose **Yes** in the Windows prompt. The
+prompt may wait in the taskbar: look for a flashing shield icon.
+
+**Windows: `claritynet` is not found.** Open a new terminal after you install (the installer adds `claritynet` to
+the PATH). Installed with `pip`: use `py -m claritynet`.
+
+**Windows or Mac: `--service status` says "not running".** Restart the computer, or run `claritynet --service on`
+again. Mac: `sudo launchctl kickstart system/com.lucidarasoft.claritynet.server`.
 
 **Other problems.** The log (`docker logs claritynet`, `journalctl -u claritynet`) says what happened. Open an
 [issue](https://github.com/lucidarasoft/clarity-net/issues) with the step and the message.
@@ -435,7 +451,7 @@ block tasks that run while nobody is signed in.
 ## Updates
 
 Settings > About and updates shows a new version. Every update is signed by LucidaraSoft and checked before it
-installs, and your data stays. With **Automatic updates** on, a server installs a new version at night (2 to 5 am,
+installs, and your data is kept. With **Automatic updates** on, a server installs a new version at night (2 to 5 am,
 server time) when no page has been open for 10 minutes; a security fix doesn't wait. Only the owner can start or
 postpone an update.
 

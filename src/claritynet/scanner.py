@@ -86,10 +86,12 @@ def find_network(chosen=None):
 class Scanner:
     """Runs scans in the background and keeps the latest result for the dashboard."""
 
-    def __init__(self, subnet=None, demo=False, on_done=None, store=None, updater=None, server=False, env=(), alerts=None, mqtt=None):
+    def __init__(self, subnet=None, demo=False, on_done=None, store=None, updater=None, server=False, env=(), alerts=None, mqtt=None,
+                 switch=None):
         self.subnet, self.demo, self.on_done, self.updater = subnet, demo, on_done, updater
         self.alerts = alerts                                      # the alert channels (alerts.Alerts), or None (--save, tests)
         self.mqtt = mqtt                                          # Home Assistant presence (mqtt.Mqtt, server mode), or None
+        self.switch = switch                                      # Settings > General > Server mode (actions.ServerSwitch), or None
         self.server, self.address = server, ""                    # server mode (--server), and its address on this computer
         self.addresses = []                                       # server mode: where other devices open it (DashboardServer.urls)
         self.env = list(env)                                      # options set by CLARITYNET_ variables: names only, never values
@@ -451,6 +453,7 @@ class Scanner:
                 "alerts": {"channels": self.alerts.state() if self.alerts else [], "link": store.settings["alert_link"],
                            "auto": "" if store.settings["alert_link"] else self.link_base(), "rules": store.rules(self.server)},
                 "startup": None if self.demo or self.server else startup_enabled(), "data": store.facts(),
+                "boot": self.switch.state() if self.switch else None,
                 "version": self.updater.shown_version if self.updater else __version__,
                 "build": __build__,                                   # saved reports record which build made them
                 **({"update": self.updater.state()} if self.updater else {}),

@@ -27,7 +27,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import auth as signin
 from . import metrics
-from .actions import desktop_notify, open_on_computer, probe, set_startup, wake
+from .actions import desktop_notify, open_on_computer, probe, set_startup, sign_in_start_off, startup_file, wake
 from .alerts import Invalid, label, sessions_link
 from .log import log, plain
 from .store import BACKUP_MOST, CLEAN
@@ -44,16 +44,16 @@ OPEN = ("/api/setup", "/api/login", "/api/login/code", "/api/logout",  # server 
 SESSION_ONLY = ("/api/password", "/api/passphrase", "/api/sessions", "/api/sessions/end",    # the owner's own, never a token
                 "/api/security-log", "/api/tokens", "/api/tokens/new", "/api/tokens/remove", "/api/viewer", "/api/two-step")
 VIEWER_OK = ("/api/ping",)                        # all a family (viewer) session may change: every other route is 403
-VIEWER_HIDDEN = ("alerts", "update", "env", "data", "startup", "mqtt")   # state a family session never gets (alert channels, files)
+VIEWER_HIDDEN = ("alerts", "update", "env", "data", "startup", "mqtt", "boot")   # state a family session never gets (alert channels, files)
 VIEWING_ONLY = "Viewing only."
 OWNER = OPEN + SESSION_ONLY                       # server mode only
-NO_TOKEN = SESSION_ONLY + ("/api/restore", "/api/update")   # never with an access token, whatever it may do (desktop mode too)
+NO_TOKEN = SESSION_ONLY + ("/api/restore", "/api/update", "/api/service")   # never with an access token, whatever it may do (desktop mode too)
 V1 = ("/api/v1/devices", "/api/v1/events")       # the stable read API for other programs (docs/api.md)
 FORWARDED = ("X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "Forwarded", "X-Real-IP")   # set by reverse proxies
 TLS_LOOK_EVERY = 300                              # replaced certificate files are noticed within this (seconds)
 MAX_BODY = 16 * 1024                              # the biggest request the dashboard sends is far smaller (a backup: BACKUP_MOST)
 MAX_READ = 1024 * 1024                            # bigger bodies are still read (and refused with 413), up to this
-LIVE_ONLY = ("update", "server", "listen", "addresses", "env", "alerts", "mqtt")   # state a saved report leaves out
+LIVE_ONLY = ("update", "server", "listen", "addresses", "env", "alerts", "mqtt", "boot")   # state a saved report leaves out
 PRESENCE = ("/api/device", "/api/forget", "/api/known", "/api/clear", "/api/restore", "/api/settings", "/api/integrations")
                                                   # changes Home Assistant may need to hear about (Scanner.share)
 HOME = tuple(ipaddress.ip_network(net) for net in (          # server mode answers these sources (--allow-from replaces it)
@@ -112,6 +112,10 @@ def with_nonce(page, nonce):
 
 class Forbidden(Exception):
     """The action is not allowed here (403), with a message for the person."""
+
+
+class Accepted(dict):
+    """An action's answer sent with 202: the work goes on in the background."""
 
 
 class TlsError(Exception):
@@ -632,6 +636,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(403, {"error": "Not on a server."})
                 return
             self.send_json(200, {"ok": True})
+            if self.scanner.switch and self.scanner.switch.busy():
+                sign_in_start_off(startup_file())     # the new server at boot asked: it replaces the sign-in start
             if not self.scanner.server:           # a server writes its own last line (cli.main)
                 print("\n  Stopped from the dashboard.\n")
             threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -660,7 +666,7 @@ class Handler(BaseHTTPRequestHandler):
             if answer is None:
                 self.send_state()
             else:
-                self.send_json(200, answer)
+                self.send_json(202 if isinstance(answer, Accepted) else 200, answer)
             if self.server.after_change:          # the tray icon shows the new counts (Windows)
                 self.server.after_change()
 
@@ -721,6 +727,21 @@ class Handler(BaseHTTPRequestHandler):
         if self.scanner.demo:
             raise ScanError("Not in the demo.")
         set_startup(bool(self.body().get("on")), self.server.asked_port)
+
+    def service(self):
+        """Settings > General > Server mode on Windows: {"on": true | false}. Only this desktop app's own page: never a
+        server (so never a family session or a phone), never a token, and the browser must name this page (Origin;
+        curl and other programs on this computer get 403). The body gives only on or off: the command, port, folder
+        and account come from this program (ServerSwitch). The Windows approval prompt is the real consent. Answers
+        202 {port} at once; S.boot shows how it goes."""
+        self.desktop_only()
+        if not self.headers.get("Origin"):
+            raise Forbidden("Not allowed")
+        on = self.body().get("on")
+        if not isinstance(on, bool) or not self.scanner.switch:
+            raise ValueError
+        self.scanner.switch.start(on)
+        return Accepted(port=self.server.asked_port)
 
     def open_on(self):
         self.desktop_only()
@@ -1045,6 +1066,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/clear": (clear, "That could not be cleared."),
         "/api/restore": (restore, "That file could not be read."),
         "/api/startup": (startup, "That setting could not be read."),
+        "/api/service": (service, "Server mode is changing already."),
         "/api/open": (open_on, "That can't be opened here."),
         "/api/ping": (ping, "That device is not on the network right now."),
         "/api/makers": (makers, UNREADABLE),

@@ -21,6 +21,36 @@ const AUTH_FORGOT = "Run this on the server: <code>claritynet --set-password</co
   + "<br>Linux service: <code>sudo claritynet --set-password</code><br>Every device is then signed out.";
 const AUTH_STAR = `<svg class="star" viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0,-11 L2.6,-2.6 L11,0 L2.6,2.6 L0,11 L-2.6,2.6 L-11,0 L-2.6,-2.6 Z"/><circle r="2"/></svg>`;
 const authInfo = key => `<button class="info" type="button" data-tip="${key}" aria-label="More information" aria-expanded="false">i</button>`;
+
+/* ---------- the "i" tips, on both pages ----------
+   A tip is a string (\n starts a new line), or a list for a long one: a lead sentence (in bold), then plain lines as
+   paragraphs and "- " lines as a list; at most 6 items, more belongs in the docs. `code` in backticks shows as code.
+   All text is escaped. */
+const authEsc = text => String(text).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const tipInline = text => authEsc(text).replace(/`([^`]+)`/g, "<code>$1</code>");
+function tipHTML(value) {
+  if (!Array.isArray(value)) return tipInline(value || "").split("\n").join("<br>");
+  let html = `<p class="tip-lead">${tipInline(value[0])}</p>`, list = "";
+  for (const line of value.slice(1)) {
+    if (line.startsWith("- ")) { list += `<li>${tipInline(line.slice(2))}</li>`; continue; }
+    if (list) { html += `<ul>${list}</ul>`; list = ""; }
+    html += `<p>${tipInline(line)}</p>`;
+  }
+  return html + (list ? `<ul>${list}</ul>` : "");
+}
+/* Put the tip by its pill: above it, or below when there is no room. On a phone a tip docks at the bottom like a
+   sheet, so a long one stays readable (`inline`: a one-line tip, like an exact time, always floats). While it shows,
+   the pill is described by it (a toggletip: #pop is role=status). */
+function tipPlace(pop, button, inline) {
+  const dock = !inline && matchMedia("(max-width: 599px) and (pointer: coarse)").matches;
+  pop.classList.toggle("dock", dock);
+  pop.scrollTop = 0;
+  button.setAttribute("aria-describedby", "pop");
+  if (dock) { pop.style.left = pop.style.top = ""; return; }
+  const r = button.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + "px";
+  pop.style.top = (r.top - h - 10 < 8 ? r.bottom + 10 : r.top - h - 10) + "px";
+}
 /* "Not encrypted", a quiet line for plain HTTP from another device. The auth page has it from the server (AUTH.plain);
    the sign-in card inside the dashboard sees it in the address (authPlainHere). */
 const AUTH_OPEN_LOCK = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8.5 11V7.5a3.5 3.5 0 0 1 6.8-1.2"/></svg>`;

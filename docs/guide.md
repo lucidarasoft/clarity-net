@@ -102,7 +102,7 @@ for that network in Settings > Networks), updates wait until you choose **Downlo
 
 ## Your data
 
-Everything stays in one folder: `%LOCALAPPDATA%\claritynet` (Windows), `~/Library/Caches/claritynet` (macOS),
+ClarityNet keeps all its data in one folder: `%LOCALAPPDATA%\claritynet` (Windows), `~/Library/Caches/claritynet` (macOS),
 `~/.cache/claritynet` (Linux), or the folder you chose with `--data`. Settings > Data and backup shows the exact
 place, makes a backup and restores one. Names, groups and notes are kept. Short visits by devices nobody named are
 dropped a day after they leave, so the file stays small.

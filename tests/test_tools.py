@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tools" / "installer"))
 
 import build_pyz  # noqa: E402  (needs the paths above)
+import launch  # noqa: E402
 import make_installer  # noqa: E402
 import sign_update  # noqa: E402
 import version  # noqa: E402
@@ -159,6 +160,34 @@ class WindowsInstaller(unittest.TestCase):
         self.assertIn('DestName: "NOTICE.txt"', script)
         icon = (ROOT / "src" / "claritynet" / "web" / "claritynet.ico").read_bytes()
         self.assertEqual(icon[:4], b"\x00\x00\x01\x00")                         # a Windows icon file
+
+    def test_the_claritynet_command(self):
+        """bin\\claritynet.cmd on the PATH: it waits for ClarityNet.exe (output before the next prompt, its exit code,
+        keys to it); the server step runs as the person who started the installer, not as the administrator who approved."""
+        script = (ROOT / "tools" / "installer" / "claritynet.iss").read_text(encoding="utf-8")
+        self.assertIn('Source: "claritynet.cmd"; DestDir: "{app}\\bin"', script)
+        self.assertIn("ChangesEnvironment=yes", script)
+        self.assertIn("AddToPath();", script)
+        self.assertIn("RemoveFromPath();", script)
+        self.assertIn("ExecAsOriginalUser(ExpandConstant('{app}\\ClarityNet.exe'), '--service on'", script)
+        self.assertNotIn("ShellExec('runas', ExpandConstant('{app}\\ClarityNet.exe')", script)
+        cmd = (ROOT / "tools" / "installer" / "claritynet.cmd").read_bytes().decode("utf-8")
+        self.assertIn('@start "" /wait "%~dp0..\\ClarityNet.exe" %*\r\n@exit /b %errorlevel%\r\n', cmd)
+
+    def test_the_app_writes_to_the_terminal_that_started_it(self):
+        import ctypes
+        windll = mock.Mock()
+        windll.kernel32.AttachConsole.return_value = 0                     # Start menu, installer, task, tray: silent
+        with mock.patch.object(ctypes, "windll", windll, create=True), mock.patch("builtins.open") as opened:
+            launch.use_console()
+        opened.assert_not_called()
+        windll.kernel32.AttachConsole.return_value = 1
+        with mock.patch.object(ctypes, "windll", windll, create=True), mock.patch("builtins.open") as opened, \
+                mock.patch.object(sys, "stdout"), mock.patch.object(sys, "stderr"), mock.patch.object(sys, "stdin"):
+            launch.use_console()
+            self.assertIs(sys.stdin, opened.return_value)
+        windll.kernel32.AttachConsole.assert_called_with(-1)              # ATTACH_PARENT_PROCESS
+        self.assertEqual([c.args[:2] for c in opened.call_args_list], [("CONOUT$", "w"), ("CONOUT$", "w"), ("CONIN$", "r")])
 
 
 class OneFileBuild(unittest.TestCase):

@@ -27,7 +27,7 @@ With [ntfy](https://ntfy.sh), a free phone app:
 
 | Channel | What you need |
 |---|---|
-| ntfy | Nothing: the topic is made for you. Your own ntfy server works too (change the server address) |
+| ntfy | Nothing: ClarityNet creates the topic. Your own ntfy server works too (change the server address) |
 | Pushover | Your user key and an app token |
 | Gotify | Your server's address and an app token |
 | Telegram | A bot token from @BotFather and the chat ID |

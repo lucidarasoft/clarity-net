@@ -3,10 +3,9 @@
 const AUTH = /*AUTH*/null;             // {"kind": "setup" | "signin", "code": the setup code is needed, "plain": not encrypted}
 const WORDS = /*WORDS*/[];             // passphrase words (web/words.txt), setup only
 const TIPS = Object.assign({
-  setupcode: "A one-time code that shows you can reach the computer ClarityNet runs on. Find it in ClarityNet's window "
-    + "or log (Linux service: journalctl -u claritynet; Docker: docker logs claritynet; Home Assistant: the add-on's Log tab). "
-    + "It works for 60 minutes; restart ClarityNet for a new one. "
-    + `On that computer itself, open ${location.protocol}//127.0.0.1${location.port ? ":" + location.port : ""}: no code needed.`,
+  setupcode: ["A one-time code. Find it in ClarityNet's window or log.", "- Linux service: `journalctl -u claritynet`", "- Docker: `docker logs claritynet`",
+              "- Home Assistant: the add-on's Log tab", "It works for 60 minutes. Restart ClarityNet for a new one.",
+              `On that computer, open \`${location.protocol}//127.0.0.1${location.port ? ":" + location.port : ""}\`: no code needed.`],
 }, SIGN_TIPS);
 const box = document.getElementById("auth"), pop = document.getElementById("pop");
 
@@ -70,33 +69,32 @@ function wireSetup(form) {
    first, so the click must not close it again); a second click on the same pill closes it. */
 let pinned = false;
 function showTip(button, pin) {
-  const text = TIPS[button.dataset.tip] || "";
-  pop.textContent = text;
+  hideTip();
+  pop.innerHTML = tipHTML(TIPS[button.dataset.tip] || "");
   button.setAttribute("aria-expanded", "true");
-  const r = button.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
-  pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + "px";
-  pop.style.top = (r.top - h - 10 < 8 ? r.bottom + 10 : r.top - h - 10) + "px";
+  tipPlace(pop, button);
   pop.classList.add("show");
   pop.dataset.for = button.dataset.tip;
   pinned = !!pin;
 }
 function hideTip() {
-  document.querySelectorAll(".info[aria-expanded=true]").forEach(b => b.setAttribute("aria-expanded", "false"));
+  document.querySelectorAll(".info[aria-expanded=true]").forEach(b => { b.setAttribute("aria-expanded", "false"); b.removeAttribute("aria-describedby"); });
   pop.classList.remove("show");
   pop.dataset.for = "";
   pinned = false;
 }
 document.addEventListener("click", event => {
   const button = event.target.closest(".info");
+  if (event.target.closest("#pop")) return;                    // a tap inside an open tip (a phone's sheet) keeps it
   if (!button) return hideTip();
   event.preventDefault();                                     // inside a label: don't tick the box
   if (pop.dataset.for === button.dataset.tip && pinned) hideTip(); else showTip(button, true);
 });
 document.addEventListener("mouseover", event => { const b = event.target.closest(".info"); if (b && !pinned && matchMedia("(hover: hover)").matches) showTip(b); });
 document.addEventListener("mouseout", event => { if (event.target.closest(".info") && !pinned && matchMedia("(hover: hover)").matches) hideTip(); });
-document.addEventListener("focusin", event => { if (event.target.matches(".info")) showTip(event.target); else hideTip(); });
+document.addEventListener("focusin", event => { if (event.target.matches(".info")) { if (pop.dataset.for !== event.target.dataset.tip) showTip(event.target); } else hideTip(); });
 document.addEventListener("keydown", event => { if (event.key === "Escape") hideTip(); });
-addEventListener("scroll", hideTip, {passive: true});
+addEventListener("scroll", event => { if (event.target !== pop) hideTip(); }, {passive: true});
 
 /* Draw one card. `note`: a line under the title. The first field gets the focus. */
 function show(kind, note) {

@@ -80,16 +80,19 @@ const TIPS = {
       .filter(Boolean).join("\n");
   },
   radar: () => radarHub === "router"
-    ? "Your router is in the middle. A closer dot answered faster after the router: its answer time minus this computer's time to the router. "
-      + "It is an estimate, not distance or signal strength. Mesh points and extra switches don't show.\nThe line at the top is the way to the internet."
+    ? ["Your router is in the middle.", "A closer dot answered faster after the router: its answer time minus this computer's time to the router.",
+       "- An estimate, not distance or signal strength", "- Mesh points and extra switches don't show", "- The line at the top is the way to the internet"]
     : "This computer is in the middle. A closer dot answered faster. It is not distance or signal strength.",
-  networks: "Every network this computer joined, known by its router, so two networks with the same addresses stay apart. Open one to see its devices and history. The bell turns its alerts on or off.",
+  networks: "Every network this computer joined, known by its router, so two with the same addresses stay apart. Open one to see its devices. The bell turns its alerts on or off.",
   newnet: "ClarityNet keeps each network apart, known by its router. This network's devices, history and alerts stay with it. Choose if it may send alerts.",
   newnets: "What happens when this computer joins a network for the first time. Ask: a notice asks you. On: that network sends alerts. Off: it stays quiet. You can change each network later.",
   netbells: "A network with its bell on sends alerts: a new device joined, or a device you watch joined or left. A network you only visit, like a cafe, can stay quiet.",
-  portchecks: "Port checks find what each device offers, like a web page, file sharing or printing. They check a few common ports, slowly. Security software on other devices may still see this as a scan, so they are off on networks you only visit. Turn them on for networks you trust, like your home.",
-  services: "What this device offers, found by a port check. On networks with Port checks on (Settings > Networks), devices are checked once a day. Check services checks this one device now, slowly, about 20 seconds. A web page you can open is a link.",
-  uptime: "How much of the time this device answered while ClarityNet was watching. Time ClarityNet was off counts as no data. A gap shorter than the Gone after time (Settings > Scanning) is not an outage. Needs background scans.",
+  portchecks: ["Port checks find what each device offers, like a web page, file sharing or printing.", "- A few common ports, checked slowly",
+               "- Security software on other devices may still see this as a scan", "They are off on networks you only visit. Turn them on for networks you trust, like your home."],
+  services: ["What this device offers, found by a port check.", "- With Port checks on (Settings > Networks), devices are checked once a day",
+             "- Check services checks this one device now, in about 20 seconds", "- A web page you can open is a link"],
+  uptime: ["How much of the time this device answered while ClarityNet was watching.", "- Time ClarityNet was off counts as no data",
+           "- A gap shorter than Gone after (Settings > Scanning) is not an outage", "- Needs background scans"],
   upcard: "Devices you marked Important, with how much of the last 7 days they were online. Green: online. Red: offline. Grey: no data.",
   moreports: "Checks about 100 common ports, slowly, so the device doesn't think it is under attack. Takes about 2 minutes. Only check devices you own.",
   netquiet: "Turns alerts off for every network this computer is not on now. Scans and history go on as before.",
@@ -99,7 +102,8 @@ const TIPS = {
   missing: "Not seen in the last scan. Phones often sleep, so ClarityNet waits a little before it counts a device as gone.",
   gone: () => "How long a device must be missing before it counts as gone. Longer means fewer 'left' and 'back' events from sleeping phones."
     + (S && S.settings && S.settings.every * 2 > goneMin() * 60 ? ` With scans every ${S.settings.every / 60} min, it waits for two missed scans (${S.settings.every / 30} min).` : ""),
-  away: () => `Seen before, but not found in this scan. Listed for ${keepDays()} ${plural(keepDays(), "day", "days")} (Settings > Data and backup), or until you forget it. Short visits by devices nobody named go a day after they leave.`,
+  away: () => ["Seen before, but not found in this scan.", `- Listed for ${keepDays()} ${plural(keepDays(), "day", "days")} (Settings > Data and backup), or until you forget it`,
+               "- Short visits by devices nobody named go a day after they leave"],
   keep: "How long devices that left stay in the list. Short visits by unnamed devices, like guests in a cafe, go after a day. Devices you named or set up are always kept.",
   views: "Devices, Insights and Activity. Keys 1, 2 and 3 switch between them.",
   new: "First seen after your first scan. Opening or naming it clears New. Mark it as known once you recognise it.",
@@ -116,7 +120,8 @@ const TIPS = {
   wake: "Sends a Wake-on-LAN signal. Works for wired computers that have it turned on.",
   router: "Your router's own page. It usually lists the names of all devices, even phones that hide them here.",
   alone: "Nothing else answered. On a guest network, the router often hides devices from each other.",
-  activity: () => `Devices joining, coming back and going away, as seen by the scans, newest first. Visitors that join and leave close together are grouped into one line. Kept ${Math.max(8, keepDays())} days (Settings > Data and backup).`,
+  activity: () => ["Devices joining, coming back and going away, newest first.", "- As the scans see them", "- Visitors that join and leave close together are one line",
+                   `- Kept ${Math.max(8, keepDays())} days (Settings > Data and backup)`],
   fold: "Devices nobody named, grouped or marked as known, that join and leave close together. Open the line to see each one.",
   watch: "Alerts you when this device joins or leaves the network, on this page and wherever alerts go (Settings > Alerts). With Background scan on, this works even when the page is closed.",
   note: "Your own note, for example where the device is. Saved on this computer only.",
@@ -126,26 +131,26 @@ const TIPS = {
   ping: "Checks the device three times, right now. Each box is one try and how long the answer took. A shorter bar is faster. \"port\" means it ignored the ping but answered on a network port.",
   group: "Put devices in groups, like rooms or people. Then filter the list by group.",
   ssh: "The command to log in to this device from a terminal. The button copies it.",
-  link: "Only the router knows for sure how each device connects. This computer is detected. Others are a guess (phones use Wi-Fi), and you can set it in Your settings. Icons show only when your network has both.",
+  link: "Only the router knows how each device connects. This computer is detected; others are a guess, and you can set it in Your settings. Icons show only when your network has both.",
   keepwatch: () => "Scans every 5 minutes in the background" + (S && S.startup != null ? " and starts ClarityNet quietly when you sign in" : "")
     + ". Alerts, online history and insights then keep working with this page closed. Change it any time in Settings > Scanning.",
   background: "Keeps scanning while ClarityNet runs, even with this page closed. Needed for online history, insights and alerts.",
-  internet: "Online or Offline comes from your computer's own internet check, so nothing extra is sent.\n"
-    + "When on, ClarityNet also pings one address with each scan to show how fast the internet answers. "
-    + "That company (Cloudflare or Google) then sees your public IP address. Nothing else leaves this computer.",
+  internet: ["Online or Offline comes from your computer's own internet check. Nothing extra is sent.",
+             "When on, ClarityNet also pings one address with each scan, to show how fast the internet answers.",
+             "- That company (Cloudflare or Google) then sees your public IP address", "- Nothing else leaves this computer"],
   alerts: "Desktop notifications on this computer, for the events you choose under Notify me when.",
   channels: "Channels are where ClarityNet sends alerts: a phone app, a chat, email or a webhook. Choose what they send under Notify me when.",
   gotify: "1. In Gotify, open Apps and choose Create application.\n2. Copy its token.\n3. Type your Gotify address, like http://192.168.1.20:8080, and paste the token here.",
   pushover: "1. Sign in at pushover.net and copy Your User Key.\n2. Choose Create an Application, name it ClarityNet, and copy its API token.\n3. Paste both here. The Pushover app on your phone shows the alerts.",
-  telegram: "1. In Telegram, open @BotFather, send /newbot and copy the token it gives.\n2. Open your new bot and send it any message.\n"
-    + "3. Open api.telegram.org/bot<token>/getUpdates in a browser and copy the number after \"chat\":{\"id\":\n4. For a group, add the bot to the group first. Its ID starts with -100.",
+  telegram: ["Make a bot, then find your chat ID.", "1. In Telegram, open @BotFather, send /newbot and copy the token it gives.", "2. Open your new bot and send it any message.",
+             "3. Open `api.telegram.org/bot<token>/getUpdates` in a browser. Copy the number after `\"chat\":{\"id\":`", "4. For a group, add the bot to the group first. Its ID starts with -100."],
   discord: "1. In Discord, open the channel's settings (the gear).\n2. Choose Integrations, then Webhooks, then New Webhook.\n3. Choose Copy Webhook URL and paste it here.",
   slack: "1. Open api.slack.com/apps and choose Create New App, then From scratch.\n2. Open Incoming Webhooks and turn them on.\n3. Choose Add New Webhook, pick the channel, and paste the address here.",
   teams: "1. In Teams, open the channel, choose More options (...), then Workflows.\n2. Pick the template \"Post to a channel when a webhook request is received\".\n3. Finish the steps and paste the address it shows here.",
-  email: "1. Type your mail provider's SMTP server, like smtp.gmail.com or smtp.office365.com.\n2. Choose STARTTLS (port 587) or SSL (port 465).\n"
-    + "3. User is usually your email address.\n4. Gmail and Outlook need an app password: make one in your account's security settings.",
-  emailsec: "How the connection to the mail server is kept private. STARTTLS (port 587) and SSL (port 465) encrypt it and check the server's certificate. "
-    + "None sends everything, the password too, without encryption: only for a mail server on your own network.",
+  email: ["Use your mail provider's SMTP server.", "1. Server: like smtp.gmail.com or smtp.office365.com.", "2. Choose STARTTLS (port 587) or SSL (port 465).",
+          "3. User: usually your email address.", "4. Gmail and Outlook need an app password. Make one in your account's security settings."],
+  emailsec: ["How the connection to the mail server is kept private.", "- STARTTLS (port 587) and SSL (port 465) encrypt it and check the server's certificate",
+             "- None sends everything, the password too, without encryption: only for a mail server on your own network"],
   channelprio: "How your phone shows the alert. High may sound even in quiet mode, depending on the phone.",
   send: "All alerts: every event you chose under Notify me when. Only important: important devices offline, the internet and scan problems, for a channel that should stay quiet.",
   rules: "Each switch decides whether that event sends an alert. Device alerts come only from networks whose alerts are on.",
@@ -161,86 +166,80 @@ const TIPS = {
   ruleupdate: "A new ClarityNet version is out. A version that fixes a security problem always sends an alert.",
   important: "An alert when this device is offline longer than the time you choose, and again when it is back. "
     + "For devices that should always be on, like a NAS, camera or printer. Phones sleep often, so they are not good choices.",
-  ntfy: "1. Install the free ntfy app on your phone (App Store or Google Play).\n2. The topic is made for you. Keep the long random name: anyone who knows it can read it.\n"
-    + "3. Scan the QR code below with the phone's camera to subscribe, then choose Send a test.\n4. Your own ntfy server: change Server to its address.",
+  ntfy: ["ClarityNet creates the topic. Keep its long random name: anyone who knows it can read it.", "1. Install the free ntfy app on your phone (App Store or Google Play).",
+         "2. Scan the QR code below with the phone's camera to subscribe.", "3. Choose Send a test.", "Your own ntfy server: change Server to its address."],
   ntfytopic: "Anyone who knows the topic name can read its alerts, so keep the long random name.",
   ntfyserver: "Keep ntfy.sh, the free public server. Change it only when you run your own ntfy server, like https://ntfy.example.com.",
-  ntfytoken: "Only needed for a protected topic: your own ntfy server with sign-in, or a reserved topic on ntfy.sh. "
-    + "Make one in ntfy under Account > Access tokens, or with ntfy token add on your server. It starts with tk_.",
+  ntfytoken: ["Only for a protected topic: your own ntfy server with sign-in, or a reserved topic on ntfy.sh.",
+              "Make one in ntfy under Account > Access tokens, or with `ntfy token add` on your server. It starts with tk_."],
   ntfyprio: "How your phone shows the alert. Normal suits most people. High and Max may sound and vibrate even in quiet mode, depending on the phone.",
   webhook: "ClarityNet sends a short JSON message to this address for each alert. Add a secret to let the receiver check it came from ClarityNet.",
-  whsecret: "With a secret, each message carries X-ClarityNet-Signature: sha256= and an HMAC of the message made with the secret. The receiver makes the same and compares: see Check a webhook signature in the API guide.",
+  whsecret: ["With a secret, each message carries `X-ClarityNet-Signature: sha256=` and an HMAC of the message.", "The receiver makes the same and compares: see Check a webhook signature in the API guide."],
   quiethours: "No alerts are sent in this time. When it ends, you get one message with what happened.",
   quietbreak: "Alerts about new devices are still sent in quiet hours, so you know about unknown devices at once.",
   summary: "One message a day with devices seen, new devices, outages and internet downtime.",
   alertlimit: "At most 10 alerts an hour per channel, so your phone does not get too many. The rest stay in Activity.",
-  alertactions: "Works when your phone can reach the dashboard (at home, or over a VPN). One new device: Open, and It's mine "
-    + "to mark it known (each button works once, within a day). Several new devices: Open shows them all.",
+  alertactions: ["Works when your phone can reach the dashboard (at home, or over a VPN).", "- One new device: Open, and It's mine to mark it known",
+                 "- Several new devices: Open shows them all", "Each button works once, within a day."],
   alertlink: "Alerts link here. Use an address your phone can open. Leave it empty to use the first address ClarityNet shows.",
-  startup: "Starts ClarityNet quietly when you sign in to this computer (Windows, macOS or Linux), without opening the page. To see the page later, start ClarityNet again: it opens the one already running.",
-  envvars: "Some settings were given when ClarityNet started (environment variables). Change them where ClarityNet is started, for example in your Docker compose file or the Home Assistant add-on's Configuration tab.",
+  startup: "Starts ClarityNet quietly when you sign in to this computer, without opening the page. To see the page, start ClarityNet again: it opens the one already running.",
+  envvars: "Some settings were given when ClarityNet started (environment variables). Change them where it is started, like your Docker compose file or the add-on's Configuration tab.",
   server: "Server mode: ClarityNet runs on this computer 24/7, and you open it from other devices. Features that open things on this computer's own screen are hidden.",
-  monitoring: "Server mode (24/7 monitoring) keeps ClarityNet running all day, even before anyone signs in to this computer. "
-    + "You open it in a browser on any device at home (phone, tablet or computer), or from anywhere through a VPN like "
-    + "Tailscale or WireGuard, with a password. There is no window or tray icon then. Your names and history stay.",
-  monitoron: "Only one copy can run at a time: quit this one first (Quit ClarityNet, at the end of Settings). "
-    + "For Docker, a Linux server, a Mac or Home Assistant, see the server guide.",
+  servermode: ["Server mode runs ClarityNet 24/7, from every boot.", "- Open it from any device at home, or through a VPN", "- A password, with 2FA if you want it",
+               "- Family view and connected apps", "- No tray icon: open it in a browser"],
   addresses: "Open one of these on any phone, tablet or computer at home. Away from home, use a VPN like Tailscale or WireGuard.",
   security: "Who can open this dashboard, and how. A new password signs out every other device.",
   hapassword: "Inside Home Assistant you need no ClarityNet password. ClarityNet's own address (the port, for phones and other computers) asks for one. Set it here to use that address.",
   viewer: "You can look, but not change anything. Ask the owner for changes.",
-  family: "A second password for your family. With it they see every device, its history and Insights, and can use Ping now. "
-    + "They can't rename, forget, scan or change settings. Your own password still gives full access.",
+  family: ["A second password for your family.", "- They see every device, its history and Insights, and can use Ping now",
+           "- They can't rename, forget, scan or change settings", "Your own password still gives full access."],
   familyshare: "Family members open this address on their phone or computer at home and sign in with the family password. A new family password signs them out.",
-  twostep: "Two-step verification (2FA): after your password, ClarityNet asks for a 6-digit code from an app on your phone, like Google Authenticator or Microsoft Authenticator. "
-    + "A leaked password alone is then not enough. Keep the time on the server and on your phone correct, or the codes won't match. Family view stays password only.",
+  twostep: ["Two-step verification (2FA): after your password, a 6-digit code from an app on your phone.", "- Like Google Authenticator or Microsoft Authenticator",
+            "- A leaked password alone is then not enough", "- Keep the time on the server and on your phone correct, or the codes won't match", "Family view stays password only."],
   twokey: "Can't scan the code? In your app choose to enter a key, type this one and pick Time based. Spaces don't matter.",
-  recovery: "Each recovery code signs you in once, in place of a code from your app. Keep them safe, like in a password manager. "
-    + "Running out? Turn two-step verification off and on again for 10 new ones.",
+  recovery: "Each recovery code signs you in once, in place of a code from your app. Keep them safe. Running out? Turn two-step verification off and on again for 10 new ones.",
   sessions: "Each phone or browser that is signed in. Sign out any you don't know.",
   securitylog: "Sign-ins and security changes from the last 90 days. If you see one you don't know, change your password.",
-  apps: "Connect ClarityNet to other apps: Home Assistant (MQTT), Prometheus and Grafana (metrics), and your own scripts (the API, with access tokens you can remove at any time). Webhooks are alert channels, in Settings > Alerts.",
+  apps: ["Connect ClarityNet to other apps.", "- Home Assistant (MQTT)", "- Prometheus and Grafana (metrics)", "- Your own scripts (the API, with access tokens you can remove)",
+         "Webhooks are alert channels, in Settings > Alerts."],
   tokens: "Let scripts and apps use the ClarityNet API without your password. Each one gets its own token. Remove a token to stop that app.",
   webhooks: "Send each alert as a short JSON message to your own address, for example n8n, Node-RED or Home Assistant. Webhooks are alert channels: add and change them in Settings > Alerts.",
-  tokenrights: "Read only: it can read devices and events. Read and change: it can also scan, rename devices and change settings. A token can never change the password, see sign-ins or make tokens.",
+  tokenrights: ["What the token may do.", "- Read only: read devices and events", "- Read and change: also scan, rename devices and change settings",
+                "A token can never change the password, see sign-ins or make tokens."],
   tokenhow: "For example: curl -H \"Authorization: Bearer cn_...\" http://<server>:8765/api/v1/devices. The API guide (docs/api.md) has more.",
   again: "A new token, a family password and two-step verification let someone in, so ClarityNet asks for your password first. Then nobody can do it on a device you left signed in.",
   forgot: "Run this on the server: claritynet --set-password. Docker: docker exec -it claritynet claritynet --set-password. Linux service: sudo claritynet --set-password. Every device is then signed out.",
   serverstop: "To stop it, use the server itself: press Ctrl+C where it runs, run claritynet --quit, or stop its Docker container or service. It saves your data first.",
   reset: "Deletes every remembered device, name, group, note and all history. Settings stay.",
   backup: "A file with your networks, device names, groups and notes. Load it on another ClarityNet to keep them. Passwords and alert secrets are never in it.",
-  restore: "Load a backup file, for example from your old laptop. You see what is in it first. Add to what's here: names, groups and notes fill only empty ones, and history is joined. Replace everything: the backup's list takes the place of this one.",
+  restore: ["Load a backup file, for example from your old laptop. You see what is in it first.", "- Add to what's here: names, groups and notes fill only empty ones, and history is joined",
+            "- Replace everything: the backup's list takes the place of this one"],
   metrics: "Lets Prometheus read device counts and response times, for example to show them in Grafana. Needs a read-only access token.",
-  mqtt: "Shows the devices you watch (Alert when it joins or leaves, in a device's details) in Home Assistant as home or away, "
-    + "with counts of devices online and new devices. Needs an MQTT broker, like the Mosquitto add-on. A device that leaves shows as away after the Gone after time. "
-    + "Turning it off removes them from Home Assistant. "
-    + "A phone with a private Wi-Fi address may come back as a new device: turn that off for your home Wi-Fi on the phone.",
-  mqtthow: "1. In Home Assistant, install the Mosquitto broker add-on, then add the MQTT integration.\n2. Make a Home Assistant user for ClarityNet (Settings > People).\n"
-    + "3. Broker: the address of your Home Assistant. In the ClarityNet add-on, type localhost.\n4. Type that user and its password, then Test connection.",
+  mqtt: ["Shows the devices you watch (Alert when it joins or leaves) in Home Assistant as home or away.", "- Also counts of devices online and new devices",
+         "- Needs an MQTT broker, like the Mosquitto add-on", "- A device shows as away after the Gone after time", "- Turning it off removes them from Home Assistant",
+         "A phone with a private Wi-Fi address may come back as a new device: turn that off for your home Wi-Fi on the phone."],
+  mqtthow: ["Connect to Home Assistant's MQTT broker.", "1. In Home Assistant, install the Mosquitto broker add-on, then add the MQTT integration.",
+            "2. Make a Home Assistant user for ClarityNet (Settings > People).", "3. Broker: your Home Assistant's address. In the ClarityNet add-on, type localhost.",
+            "4. Type that user and its password, then Test connection."],
   mqtttls: "TLS encrypts the connection and checks the broker's certificate. Brokers use port 8883 for it. Plain is fine on your home network.",
   mqttprefix: "Where Home Assistant looks for new devices. Keep homeassistant unless you changed it in Home Assistant's MQTT settings.",
   homescreen: "Over plain HTTP your phone makes a shortcut. Over HTTPS it can install ClarityNet as an app.",
   restoresettings: "Also take the backup's settings: scan times, alert rules, quiet hours and the like. Alert channels, passwords and sign-ins are never in a backup: set them again here.",
   keys: () => "<kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>Devices, Insights, Activity\n<kbd>/</kbd>Search\n"
     + (readOnly() ? "" : "<kbd>R</kbd>Scan now\n<kbd>N</kbd>Name devices\n<kbd>F</kbd>Find a device\n") + (SNAPSHOT ? "" : "<kbd>,</kbd>Settings\n") + "<kbd>Esc</kbd>Close or clear",
-  autoupdate: () => (S && S.update && S.update.server
-    ? "On: ClarityNet installs a new version automatically at night, from 2 to 5 am server time, when no page has been open for 10 minutes "
-      + "and no scan runs. A security fix doesn't wait for the night. "
-    : "On: ClarityNet downloads a new version in the background and installs it while this page is closed (no page open "
-      + "for 10 minutes, no scan running). ")
-    + "It starts again in a few seconds and keeps all your names, groups and history. "
-    + "A normal version waits one to two days after its release, so a rare bad one can be stopped first. If the page is never closed, it asks first with a 60-second countdown. "
-    + "Off: it notifies you and waits for you.\nEither way it checks GitHub, where its releases are, once a day for a newer version. "
-    + "It sends no device names and no ID. Start it with --no-update-check to stop this.",
+  autoupdate: () => [...(S && S.update && S.update.server
+    ? ["On: a new version installs at night, from 2 to 5 am server time.", "- When no page was open for 10 minutes and no scan runs", "- A security fix doesn't wait for the night"]
+    : ["On: a new version installs while this page is closed.", "- When no page was open for 10 minutes and no scan runs", "- Page never closed? It asks first, with a 60-second countdown"]),
+    "- A normal version waits one to two days, so a rare bad one can be stopped first", "Off: it tells you and waits.",
+    "It checks GitHub once a day, with no device names and no ID. `--no-update-check` stops this."],
   updatecmd: () => `This copy was installed by ${(S && S.update && S.update.tool) || "a tool"}, which keeps its own programs up to date. Run this command to update it.`,
-  updatedocker: "A Docker container doesn't change itself. Pull the new image and start the container again; your data in the volume stays.",
+  updatedocker: "A Docker container doesn't change itself. Pull the new image and start the container again. Your data in the volume is kept.",
   updateservice: "The service can't change its own program files, so a small helper run by the system installs the update, then starts the service again.",
   updatesafe: "Every update is signed by LucidaraSoft. ClarityNet checks the signature, the size and the checksum before it installs anything, and deletes a file that doesn't pass.",
   updateneeded: "LucidaraSoft marks a version important or a security fix when it fixes something you shouldn't wait for. These can be postponed, not skipped.",
   updating: "ClarityNet saves your data, installs the new version and starts again. It takes a few seconds.",
-  limiteddata: "On a limited connection (mobile data, a phone hotspot, a capped plan) ClarityNet doesn't download updates automatically. "
-    + "It still checks for them, which uses about 2 KB. Turn this on for networks where data costs money. "
-    + "ClarityNet follows your system when it says the connection is limited.",
+  limiteddata: ["For networks where data costs money: mobile data, a phone hotspot or a capped plan.", "- Updates are not downloaded automatically",
+                "- It still checks for them, which uses about 2 KB", "- ClarityNet also follows your system when it says the connection is limited"],
   about: () => SNAPSHOT ? "A saved report. Run ClarityNet to scan again."
     : S && S.server ? "Results stay on the server. ClarityNet keeps running there 24/7, with or without this page open."
     : "Results stay on this computer. ClarityNet keeps running after you close this page. To stop it, use Quit ClarityNet in Settings.",
@@ -564,25 +563,22 @@ const POPS = ".info, [data-at]";
 function showTip(button, pin) {
   const text = button.dataset.at ? stamp(+button.dataset.at) : TIPS[button.dataset.tip];
   const value = typeof text === "function" ? text() : text || "";
-  if (popFor && popFor !== button) popFor.setAttribute("aria-expanded", "false");
-  pop.innerHTML = button.dataset.tip === "keys" ? value.split("\n").join("<br>") : esc(value).split("\n").join("<br>");
+  if (popFor && popFor !== button) { popFor.setAttribute("aria-expanded", "false"); popFor.removeAttribute("aria-describedby"); }
+  pop.innerHTML = button.dataset.tip === "keys" ? value.split("\n").join("<br>") : tipHTML(value);
   popFor = button;
   pinned = !!pin;
   button.setAttribute("aria-expanded", "true");
-  const r = button.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
-  const left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2));
-  const top = r.top - h - 10 < 8 ? r.bottom + 10 : r.top - h - 10;
-  pop.style.left = left + "px";
-  pop.style.top = top + "px";
+  tipPlace(pop, button, !!button.dataset.at);
   pop.classList.add("show");
 }
 function hideTip() {
-  if (popFor) popFor.setAttribute("aria-expanded", "false");
+  if (popFor) { popFor.setAttribute("aria-expanded", "false"); popFor.removeAttribute("aria-describedby"); }
   popFor = null;
   pinned = false;
   pop.classList.remove("show");
 }
 document.addEventListener("click", event => {
+  if (event.target.closest("#pop")) return;                    // a tap inside an open tip (a phone's sheet) keeps it
   const button = event.target.closest(POPS);
   if (button) {
     event.stopPropagation();
@@ -605,4 +601,4 @@ document.addEventListener("contextmenu", event => {            // touch and hold
   const at = event.target.closest("[data-at]");
   if (at) { event.preventDefault(); showTip(at, true); }
 });
-addEventListener("scroll", () => hideTip(), {passive: true});
+addEventListener("scroll", event => { if (event.target !== pop) hideTip(); }, {passive: true});

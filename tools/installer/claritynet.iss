@@ -9,8 +9,10 @@
 ; step, and if it is refused, the install still finishes and the last page says the firewall was not set up.
 ; It also offers server mode, to run ClarityNet 24/7 (ClarityNet.exe --service on: a scheduled task at boot,
 ; as this user, before anyone signs in); that needs administrator approval too, and the last page says how it went.
-; Uninstalling stops ClarityNet and removes its shortcuts, firewall rule, server task and sign-in start; the user's
-; devices.json stays. ClarityNet updates itself by running this installer silently (/VERYSILENT /CURRENTUSER or
+; It puts {app}\bin on the PATH (of this user, or of everyone), so `claritynet` works in a terminal: bin\claritynet.cmd
+; waits for ClarityNet.exe, which then writes to that terminal (launch.py).
+; Uninstalling stops ClarityNet and removes its shortcuts, PATH entry, firewall rule, server task and sign-in start;
+; the user's devices.json is kept. ClarityNet updates itself by running this installer silently (/VERYSILENT /CURRENTUSER or
 ; /ALLUSERS, src/claritynet/update.py); a small helper starts ClarityNet again afterwards, so "Open ClarityNet"
 ; stays skipped when silent.
 
@@ -55,9 +57,11 @@ WizardSmallImageFile=wizard-icon-55.png,wizard-icon-83.png,wizard-icon-110.png
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=no
+; {app}\bin is added to the PATH: open terminals hear about it
+ChangesEnvironment=yes
 
 [Messages]
-WelcomeLabel2=This installs ClarityNet {#AppVersion}.%n%nYou can see every device on your network, and know which one is which.%n%nPrivate: no account and no cloud. Your device list stays on this computer.
+WelcomeLabel2=This installs ClarityNet {#AppVersion}.%n%nYou can see every device on your network, and know which one is which.%n%nPrivate: no account and no cloud. Your device list is stored only on this computer.
 
 [Tasks]
 ; One line each at the default wizard width (about 70 characters fit; these are at most 62). The "ask" variants
@@ -72,6 +76,7 @@ Name: "serverask"; Description: "Server mode: start with Windows, open it from o
 Source: "{#DistDir}\ClarityNet\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\..\NOTICE"; DestDir: "{app}"; DestName: "NOTICE.txt"; Flags: ignoreversion
+Source: "claritynet.cmd"; DestDir: "{app}\bin"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\ClarityNet"; Filename: "{app}\ClarityNet.exe"; Comment: "See every device on your network"
@@ -158,17 +163,62 @@ begin
   Result := Exec(ExpandConstant('{sys}\schtasks.exe'), '/query /tn ClarityNet', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
 end;
 
-{ Run ClarityNet as a server from every boot. It needs administrator rights: an install for everyone has them; an
-  install for one user asks Windows for approval just for this step. It waits until the server answers, so the
-  "Open ClarityNet" choice that follows opens that server's page. }
+{ Run ClarityNet as a server from every boot: ClarityNet.exe --service on, as the person who started this installer
+  (not as an administrator who approved it), so the server runs as them, with their data. It asks Windows for
+  approval itself, and waits until the server answers, so the "Open ClarityNet" choice that follows opens that
+  server's page. }
 procedure RunAsServer();
 var
   Code: Integer;
 begin
+  ExecAsOriginalUser(ExpandConstant('{app}\ClarityNet.exe'), '--service on', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+{ Where the PATH is kept: this user's (an install for one user) or everyone's. }
+function PathKey(): String;
+begin
   if IsAdminInstallMode() then
-    Exec(ExpandConstant('{app}\ClarityNet.exe'), '--service on', '', SW_HIDE, ewWaitUntilTerminated, Code)
+    Result := 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
   else
-    ShellExec('runas', ExpandConstant('{app}\ClarityNet.exe'), '--service on', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    Result := 'Environment';
+end;
+
+{ The place of ;Dir; in ;Paths; (any case), or 0. }
+function PathAt(Paths, Dir: String): Integer;
+begin
+  Result := Pos(';' + Uppercase(Dir) + ';', ';' + Uppercase(Paths) + ';');
+end;
+
+{ The claritynet command: the bin folder on the PATH, once (an update finds it there already). }
+procedure AddToPath();
+var
+  Paths, Dir: String;
+begin
+  Dir := ExpandConstant('{app}\bin');
+  if not RegQueryStringValue(HKA, PathKey(), 'Path', Paths) then
+    Paths := '';
+  if PathAt(Paths, Dir) > 0 then
+    exit;
+  if (Paths <> '') and (Copy(Paths, Length(Paths), 1) <> ';') then
+    Paths := Paths + ';';
+  RegWriteExpandStringValue(HKA, PathKey(), 'Path', Paths + Dir);
+end;
+
+{ Uninstall: take the bin folder off the PATH again; the rest of it stays as it is. }
+procedure RemoveFromPath();
+var
+  Paths, Dir: String;
+  At: Integer;
+begin
+  Dir := ExpandConstant('{app}\bin');
+  if not RegQueryStringValue(HKA, PathKey(), 'Path', Paths) then
+    exit;
+  At := PathAt(Paths, Dir);
+  if At = 0 then
+    exit;
+  Paths := ';' + Paths + ';';
+  Delete(Paths, At, Length(Dir) + 1);
+  RegWriteExpandStringValue(HKA, PathKey(), 'Path', Copy(Paths, 2, Length(Paths) - 2));
 end;
 
 { Uninstall: remove the server task first, so nothing starts ClarityNet again while its files go. }
@@ -212,6 +262,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep <> ssPostInstall then
     exit;
+  AddToPath();
   { A silent update (ClarityNet updating itself) never asks for approval again when the rule is already there. }
   if WizardIsTaskSelected('firewallask') and not (WizardSilent() and FirewallRuleExists()) then
     AllowThroughFirewall();
@@ -259,6 +310,7 @@ begin
   begin
     RemoveServerTask();
     StopClarityNet(True);
+    RemoveFromPath();
   end;
   if (CurUninstallStep = usPostUninstall) and not IsAdminInstallMode() and FirewallRuleExists() then
     ShellExec('runas', ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall delete rule name=ClarityNet', '', SW_HIDE,

@@ -22,6 +22,7 @@ from pathlib import Path
 from unittest import mock
 
 import support
+from claritynet import actions as actions_mod
 from claritynet import auth
 from claritynet import scanner as scanner_mod
 from claritynet import server
@@ -506,6 +507,57 @@ class RealScannerRoutes(unittest.TestCase):
         with mock.patch.object(server, "probe", return_value=[{"ms": None, "how": ""}]) as probe:
             self.assertEqual(self.client.post("/api/ping", {"key": NAS})[0], 200)
         probe.assert_called_once_with("192.168.1.50")
+
+
+class ServiceRoute(unittest.TestCase):
+    """Settings > General > Server mode: POST /api/service, only from this desktop app's own page (actions faked: no
+    approval prompt, nothing installed)."""
+
+    def setUp(self):
+        self.switch = mock.Mock(spec=actions_mod.ServerSwitch)
+        self.switch.state.return_value = {"state": "off"}
+        self.switch.busy.return_value = False
+        self.scanner = Scanner(store=Store(None), switch=self.switch)
+        self.dashboard, self.port, _ = serve(self.scanner)
+        self.dashboard.asked_port = 9000
+        self.client = Client(self.port)
+        self.here = {"Origin": f"http://127.0.0.1:{self.port}"}
+        self.addCleanup(self.dashboard.server_close)
+        self.addCleanup(self.dashboard.shutdown)
+
+    def post(self, body, headers=None):
+        status, _, raw = self.client.call("POST", "/api/service", body, headers=headers)
+        return status, json.loads(raw)
+
+    def test_the_page_turns_it_on_with_nothing_from_the_body(self):
+        self.assertEqual(self.post({"on": True, "port": 1, "user": "evil", "cmd": "calc"}, self.here), (202, {"port": 9000}))
+        self.switch.start.assert_called_once_with(True)                  # the port, folder and account come from the program
+        state = json.loads(self.client.call("GET", "/api/state")[2])
+        self.assertEqual(state["boot"], {"state": "off"})
+
+    def test_refusals(self):
+        self.assertEqual(self.post({"on": True}), (403, {"error": "Not allowed"}))     # no Origin: curl or another program
+        self.assertEqual(self.post({"on": True}, {"Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.post({"on": "yes"}, self.here), (400, {"error": "Server mode is changing already."}))
+        self.switch.start.side_effect = ValueError                       # one at a time
+        self.assertEqual(self.post({"on": True}, self.here)[0], 400)
+        self.switch.start.side_effect = ScanError("Not in the demo.")
+        self.assertEqual(self.post({"on": True}, self.here), (500, {"error": "Not in the demo."}))
+        self.scanner.server = True                                      # never on a server: no phone or family session
+        self.switch.start.reset_mock(side_effect=True)
+        self.assertEqual(self.post({"on": False}, self.here), (403, {"error": "Not on a server."}))
+        self.switch.start.assert_not_called()
+        self.assertIn("/api/service", server.NO_TOKEN)                   # an access token can never do it
+        self.assertIn("boot", server.VIEWER_HIDDEN)
+        self.assertIn("boot", server.LIVE_ONLY)                          # a saved report leaves it out
+
+    def test_the_quit_from_the_new_server_removes_the_sign_in_start(self):
+        for busy, calls in ((False, 0), (True, 1)):
+            self.switch.busy.return_value = busy
+            with mock.patch.object(server, "sign_in_start_off") as off, mock.patch.object(self.dashboard, "shutdown"), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.client.post("/api/quit")[0], 200)
+            self.assertEqual(off.call_count, calls)
 
 
 class ServerMode(unittest.TestCase):

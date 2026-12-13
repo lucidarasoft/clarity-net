@@ -20,7 +20,6 @@ const CAT_ICONS = {
   scanning: `<circle cx="12" cy="12" r="8.5"/><path d="M12 12l5.2-5.2M12 7.5a4.5 4.5 0 1 0 4.5 4.5"/>`,
   alerts: `<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5a2.2 2.2 0 0 0 4 0"/>`,
   networks: `<path d="M2.5 9.2a13.5 13.5 0 0 1 19 0M5.6 12.6a9 9 0 0 1 12.8 0M8.8 15.9a4.6 4.6 0 0 1 6.4 0"/><circle cx="12" cy="19.2" r="1.2" fill="currentColor" stroke="none"/>`,
-  monitoring: `<rect x="4" y="4.5" width="16" height="6.5" rx="1.6"/><rect x="4" y="13" width="16" height="6.5" rx="1.6"/><circle cx="8" cy="7.75" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="16.25" r="1" fill="currentColor" stroke="none"/>`,
   family: `<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19.5a5.5 5.5 0 0 1 11 0M15.5 5.8a3 3 0 0 1 0 5.4M17.5 14.3a5.5 5.5 0 0 1 3 5.2"/>`,
   security: `<path d="M12 3.5l7 2.8v5.2c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6.3z"/><path d="M9 12l2.2 2.2L15.5 10"/>`,
   apps: `<path d="M10 14l4-4M10.6 6.6l1.7-1.7a4 4 0 0 1 5.7 5.7l-1.7 1.7M13.4 17.4l-1.7 1.7a4 4 0 0 1-5.7-5.7l1.7-1.7"/>`,
@@ -28,15 +27,16 @@ const CAT_ICONS = {
   about: `<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><circle cx="12" cy="7.9" r="1" fill="currentColor" stroke="none"/>`,
   quit: `<path d="M12 3.5v8M7 6.5a7 7 0 1 0 10 0"/>`,
 };
-const CATS = [["general", "General"], ["scanning", "Scanning"], ["alerts", "Alerts"], ["networks", "Networks"], ["monitoring", "Server mode"],
+const CATS = [["general", "General"], ["scanning", "Scanning"], ["alerts", "Alerts"], ["networks", "Networks"],
               ["family", "Family view"], ["security", "Security"], ["apps", "Integrations"], ["data", "Data and backup"], ["about", "About and updates"]];
 const SERVER_CATS = ["family", "security", "apps"];
-/* The desktop app shows "Server mode" in their place: what server mode adds, and how to turn it on. */
-const catsShown = () => CATS.filter(([key]) => key === "monitoring" ? !(S && S.server) : !SERVER_CATS.includes(key) || (S && S.server));
+const catsShown = () => CATS.filter(([key]) => !SERVER_CATS.includes(key) || (S && S.server));
 const catTitle = key => key === "about" && !S.update ? "About" : CATS.find(([k]) => k === key)[1];
 /* The pages under a category. `form`: drawn once on entry, never by a poll, and asks before what was typed is lost.
    `ok`: the page still has what it shows (else Settings goes to its parent). */
 const SUBS = {
+  "general/server": {title: () => svOff(S.boot) ? "Turn off server mode?" : "Turn on server mode?", form: true,
+                     ok: () => !!S.boot && S.boot.state !== "server" && S.boot.can !== "no"},
   "alerts/add": {title: () => "Add a channel"},
   "alerts/channel": {title: () => channelForm.id ? "Edit channel" : "Add " + CHANNEL_KINDS[channelForm.kind].name, form: true,
                    ok: () => !!channelForm && (!channelForm.id || !!channelOf(channelForm.id))},
@@ -196,6 +196,7 @@ function leavePage(path) {
   else if (path === "apps/mqtt") mqForm = false;
   else if (path === "apps/token" || path === "apps/metrics-token") { tokenForm = mxAsk = false; tokenMade = null; }
   else if (path === "data") { restoreCard = null; restoreError = ""; }
+  else if (path === "general/server" && !svOpen) svAsked = "";
 }
 
 function closeSettings(fromHistory) {
@@ -341,6 +342,7 @@ function fillForm(layer, path) {
   if ($("pw-new")) authLength($("pw-new"));
   if ($("fv-pass")) authLength($("fv-pass"));
   if (path === "alerts/channel") channelSubscribe();
+  if (path === "general/server") svPaint();
 }
 /* A form page moves on a step (QR code, then recovery codes; form, then the new token): drawn again, focus on `to`. */
 function redrawForm(to) {
@@ -366,6 +368,7 @@ function renderSettings() {
   if (wideOn() || shownLayer === $("set-root")) renderRoot();
   if (path === "networks") renderNets();
   else if (shownLayer && shownLayer !== $("set-root")) drawPage(shownLayer, path, false);
+  if (path === "general/server") svPaint();
   header(path);
 }
 
@@ -396,7 +399,6 @@ function rootSummary(key) {
     return !where ? "Not set up" : where + (q.on ? ` · Quiet ${hm(q.from)} to ${hm(q.to)}` : "");
   }
   if (key === "networks") return count(nets.length, "network", "networks") + (hasBells() ? ` · ${nets.filter(n => n.alerts).length} with alerts` : "");
-  if (key === "monitoring") return "Runs 24/7, open it from other devices";
   if (key === "family") return S.family ? "On" : "Off";
   if (key === "security") return noPassword() ? "Password not set" : (S.two_step || {}).on ? "Two-step on" : "Password only";
   if (key === "apps") return !(S.mqtt && S.mqtt.on) && !c.metrics ? "Home Assistant, Prometheus, API, webhooks"     // none on yet: what is here
@@ -443,12 +445,13 @@ const themeRow = () => setRow("Theme", "", choice("theme", [["auto", "Auto"], ["
 /* ---------- the category pages ---------- */
 const PAGES = {
   general() {
-    const urls = S.addresses || [];
+    const urls = S.addresses || [], start = (S.startup == null ? "" : setRow("Start at sign-in", "startup", setSwitch("startup", S.startup, "Start at sign-in"))) + serverRow();
     return [
-      group("look", "", themeRow() + (S.startup == null ? "" : setRow("Start at sign-in", "startup", setSwitch("startup", S.startup, "Start at sign-in")))),
+      group("look", "", themeRow()),
+      start && group("start", "Start", start),
       S.server && group("server", "Running as a server", `<p class="sg-note">Open it on other devices at home${info("addresses")}</p><ul class="ab-addrs">`
         + urls.map(url => `<li><span title="${esc(url)}">${esc(url)}</span><button class="copy" type="button" data-copy="${esc(url)}" aria-label="Copy ${esc(url)}" title="Copy address">${I.copy}</button></li>`).join("")
-        + "</ul>" + setRow("Stop the server", "serverstop", "", "From where it runs"), "server"),
+        + "</ul>" + setRow("Stop the server", "serverstop", "", "From where it runs") + serverOffRow(), "server"),
     ];
   },
   scanning() {
@@ -461,7 +464,6 @@ const PAGES = {
                S.vendors ? "" : "About 1.4 MB, one time"))];
   },
   alerts: () => alertsPage(),
-  monitoring: () => monitoringPage(),
   family: () => familyPage(),
   security: () => securityPage(),
   apps: () => appsPage(),
@@ -488,6 +490,7 @@ const PAGES = {
 };
 /* Form pages, drawn once each time they open. */
 const FORMS = {
+  "general/server": () => `<div id="sv-page">${svHTML()}</div>`,
   "alerts/channel": () => channelFormHTML(channelForm.id ? channelOf(channelForm.id) : null),
   "family/password": () => famMade ? familyShareHTML() : familyFormHTML(),
   "security/password": () => passwordForm(),
@@ -520,25 +523,144 @@ function aboutCard() {
     + `<a class="lic" href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache 2.0</a></p>`;
 }
 
-/* Desktop app only: what server mode adds (so the owner knows sign-in, family view and Integrations exist) and how to
-   turn it on: the Windows installer for the installed app, else the command; the server guide for the rest. */
+/* ---------- Settings > General > Server mode (S.boot, actions.ServerSwitch) ----------
+   One row next to Start at sign-in (one or the other), and a page that asks first. Not a switch: turning it on closes
+   this app, and the server is turned off on its own computer. Windows: this page does it and the Windows approval
+   prompt is the real consent; then it opens the server. macOS and Linux: the command to copy. svAsked: "on" or "off"
+   once Turn on or Turn off was clicked here; svOpen: set while this page waits for the new server ({late} after 30 s
+   with no answer); svWatching: the loop that follows S.boot runs. */
 const SERVER_GUIDE = "https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md";
-const MONITORING_ADDS = [["Runs 24/7", "Starts with the computer, before anyone signs in"],
-  ["Open it from other devices", "Phone, tablet or computer at home, or through a VPN"],
-  ["Owner sign-in", "A password, and two-step verification if you want it"],
-  ["Family view", "A password for your family that can only look"],
-  ["Integrations", "Prometheus and Grafana, Home Assistant, the API"]];
-function monitoringPage() {
-  const u = upd(), app = !!(u && /^installer-/.test(u.how || "")), win = S.platform === "Windows";
-  const command = win ? "claritynet --service on" : "sudo claritynet --service on";
-  const how = app ? setRow("Windows installer", "", "", "Run it again and tick Server mode")
-    : setRow("Command", "", "", win ? "In a terminal opened as administrator" : "In a terminal")
-      + `<div class="set-path"><span title="${command}">${command}</span><button class="copy" type="button" data-copy="${command}" aria-label="Copy command" title="Copy">${I.copy}</button></div>`;
-  return [
-    group("adds", "What it adds", MONITORING_ADDS.map(([label, note]) => setRow(label, "", "", note)).join(""), "monitoring"),
-    group("on", "Turn it on", how + `<a class="set-row set-go" href="${SERVER_GUIDE}" target="_blank" rel="noopener">`
-      + `<div><b>Server guide</b><small>Docker, Linux, Mac and Home Assistant</small></div>${I.ext}</a>`, "monitoron"),
-  ];
+const SERVER_ICON = `<rect x="4" y="4.5" width="16" height="6.5" rx="1.6"/><rect x="4" y="13" width="16" height="6.5" rx="1.6"/><circle cx="8" cy="7.75" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="16.25" r="1" fill="currentColor" stroke="none"/>`;
+let svAsked = "", svOpen = null, svWatching = false;
+const svMoving = b => !!b && ["wait", "busy", "on"].includes(b.state);
+/* The page turns it off (it is set up), or on; while a step runs or after it failed, the way that step went. */
+const svOff = b => !!b && (svAsked ? svAsked === "off" : svMoving(b) || b.state === "failed" ? b.turning === "off" : !!b.set);
+const cmdBox = cmd => `<div class="set-path sv-cmd"><code>${esc(cmd)}</code><button class="copy" type="button" data-copy="${esc(cmd)}" aria-label="Copy command" title="Copy">${I.copy}</button></div>`;
+const svBusyText = b => b.state === "wait" ? "Waiting for approval…" : b.turning === "off" ? "Turning off…" : "Starting the server…";
+
+function serverRow() {
+  const b = S.boot;
+  if (!b || b.state === "server") return "";
+  if (b.can === "no") return `<a class="set-row set-go" href="${SERVER_GUIDE}" target="_blank" rel="noopener"><div><b>Server mode</b><small>Not available on this computer</small></div>${I.ext}</a>`;
+  const moving = svMoving(b), shield = moving ? '<span class="u-spin" aria-hidden="true"></span>' : b.can === "click" ? I.shield : "";
+  const label = moving ? svBusyText(b) : b.set ? "Turn off…" : "Turn on…";
+  return setRow("Server mode", "servermode", `<button class="btn sm sv-go${moving ? " busy" : ""}" type="button" data-go="general/server" data-opens="general/server">${shield}${label}</button>`,
+                b.set ? "Set up, not running" : "Off · Runs only while you are signed in");
+}
+/* A server started by the Windows task or the macOS daemon: how to turn it off, on that computer (a server has no
+   screen to show the Windows approval prompt on, so no button). */
+function serverOffRow() {
+  const b = S.boot;
+  if (!b || b.state !== "server") return "";
+  return setRow("Turn off server mode", "", "", "On this computer, run this in a terminal") + (b.command || []).map(cmdBox).join("")
+    + (S.platform === "Windows" ? `<p class="sv-small">${I.shield}Windows asks for approval.</p>` : "");
+}
+
+/* The page: what changes, then the action and how it goes (redrawn in place by svPaint, never by a poll alone). */
+function svHTML() {
+  const b = S.boot || {}, off = svOff(b), win = b.can === "click";
+  if (svOpen || b.state === "on") {
+    return svOpen && svOpen.late
+      ? `<div class="sv-done"><span class="sv-hero warn">${I.alert}</span><h3 id="sv-focus" tabindex="-1">The server did not answer</h3>`
+        + `<p>Restart the computer, or see Troubleshooting.</p><a class="btn sm" href="${SERVER_GUIDE}#troubleshooting" target="_blank" rel="noopener">Troubleshooting${I.ext}</a></div>`
+      : `<div class="sv-done" role="status"><span class="sv-spin" aria-hidden="true"></span><h3 id="sv-focus" tabindex="-1">Server mode is on. Opening it…</h3>`
+        + `<p>The first time, you choose a password.</p></div>`;
+  }
+  const lines = off ? ["ClarityNet stops starting with the computer.", "It runs again only while you are signed in. Your data is kept."]
+    : ["ClarityNet starts with the computer and runs 24/7, even when no one is signed in.", "Open it from your phone or any device at home, with a password. No tray icon.",
+       ...(win ? ["This app closes and this page opens the server."] : [])];
+  let how;
+  if (win) how = `<p class="sv-ask">${I.shield}Windows asks for approval.</p>${svLive(b, off)}`;
+  else {
+    how = `<p class="sv-sub">Run this in Terminal:</p>${(b.command || []).map(cmdBox).join("")}`;
+    if (!off && S.platform === "Linux") how += `<p class="sv-small">Quit this app first: one ClarityNet at a time.</p>`
+      + `<div class="sv-backup"><p>The service keeps its own data. To keep your names, download a backup first, then restore it in the server.</p>`
+      + `<button class="btn sm" type="button" data-bk="download">${I.download}Download backup</button></div>`;
+    else if (!off) how += `<p class="sv-small">This app closes when the server starts.</p>`;
+    how += `<div class="pw-acts sv-acts"><button class="btn sm" type="button" data-sv="done">Done</button></div>`;
+  }
+  return `<div class="sv-intro"><span class="sv-hero">${glyph(SERVER_ICON, 22, 1.7)}</span>${lines.map(line => `<p>${line}</p>`).join("")}</div>${how}`
+    + `<a class="sv-guide" href="${SERVER_GUIDE}" target="_blank" rel="noopener">Server guide${I.ext}</a>`;
+}
+/* Windows: the buttons, and how the step goes: waiting for approval, starting, or why it did not work. */
+function svLive(b, off) {
+  const what = off ? "off" : "on", moving = svMoving(b), failed = !moving && b.state === "failed";
+  let note = "";
+  if (b.state === "wait") note = `<p class="sv-note" role="status">Look for the Windows prompt. It may wait in the taskbar.</p>`;
+  else if (failed && b.why === "refused") note = `<p class="a-err" role="alert">Not turned ${what}. Windows approval was not given.</p>`;
+  else if (failed && b.why === "timeout") note = `<p class="a-err" role="alert">No approval was given.</p>`;
+  else if (failed) note = `<div class="a-err sv-err" role="alert"><b>Could not turn ${what} server mode.</b> ${esc(b.error || "")} `
+    + `<a href="${SERVER_GUIDE}#troubleshooting" target="_blank" rel="noopener">Troubleshooting</a></div>`;
+  const main = moving ? `<button class="btn sm solid busy" type="button" disabled aria-busy="true"><span class="u-spin" aria-hidden="true"></span>${svBusyText(b)}</button>`
+    : `<button class="btn sm solid" type="button" data-sv="go" id="sv-focus">${failed ? "Try again" : off ? "Turn off" : "Turn on"}</button>`;
+  return note + `<div class="pw-acts sv-acts">${main}${moving ? "" : '<button class="btn sm" type="button" data-sv="cancel">Cancel</button>'}</div>`;
+}
+/* Called with every new state while Settings is open: the row's page follows S.boot. */
+function svPaint() {
+  const page = $("sv-page");
+  if (!page) return;
+  const had = page.contains(document.activeElement);
+  setHTML(page, svHTML());
+  if (had && !page.contains(document.activeElement)) {
+    const to = $("sv-focus") || page.querySelector("button:not(:disabled), a");
+    if (to) to.focus({preventScroll: true});
+  }
+  const b = S.boot || {};
+  if (svMoving(b) && !svWatching) serverWatch();
+  if (b.state === "on" && b.turning === "on") serverOpen(b.port);
+  if (svAsked === "off" && b.state === "off") { svAsked = ""; toast("Server mode is off"); leaveForm(); }
+}
+
+async function serverAction(button) {
+  const what = button.dataset.sv;
+  if (what === "cancel" || what === "done") return leaveForm();
+  const on = !svOff(S.boot);
+  button.disabled = true;
+  try {
+    await api("/api/service", "POST", {on});
+    svAsked = on ? "on" : "off";
+    serverWatch();
+  } catch (err) {
+    button.disabled = false;
+    toast(err.fromScanner ? err.message : "ClarityNet doesn't answer");
+  }
+}
+/* Follow the step once a second while it runs. Turning on, this app closes on its own: then the server opens here. */
+async function serverWatch() {
+  if (svWatching) return;
+  svWatching = true;
+  let gone = false;
+  try {
+    do {
+      await sleep(1000);
+      const next = await api("/api/state");
+      if (next) draw(next);
+    } while (svMoving(S.boot) && S.boot.state !== "on");
+  } catch (err) { gone = true; }
+  svWatching = false;
+  const b = S.boot || {};
+  if (b.turning === "on" && (gone || b.state === "on")) serverOpen(b.port);
+  else if (gone) halted();
+}
+/* This app has closed (or is closing): wait for the server at boot, then load it here (its setup page the first time:
+   no code is needed on this computer). The page may ask only its own address (connect-src 'self'): on another port it
+   opens the server after a short wait. */
+async function serverOpen(port) {
+  if (svOpen) return;
+  svOpen = {late: false};
+  svPaint();
+  const url = `http://127.0.0.1:${port}/`, here = +(location.port || 80) === +port, end = Date.now() + 40000;
+  const answer = () => fetch(BASE + "/api/state", {headers: {"X-ClarityNet": "1"}, cache: "no-store"})
+    .then(async res => res.status === 200 && !(await res.json()).server ? "app" : "server", () => "");
+  let now = await answer();
+  while (now !== "server" && (here || now === "app") && Date.now() < end) {     // "app": this app is still closing
+    await sleep(now === "app" ? 500 : 1000);
+    now = await answer();
+  }
+  if (!here) await sleep(6000);
+  if (!here || now === "server") return location.assign(url);
+  svOpen.late = true;
+  svPaint();
 }
 
 /* What "Gone after" waits for in fact: two missed scans when the scans are further apart than the choice. */
@@ -773,6 +895,8 @@ $("settings").addEventListener("click", event => {
   if (mq) return mqttAction(mq);
   const bk = event.target.closest("[data-bk]");
   if (bk) return backupAction(bk);
+  const sv = event.target.closest("[data-sv]");
+  if (sv) return serverAction(sv);
   const pl = event.target.closest("[data-pl]");
   if (pl) return channelAction(pl);
   const sec = event.target.closest("[data-sec]"), end = event.target.closest("[data-end]");

@@ -23,6 +23,7 @@ from unittest import mock
 
 import support
 import claritynet
+from claritynet import actions as actions_mod
 from claritynet import auth, cli, log, vendors
 from claritynet import scanner as scanner_mod
 from claritynet.scanner import Scanner
@@ -42,6 +43,13 @@ def running_file(test):
     patcher.start()
     test.addCleanup(patcher.stop)
     return path
+
+
+def setUpModule():
+    """No test asks this computer about a real server at boot (ServerSwitch looks for the scheduled task at start)."""
+    patcher = mock.patch.object(actions_mod, "boot_server", return_value=False)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 class Options(unittest.TestCase):
@@ -256,6 +264,7 @@ class StartAndStop(unittest.TestCase):
         self.assertEqual(self.stops, [])                                          # Ctrl+C works as it always did
         state = self.state(port)
         self.assertEqual((state["server"], "listen" in state, state["settings"]["every"]), (False, False, 0))
+        self.assertEqual((state["boot"]["state"], state["boot"]["port"]), ("off", port))      # Settings > General > Server mode
         self.quit(port, thread)
         self.tray.return_value.stop.assert_called_once_with()
 
@@ -654,41 +663,97 @@ class RestoreAndService(unittest.TestCase):
         self.addCleanup(linux.stop)
         with mock.patch.object(cli, "set_service", return_value=["Done.", "See the setup code with: journalctl -u claritynet"]) as service:
             code, out = self.main("--service", "on", "--port", "9000")
-        service.assert_called_once_with(True, 9000)
+        self.assertEqual(service.call_args.args[:3], (True, 9000, None))
         self.assertEqual((code, out), (0, "\n  Done.\n  See the setup code with: journalctl -u claritynet\n\n"))
         with mock.patch.object(cli, "set_service", side_effect=ScanError("Run this with sudo.")):
             self.assertEqual(self.main("--service", "off"), (1, "\n  Run this with sudo.\n\n"))
+        for code in (2, 3):                                                # the desktop app reads only the exit code
+            with mock.patch.object(cli, "set_service", side_effect=cli.ServiceFailed(code)):
+                self.assertEqual(self.main("--service", "on"), (code, f"\n  {cli.SERVICE_EXIT[code]}\n\n"))
         for running, exit_code in ((True, 0), (False, 1)):
             with mock.patch.object(cli, "service_status", return_value=(["ClarityNet service: x"], running)):
                 self.assertEqual(self.main("--service", "status")[0], exit_code)
 
+    def test_windows_and_macos_stop_the_running_copy_once_the_server_is_ready(self):
+        """#47: one copy at a time: the one that runs stops (and saves) when set_service is ready to start the server;
+        turning off stops only a server, never the desktop app that asked."""
+        steps, states = [], {8765: {"devices": [], "server": False}, 9000: {"devices": [], "server": True}}
 
-    def test_windows_and_macos_stop_the_running_copy_first_then_wait_for_the_server(self):
-        """#47: one copy at a time: the one that runs stops (and saves) before the server at boot starts; without
-        administrator rights nothing stops."""
-        steps = []
-        for name, patcher in (("ready", mock.patch.object(cli, "service_ready", side_effect=lambda: steps.append("ready"))),
-                              ("quit", mock.patch.object(cli, "quit_running", side_effect=lambda port: steps.append("quit"))),
-                              ("set", mock.patch.object(cli, "set_service", side_effect=lambda on, port: steps.append(("set", on)) or ["Done."])),
-                              ("boot", mock.patch.object(cli, "boot_server", return_value=False)),
-                              ("answers", mock.patch.object(cli, "port_answers", return_value=True))):
+        def set_service(on, port, user, stop):
+            steps.append(("set", on, user))
+            stop()
+            return ["Done."]
+        for patcher in (mock.patch.object(cli, "quit_running", side_effect=lambda port: steps.append(("quit", port))),
+                        mock.patch.object(cli, "set_service", side_effect=set_service), mock.patch.object(cli, "as_admin", return_value=True),
+                        mock.patch.object(cli, "call", side_effect=lambda port, path, data=None: states.get(port)),
+                        mock.patch.object(cli, "port_answers", return_value=True)):
             patcher.start()
             self.addCleanup(patcher.stop)
         for system in ("Windows", "Darwin"):
-            steps.clear()
             with mock.patch.object(cli, "SYSTEM", system):
-                self.assertEqual(self.main("--service", "on", running=8765), (0, "\n  Done.\n\n"))
-                self.assertEqual(steps, ["ready", "quit", ("set", True)])
                 steps.clear()
-                self.assertEqual(self.main("--service", "off")[0], 0)            # not set up: nothing to stop
-                self.assertEqual(steps, [("set", False)])
+                self.assertEqual(self.main("--service", "on", "--service-user", "PC\\Ann", running=8765), (0, "\n  Done.\n\n"))
+                self.assertEqual(steps, [("set", True, "PC\\Ann"), ("quit", 8765)])
+                steps.clear()
+                self.assertEqual(self.main("--service", "off", running=8765)[0], 0)    # the desktop app: it stays
+                self.assertEqual(steps, [("set", False, None)])
+                steps.clear()
+                self.main("--service", "off", running=9000)                           # a server: it saves and stops
+                self.assertEqual(steps, [("set", False, None), ("quit", 9000)])
                 with mock.patch.object(cli, "port_answers", return_value=False), mock.patch.object(cli.time, "sleep"), \
                         mock.patch.object(cli.time, "monotonic", side_effect=[0, 0, 30]):
-                    self.assertIn("It hasn't answered yet. Look again with: claritynet --service status", self.main("--service", "on")[1])
-        steps.clear()
-        with mock.patch.object(cli, "SYSTEM", "Windows"), mock.patch.object(cli, "service_ready", side_effect=ScanError("Run this in a terminal opened as administrator.")):
-            self.assertEqual(self.main("--service", "on"), (1, "\n  Run this in a terminal opened as administrator.\n\n"))
-        self.assertEqual(steps, [])
+                    code, out = self.main("--service", "on")
+                self.assertEqual(code, 4)
+                self.assertIn("It hasn't answered yet. Look again with: claritynet --service status", out)
+
+    def test_windows_without_rights_asks_for_approval(self):
+        """A normal terminal: --service runs again with administrator rights, for this person (--service-user, --data),
+        and says how it went from the exit code. Turned on: the sign-in start goes here."""
+        answers, asked, direct = [], [], mock.Mock()
+
+        def elevate(cmd, deadline):
+            asked.append(cmd)
+            return answers.pop(0)
+        start = support.SANDBOX / "appdata" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "ClarityNet.cmd"
+        for patcher in (mock.patch.object(cli, "SYSTEM", "Windows"), mock.patch.object(cli, "as_admin", return_value=False),
+                        mock.patch.object(cli, "elevate", side_effect=elevate), mock.patch.object(cli, "startup_file", return_value=start),
+                        mock.patch.object(cli, "set_service", direct), mock.patch.object(cli, "boot_server", return_value=True),
+                        mock.patch.object(cli, "switch_command", side_effect=lambda what, port: ["ClarityNet.exe", "--service", what, "--port", str(port)]),
+                        mock.patch.object(cli, "windows_user", return_value="PC\\Ann"), mock.patch.object(actions_mod, "local_ip", return_value="192.168.1.20")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        start.parent.mkdir(parents=True, exist_ok=True)
+        start.write_text("@start", encoding="utf-8")
+        answers[:] = [0]
+        code, out = self.main("--service", "on", "--port", "9000")
+        self.assertEqual((code, asked[-1]), (0, ["ClarityNet.exe", "--service", "on", "--port", "9000"]))
+        self.assertIn("Windows asks for approval.", out)
+        self.assertIn("Turned off the start at sign-in: the server at boot replaces it.", out)
+        self.assertIn("It runs as PC\\Ann (no password stored), with your data in " + str(self.data) + ".", out)
+        self.assertFalse(start.exists())
+        for answer, said in ((cli.CANCELLED, "Not turned off. Windows approval was not given."), (None, "No approval was given."),
+                             (2, cli.SERVICE_EXIT[2]), (4, cli.SERVICE_EXIT[4])):
+            answers[:] = [answer]
+            code, out = self.main("--service", "off")
+            self.assertEqual(code, 1 if answer is None else answer)
+            self.assertIn(said, out)
+        direct.assert_not_called()
+        with mock.patch.object(cli, "boot_server", return_value=False):
+            self.assertEqual(self.main("--service", "off"), (0, "\n  ClarityNet doesn't run at boot.\n\n"))   # nothing to ask for
+
+    def test_service_user_and_data(self):
+        """--data with --service: that folder is read (running.json), never made or written."""
+        folder = support.SANDBOX / f"never-made-{self.id()}"
+        with mock.patch.object(cli, "service", return_value=0) as service:
+            self.assertEqual(self.main("--service", "on", "--data", str(folder), "--service-user", "PC\\Ann")[0], 0)
+        service.assert_called_once_with("on", 8765, "PC\\Ann")
+        self.assertEqual(vendors.cache_dir(), folder.resolve())
+        self.assertFalse(folder.exists())
+        for argv in (("--service-user", "PC\\Ann"), ("--service", "status", "--service-user", "PC\\Ann")):
+            with args_for(*argv), contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stop:
+                cli.main()
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn("--service-user goes with --service on or off.", err.getvalue())
 
 
 class ServerOptions(unittest.TestCase):

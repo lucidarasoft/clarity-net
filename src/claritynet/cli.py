@@ -24,8 +24,9 @@ import webbrowser
 from pathlib import Path
 
 from . import version_text
-from .actions import (ADMIN, DEFAULT_PORT, SERVICE_CACHE, SERVICE_DATA, boot_server, service_installed, service_ready, service_status,
-                      set_service, set_startup)
+from .actions import (ADMIN, APPROVAL_WAIT, CANCELLED, DEFAULT_PORT, SERVICE_CACHE, SERVICE_DATA, SERVICE_EXIT, ServerSwitch,
+                      ServiceFailed, boot_server, elevate, service_installed, service_status, set_service, set_startup,
+                      sign_in_start_off, startup_file, switch_command, task_on, windows_user)
 from .alerts import Alerts, Invalid
 from .auth import Auth, AuthError, Refused, SecurityLog, private_write, read_auth, write_password
 from .log import log, set_mode
@@ -33,7 +34,7 @@ from .mqtt import Mqtt
 from .scanner import Scanner
 from .server import DashboardServer, TlsError, page_for, port_answers, print_devices, scan_line
 from .store import BACKUP_MOST, NOT_BACKUP, Store, internet_target, store_file
-from .system import MAX_ADDRESSES, SYSTEM, ScanError, as_root
+from .system import MAX_ADDRESSES, SYSTEM, ScanError, as_admin, as_root
 from .tray import Tray
 from .update import UpdateError, Updater, how, self_test, service_update
 from .vendors import cache_dir, load_vendors, set_data_dir
@@ -329,26 +330,63 @@ def set_password(reset_two_step=False):
     return 0
 
 
-def service(what, port):
-    """--service on|off|status: print what was done, or why nothing was. Exit code (status: 0 while it runs).
-    Windows and macOS: the copy that runs on this computer stops first (one copy at a time; it saves its data), and
-    after "on" this waits until the new server answers."""
+def service(what, port, user=None):
+    """--service on|off|status: print what was done, or why nothing was. Exit code: 0 done (status: it runs), else a
+    SERVICE_EXIT code. Windows without administrator rights: the same again with them (service_elevated). Windows
+    and macOS: the copy that runs here stops once the new server is ready to start (one copy at a time; it saves its
+    data first), and after "on" this waits until the server answers. `user`: --service-user (see set_task)."""
+    code = 0
     try:
         if what == "status":
             lines, running = service_status()
+            code = 0 if running else 1
+        elif SYSTEM == "Windows" and not as_admin():
+            return service_elevated(what, port)
         else:
-            if SYSTEM in ADMIN and (what == "on" or boot_server()):
-                service_ready()                   # rights first: nothing stops when nothing may change
-                if find_running(port):
-                    quit_running(port)
-            lines, running = set_service(what == "on", port), True
+            lines = set_service(what == "on", port, user, functools.partial(stop_running, port, what == "on"))
             if what == "on" and SYSTEM in ADMIN and not answers_soon(port):
                 lines.append("It hasn't answered yet. Look again with: claritynet --service status")
+                code = 4
+    except ServiceFailed as problem:
+        print(f"\n  {problem}\n")
+        return problem.code
     except (ScanError, OSError) as problem:
         print(f"\n  {problem}\n")
         return 1
     print("\n" + "".join(f"  {line}\n" for line in lines))
-    return 0 if running else 1
+    return code
+
+
+def stop_running(port, any_copy):
+    """--service: stop the ClarityNet that runs on this computer; it saves its data first. Turning off (not `any_copy`):
+    only a server, never the desktop app that asked for it."""
+    running = find_running(port)
+    if running and (any_copy or (call(running, "/api/state") or {}).get("server")):
+        quit_running(running)
+
+
+def service_elevated(what, port):
+    """Windows without administrator rights: --service again with them, after the Windows approval prompt, for this
+    person (their account and data folder: the approval may come from another account). Waits, then says how it went
+    from the exit code. Turned on: the sign-in start goes here (the step with rights never touches this person's
+    files)."""
+    if what == "off" and not boot_server():
+        print("\n  ClarityNet doesn't run at boot.\n")
+        return 0
+    print("\n  Windows asks for approval. Look for the prompt; it may wait in the taskbar.")
+    code = elevate(switch_command(what, port), time.monotonic() + APPROVAL_WAIT)
+    if code == CANCELLED:
+        lines = [f"Not turned {what}. Windows approval was not given."]
+    elif code is None:
+        lines, code = ["No approval was given."], 1
+    elif code:
+        lines = [SERVICE_EXIT.get(code, SERVICE_EXIT[1])]
+    elif what == "on":
+        lines = [*sign_in_start_off(startup_file()), *task_on(windows_user(), port)]
+    else:
+        lines = ["Removed the ClarityNet server at boot.", f"Your data is kept in {cache_dir()}."]
+    print("\n" + "".join(f"  {line}\n" for line in lines))
+    return code
 
 
 def answers_soon(port, wait=20):
@@ -570,8 +608,8 @@ def make_parser():
              "google (8.8.8.8), another public address, or off (the default); remembered")
     add("--startup", choices=("on", "off"), help="start ClarityNet quietly when you sign in (on), or stop doing that (off)")
     add("--service", choices=("on", "off", "status"),
-        help="run ClarityNet in server mode from every boot, before anyone signs in (on: sudo, or on Windows a "
-             "terminal opened as administrator; --port too), remove it (off), or show how it runs (status). Linux: a "
+        help="run ClarityNet in server mode from every boot, before anyone signs in (on, with --port too; Linux and "
+             "macOS: with sudo, Windows asks for approval), remove it (off), or show how it runs (status). Linux: a "
              "system service; Windows: a scheduled task; macOS: a LaunchDaemon")
     add("--restore", metavar="FILE", help="load a backup file (Settings > Data and backup > Download backup) into this copy, then "
                                           "exit: names, groups and notes fill only empty ones, history is joined")
@@ -583,6 +621,7 @@ def make_parser():
     add("--quiet", action="store_true", env="QUIET=1", help="server mode: log only warnings and errors")
     add("--update", action="store_true", help="check for a newer version now and install it")
     add("--service-update", action="store_true", help=argparse.SUPPRESS)   # the Linux service's update helper (root)
+    add("--service-user", metavar="USER", help=argparse.SUPPRESS)   # Windows: the account --service on runs the server as
     add("--quit", action="store_true", help="stop the ClarityNet that runs, after it saves its data")
     add("--set-password", action="store_true", help="server mode: set the owner password (asks twice), then exit")
     add("--reset-two-step", action="store_true", help="with --set-password: also turn two-step verification off (a lost phone)")
@@ -676,8 +715,12 @@ def main():
     locked = None
     if "UPDATES" in used:                         # the variable decides for this run only (not remembered; the page's switch is locked)
         locked, args.updates = args.updates == "on", None
+    if args.service_user and args.service not in ("on", "off"):
+        parser.error("--service-user goes with --service on or off.")
     if args.service:
-        sys.exit(service(args.service, args.port))
+        if args.data:                             # read only: --service writes no file in this folder
+            set_data_dir(Path(args.data).expanduser().resolve())
+        sys.exit(service(args.service, args.port, args.service_user))
     if args.service_update or args.update and service_installed() and not args.data:
         sys.exit(update_service(args))
     if args.replace and not args.restore:
@@ -754,8 +797,9 @@ def main():
     alerts = None if args.save else Alerts(store, None if args.demo else cache_dir() / "secrets.json", server=args.server,   # a report sends none
                                            state_path=None if args.demo else cache_dir() / "alerts.json")
     mqtt = Mqtt(store, alerts.secrets) if args.server else None     # Home Assistant presence (Settings > Integrations)
+    switch = None if args.save or args.server and SYSTEM not in ADMIN else ServerSwitch(args.port, args.demo, args.server)
     scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store, updater=updater, server=args.server, env=used,
-                      alerts=alerts, mqtt=mqtt)
+                      alerts=alerts, mqtt=mqtt, switch=switch)
 
     if args.save:
         print("\n  Scanning, this takes about ten seconds ...")

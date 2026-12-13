@@ -8,15 +8,18 @@ import getpass
 import os
 import plistlib
 import re
+import shlex
 import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from .log import say
 from .system import NO_WINDOW, SYSTEM, ScanError, as_admin, as_root, knock, local_ip, ping, run
 from .vendors import cache_dir
 
@@ -32,8 +35,17 @@ TASK = "ClarityNet"                               # Windows: the scheduled task 
 DAEMON_LABEL = "com.lucidarasoft.claritynet.server"
 DAEMON = Path("/Library/LaunchDaemons") / (DAEMON_LABEL + ".plist")   # macOS: the LaunchDaemon that does the same
 TASK_PORT = re.compile(r"--port\s+(\d+)")         # the port in the task's arguments (schtasks /query /xml)
-ADMIN = {"Windows": "Run this in a terminal opened as administrator (right-click Terminal, then Run as administrator).",
+ADMIN = {"Windows": "This needs administrator rights. Run it again: Windows asks for approval.",
          "Darwin": "Run this with sudo."}         # what --service needs on each system (Linux: sudo too)
+APPROVAL_WAIT = 600                               # Windows: the approval prompt and the step after it may take this long (s)
+CANCELLED = 1223                                  # ERROR_CANCELLED: the Windows approval prompt was answered No
+SERVICE_EXIT = {                                  # --service on|off exit code -> what the person reads (0: done)
+    1: "Something went wrong. See Troubleshooting in the server guide.",
+    2: "Windows did not accept the task that starts the server. See Troubleshooting in the server guide.",
+    3: "ClarityNet's folder name has a line break in it. Move ClarityNet to another folder, then try again.",
+    4: "The server did not answer. Restart the computer, or see Troubleshooting in the server guide.",
+}
+SEE_MASK = 0x40 | 0x100 | 0x400                   # ShellExecuteEx: keep the process handle, finish before returning, no error box
 HARDENING = """\
 DynamicUser=yes
 StateDirectory=claritynet
@@ -178,8 +190,8 @@ def set_startup(on, port=DEFAULT_PORT):
     before = ""
     if SYSTEM in ADMIN and boot_server():
         if not as_admin():
-            raise ScanError("ClarityNet starts at boot as a server. To start it at sign-in instead, first run "
-                            "claritynet --service off " + ("in a terminal opened as administrator." if SYSTEM == "Windows" else "with sudo."))
+            raise ScanError("ClarityNet starts at boot as a server. To start it at sign-in instead, first turn server mode "
+                            "off: claritynet --service off" + (" (Windows asks for approval)." if SYSTEM == "Windows" else " with sudo."))
         set_service(False)
         before = "Removed the server at boot (it is one or the other). "
     cmd = launch_command(port)
@@ -269,7 +281,7 @@ def program_files():
 
 def service_ready(root=True):
     """Raise ScanError, with nothing changed, where the server at boot can't be set up: another system, Linux without
-    systemd, or (`root`) without administrator rights (sudo; on Windows a terminal opened as administrator)."""
+    systemd, or (`root`) without administrator rights (sudo; on Windows the approval prompt)."""
     if SYSTEM in ADMIN:
         if root and not as_admin():
             raise ScanError(ADMIN[SYSTEM])
@@ -299,16 +311,18 @@ def systemctl(*args):
         raise ScanError(f"systemctl {' '.join(args)} didn't work. See why with: journalctl -u claritynet")
 
 
-def set_service(on, port=DEFAULT_PORT):
+def set_service(on, port=DEFAULT_PORT, user=None, stop=None):
     """--service on: run ClarityNet in server mode from every boot, before anyone signs in, and start it now; a second
-    run (another port) updates it. --service off: stop it and remove it; the data stays. Returns the lines to print.
+    run (another port) updates it. --service off: stop it and remove it; the data is kept. Returns the lines to print.
     Linux: a hardened systemd service with its own user and update units. Windows: a scheduled task (set_task).
-    macOS: a LaunchDaemon (set_daemon). Both run as the person who set it up, with their usual data folder."""
+    macOS: a LaunchDaemon (set_daemon). Both run as the person who set it up, with their usual data folder.
+    Windows and macOS: `stop()` stops the copy that runs here once the new server is ready to start (one copy at a
+    time); `user`: the Windows account it runs as (--service-user), when another account gave the approval."""
     service_ready()
     if SYSTEM == "Windows":
-        return set_task(on, port)
+        return set_task(on, port, user, stop)
     if SYSTEM == "Darwin":
-        return set_daemon(on, port)
+        return set_daemon(on, port, stop)
     if not on:
         if not SERVICE_FILE.is_file():
             return ["The ClarityNet service is not installed."]
@@ -316,14 +330,14 @@ def set_service(on, port=DEFAULT_PORT):
         for name in ("claritynet.service", *UPDATE_UNITS):
             SERVICE_FILE.with_name(name).unlink(missing_ok=True)
         systemctl("daemon-reload")
-        return ["Removed the ClarityNet service.", f"Your data stays in {SERVICE_DATA}.",
+        return ["Removed the ClarityNet service.", f"Your data is kept in {SERVICE_DATA}.",
                 f"To delete it too: sudo rm -r {SERVICE_DATA} /var/lib/private/claritynet {SERVICE_CACHE}"]
     if not all(map(others_can_read, program_files())):
         raise ScanError("The service can't read ClarityNet's program files (they are in a private folder). Install it "
                         "for every user with: sudo pipx install --global claritynet (pipx 1.5 or newer), or put "
                         "claritynet.pyz in /opt/claritynet/, then run this again.")
     cmd = service_command(port)
-    if any(ord(char) < 32 for part in cmd for char in part):
+    if has_control(cmd):
         raise ScanError("ClarityNet's folder name has a line break in it. Move it, for example to /opt/claritynet/.")
     units = {SERVICE_FILE.name: service_unit(cmd), **update_units(start_command(["--update", "--service-update"]))}
     for name, text in units.items():
@@ -374,7 +388,7 @@ def task_xml(cmd, user):
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>ClarityNet server, made by claritynet --service on. Remove it with: claritynet --service off (as administrator)</Description>
+    <Description>ClarityNet server, made by claritynet --service on. Remove it with: claritynet --service off</Description>
     <URI>\\{TASK}</URI>
   </RegistrationInfo>
   <Triggers>
@@ -401,37 +415,76 @@ def task_xml(cmd, user):
 """
 
 
-def schtasks(*args):
-    """Run schtasks; ScanError naming the step when it fails."""
-    code, _ = run(["schtasks", *args], timeout=60)
-    if code != 0:
-        raise ScanError(f"Windows refused schtasks {args[0]}. See Problems and fixes in the server guide.")
+class ServiceFailed(ScanError):
+    """--service could not finish: `code` is its exit code, and SERVICE_EXIT[code] what the person reads (the desktop
+    app that asked for it reads only the code)."""
+
+    def __init__(self, code):
+        super().__init__(SERVICE_EXIT[code])
+        self.code = code
 
 
-def set_task(on, port):
-    """Windows --service on|off (as administrator): the scheduled task TASK (task_xml). On: the sign-in start goes
-    (one or the other) and the server starts now."""
+def schtasks(*args, code=1):
+    """Run schtasks; ServiceFailed(code) when it fails."""
+    if run(["schtasks", *args], timeout=60)[0] != 0:
+        raise ServiceFailed(code)
+
+
+def has_control(cmd):
+    return any(ord(char) < 32 for part in cmd for char in part)
+
+
+def set_task(on, port, user=None, stop=None):
+    """Windows --service on|off (as administrator): the scheduled task TASK (task_xml). On: the task is written first,
+    then the copy that runs stops (`stop`), then the server starts; a refused task leaves everything as it was.
+    `user`: the account the task runs as (--service-user: a standard user approved with an administrator's password,
+    so this process has the administrator's name and folders). Then this process writes no file in that person's
+    folders and leaves their sign-in start to them (cli.service_elevated, or the desktop app as it quits)."""
     if not on:
         if not boot_server():
             return ["ClarityNet doesn't run at boot."]
+        if stop:
+            stop()                                # a server that runs saves its data first
         run(["schtasks", "/end", "/tn", TASK], timeout=60)       # not running: fine
         schtasks("/delete", "/tn", TASK, "/f")
-        return ["Removed the ClarityNet server at boot.", f"Your data stays in {cache_dir()}."]
-    cmd, user = boot_command(cache_dir(), port), windows_user()
-    if any(ord(char) < 32 for part in cmd for char in part):
-        raise ScanError("ClarityNet's folder name has a line break in it. Move ClarityNet to another folder.")
-    handle, name = tempfile.mkstemp(suffix=".xml")
+        return ["Removed the ClarityNet server at boot.", f"Your data is kept in {cache_dir()}."]
+    own = user is None
+    cmd, user = boot_command(cache_dir(), port), user or windows_user()
+    if has_control(cmd) or has_control([user]):
+        raise ServiceFailed(3)
+    handle, name = tempfile.mkstemp(suffix=".xml")           # this process's own temporary folder
     try:
         with os.fdopen(handle, "w", encoding="utf-16", newline="\r\n") as file:   # schtasks reads UTF-16 with its BOM
             file.write(task_xml(cmd, user))
         run(["schtasks", "/end", "/tn", TASK], timeout=60)       # a second run: the old one stops (none: fine)
-        schtasks("/create", "/tn", TASK, "/xml", name, "/f")
+        schtasks("/create", "/tn", TASK, "/xml", name, "/f", code=2)
     finally:
         os.unlink(name)
-    schtasks("/run", "/tn", TASK)
-    return [*sign_in_start_off(startup_file()), "ClarityNet runs as a server now. It starts at every boot, before anyone signs in.",
-            f"It runs as {user} (no password stored), with your data in {cache_dir()}.", *after_on(port),
-            *([] if program()[0] == "frozen" else [f"Windows Firewall may block phones: allow {cmd[0]} on private networks."])]
+    firewall = allow_firewall(cmd[0])
+    if stop:
+        stop()
+    schtasks("/run", "/tn", TASK, code=4)
+    return [*(sign_in_start_off(startup_file()) if own else []), *task_on(user, port), *firewall]
+
+
+def task_on(user, port):
+    """What --service on says on Windows once the server at boot runs."""
+    return ["ClarityNet runs as a server now. It starts at every boot, before anyone signs in.",
+            f"It runs as {user} (no password stored), with your data in {cache_dir()}.", *after_on(port)]
+
+
+def allow_firewall(program_path):
+    """Windows, as administrator: let the installed app (ClarityNet.exe) in on private networks when no rule does yet,
+    so phones can open the server (an install for one user may have skipped that step). A copy that runs from Python
+    gets a line that says what to allow. Returns the lines to print."""
+    hint = [f"Windows Firewall may block phones: allow {program_path} on private networks."]
+    if program()[0] != "frozen":
+        return hint
+    if run(["netsh", "advfirewall", "firewall", "show", "rule", "name=ClarityNet"], timeout=30)[0] == 0:
+        return []
+    code, _ = run(["netsh", "advfirewall", "firewall", "add", "rule", "name=ClarityNet", "dir=in", "action=allow",
+                   f"program={program_path}", "enable=yes", "profile=private"], timeout=30)
+    return ["Windows Firewall: ClarityNet is allowed on private networks now."] if code == 0 else hint
 
 
 def mac_user():
@@ -454,9 +507,9 @@ def daemon_plist(cmd, user, home):
                            "EnvironmentVariables": {"HOME": str(home)}}).decode("utf-8")
 
 
-def set_daemon(on, port):
-    """macOS --service on|off (with sudo): the LaunchDaemon DAEMON (daemon_plist). On: the person's sign-in start goes
-    (one or the other) and the server starts now."""
+def set_daemon(on, port, stop=None):
+    """macOS --service on|off (with sudo): the LaunchDaemon DAEMON (daemon_plist). On: the daemon is written, the copy
+    that runs stops (`stop`), then the server starts; the person's sign-in start goes (one or the other)."""
     user, home = mac_user()
     data = home / "Library" / "Caches" / "claritynet"              # vendors.default_dir() of that user
     run(["launchctl", "bootout", f"system/{DAEMON_LABEL}"], timeout=60)   # stops a running one cleanly (SIGTERM); none: fine
@@ -464,10 +517,12 @@ def set_daemon(on, port):
         if not DAEMON.is_file():
             return ["ClarityNet doesn't run at boot."]
         DAEMON.unlink()
-        return ["Removed the ClarityNet server at boot.", f"Your data stays in {data}."]
+        return ["Removed the ClarityNet server at boot.", f"Your data is kept in {data}."]
     with DAEMON.open("w", encoding="utf-8", newline="") as file:
         file.write(daemon_plist(boot_command(data, port), user, home))
     os.chmod(DAEMON, 0o644)
+    if stop:
+        stop()
     code, _ = run(["launchctl", "bootstrap", "system", str(DAEMON)], timeout=60)
     if code != 0:
         DAEMON.unlink()
@@ -503,8 +558,8 @@ def boot_status():
         code, text = run(["schtasks", "/query", "/tn", TASK, "/xml"], timeout=30)
         found = TASK_PORT.search(text)
         port = int(found.group(1)) if found else DEFAULT_PORT
-        start = "Start it: restart the computer, or run schtasks /run /tn ClarityNet as administrator."
-        add = "Add it with: claritynet --service on (in a terminal opened as administrator)"
+        start = "Start it: restart the computer, or run claritynet --service on again."
+        add = "Add it with: claritynet --service on (Windows asks for approval)"
     else:
         try:
             args = plistlib.loads(DAEMON.read_bytes()).get("ProgramArguments") or []
@@ -521,6 +576,160 @@ def boot_status():
     if running:
         return [*lines, f"Dashboard: {dashboard_address(port)}"], True
     return [*lines, start], False
+
+
+# ---- turning the server at boot on or off from the desktop app (Settings > General > Server mode) ----
+
+def elevate(cmd, deadline, approved=None):
+    """Windows: run `cmd` with administrator rights, after the Windows approval prompt, and wait for it until `deadline`
+    (time.monotonic()). ShellExecuteExW "runas" starts the program itself, hidden: no cmd.exe, so no shell reads the
+    command. `approved()` is called once the prompt was answered Yes. Returns the exit code, CANCELLED when the prompt
+    was answered No, 3 for a command with a control character, or None when it did not end by the deadline (the
+    prompt may still be open)."""
+    if has_control(cmd):
+        return 3
+    result = []
+    worker = threading.Thread(target=lambda: result.append(run_as_admin(cmd, deadline, approved)), daemon=True)
+    worker.start()
+    worker.join(max(0.0, deadline - time.monotonic()))   # the prompt has no time limit of its own
+    return result[0] if result else None
+
+
+def run_as_admin(cmd, deadline, approved):
+    """elevate's work (Windows only): (exit code, CANCELLED, or None when it still runs at the deadline)."""
+    import ctypes                                 # Windows only
+    from ctypes import wintypes
+
+    class Info(ctypes.Structure):                 # SHELLEXECUTEINFOW
+        _fields_ = [("cbSize", wintypes.DWORD), ("fMask", wintypes.ULONG), ("hwnd", wintypes.HWND),
+                    ("lpVerb", wintypes.LPCWSTR), ("lpFile", wintypes.LPCWSTR), ("lpParameters", wintypes.LPCWSTR),
+                    ("lpDirectory", wintypes.LPCWSTR), ("nShow", ctypes.c_int), ("hInstApp", wintypes.HINSTANCE),
+                    ("lpIDList", ctypes.c_void_p), ("lpClass", wintypes.LPCWSTR), ("hkeyClass", wintypes.HKEY),
+                    ("dwHotKey", wintypes.DWORD), ("hIconOrMonitor", wintypes.HANDLE), ("hProcess", wintypes.HANDLE)]
+    shell32, kernel32 = ctypes.WinDLL("shell32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+    shell32.ShellExecuteExW.argtypes = (ctypes.POINTER(Info),)
+    kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    info = Info(cbSize=ctypes.sizeof(Info), fMask=SEE_MASK, lpVerb="runas", lpFile=cmd[0],
+                lpParameters=subprocess.list2cmdline(cmd[1:]), nShow=0)        # SW_HIDE
+    if not shell32.ShellExecuteExW(ctypes.byref(info)):
+        return CANCELLED if ctypes.get_last_error() == CANCELLED else 1
+    if not info.hProcess:
+        return 1
+    try:
+        if approved:
+            approved()
+        if kernel32.WaitForSingleObject(info.hProcess, int(max(0.0, deadline - time.monotonic()) * 1000)) != 0:
+            return None
+        code = wintypes.DWORD()
+        return code.value if kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(code)) else 1
+    finally:
+        kernel32.CloseHandle(info.hProcess)
+
+
+def switch_command(what, port):
+    """The command this copy runs, with administrator rights, to turn the server at boot on or off for this person:
+    their data folder and account (Windows: the approval may come from another account, whose folders differ)."""
+    return start_command(["--service", what, "--port", str(port), "--data", str(cache_dir()), "--service-user", windows_user()])
+
+
+def shown_command(args):
+    """The command a person types in a terminal to run this copy with `args`, with full paths. Windows: the console
+    Python (not pythonw), the installed app's `claritynet` when its installer put it on the PATH, and "& " before a
+    quoted program (PowerShell). macOS and Linux: with sudo."""
+    kind, path = program()
+    if kind == "frozen":
+        cmd = ["claritynet" if (path.parent / "bin" / "claritynet.cmd").is_file() else str(path)]
+    else:
+        python = Path(sys.executable)
+        if python.name.lower() == "pythonw.exe" and python.with_name("python.exe").exists():
+            python = python.with_name("python.exe")
+        cmd = [str(python), *(["-m", "claritynet"] if kind == "package" else [str(path)])]
+    if SYSTEM != "Windows":
+        return "sudo " + shlex.join([*cmd, *args])
+    text = subprocess.list2cmdline([*cmd, *args])
+    return "& " + text if text.startswith('"') else text
+
+
+class ServerSwitch:
+    """Settings > General > Server mode: S.boot, the server at boot as the page shows it. The desktop app: whether it
+    is set up, and on Windows turning it on or off with one click and the Windows approval prompt (elevate, in the
+    background; the page follows it in S.boot). macOS and Linux: the command to copy. A server started by the Windows
+    task or the macOS daemon: the command that turns it off. Looked up at start and after a change, never for each
+    poll (boot_server runs schtasks)."""
+
+    def __init__(self, port, demo=False, server=False):
+        self.port, self.demo, self.server = port, demo, server
+        self.lock = threading.Lock()
+        self.doing = ""                           # "wait" (the approval prompt), "busy" (approved: it runs), "on" (done)
+        self.turning, self.why, self.error = "on", "", ""   # why the last try failed: refused, timeout or code
+        self.set_up = False
+        self.look()
+
+    def look(self):
+        found = not self.demo and (boot_server() or service_installed())
+        with self.lock:
+            self.set_up = found
+
+    def can(self):
+        """click (Windows: this page does it), command (copy it to a terminal) or no (not on this computer)."""
+        if self.server or SYSTEM == "Darwin" or SYSTEM == "Linux" and SYSTEMD.is_dir():
+            return "command"
+        return "click" if SYSTEM == "Windows" else "no"
+
+    def commands(self, on):
+        """The lines a person runs for on or off. Linux, ClarityNet in a private folder: install it for every user
+        first (the service can't read a home folder)."""
+        port = [] if self.port == DEFAULT_PORT else ["--port", str(self.port)]
+        if not on:
+            return [shown_command(["--service", "off"])]
+        if SYSTEM == "Linux" and not all(map(others_can_read, program_files())):
+            return ["sudo pipx install --global claritynet", "sudo claritynet --service on" + "".join(" " + part for part in port)]
+        return [shown_command(["--service", "on", *port])]
+
+    def state(self):
+        with self.lock:
+            if self.server:                       # a server shows the row only when the task or daemon started it
+                return {"state": "server", "can": "command", "command": self.commands(False)} if self.set_up else None
+            can = self.can()
+            failed = not self.doing and self.why
+            return {"state": self.doing or ("failed" if failed else "set" if self.set_up else "off"), "set": self.set_up,
+                    "turning": self.turning, "why": self.why, "error": self.error, "can": can, "port": self.port,
+                    "command": self.commands(not self.set_up) if can == "command" else [], "backup": SYSTEM == "Linux"}
+
+    def busy(self):
+        """The page turns server mode on: when this copy is asked to quit now, the new server asked for it."""
+        with self.lock:
+            return self.turning == "on" and self.doing in ("busy", "on")
+
+    def start(self, on):
+        """The page's Turn on or Turn off (Windows): the approval prompt, then --service in the background. ValueError
+        while one runs; ScanError where the page can't do it (the command is shown instead)."""
+        if self.demo:
+            raise ScanError("Not in the demo.")
+        if self.can() != "click":
+            raise ScanError("Run the command shown on this page.")
+        with self.lock:
+            if self.doing in ("wait", "busy"):
+                raise ValueError
+            self.doing, self.turning, self.why, self.error = "wait", "on" if on else "off", "", ""
+        threading.Thread(target=self.run, args=(switch_command(self.turning, self.port),), daemon=True).start()
+
+    def approved(self):
+        with self.lock:
+            self.doing = "busy"
+
+    def run(self, cmd):
+        code = elevate(cmd, time.monotonic() + APPROVAL_WAIT, self.approved)
+        self.look()
+        with self.lock:
+            self.doing = "on" if code == 0 and self.turning == "on" else ""
+            self.why = "" if code == 0 else "refused" if code == CANCELLED else "timeout" if code is None else "code"
+            self.error = SERVICE_EXIT.get(code, SERVICE_EXIT[1]) if self.why == "code" else ""
+            turning = self.turning
+        if code not in (0, CANCELLED, None):
+            say(f"Server mode was not turned {turning}: {self.error} (exit code {code})", "WARN")
 
 
 def wake(mac, broadcast):

@@ -12,7 +12,7 @@
 <p align="center">
   ClarityNet scans your home or office network and shows every phone, computer and smart device in a live dashboard.<br>
   It helps you name each device, and it can alert you when a new device joins.<br>
-  Free and open source. No account and no cloud: your device list stays on your own computer or server.
+  Free and open source. No account and no cloud. Your device list is stored only on your computer or server.
 </p>
 <h3 align="center">
   <a href="#windows">Windows</a> ·
@@ -33,7 +33,8 @@
 
 Download `ClarityNet-Setup-<version>.exe` from the
 **[latest release](https://github.com/lucidarasoft/clarity-net/releases/latest)** and run it. No administrator rights
-needed. In the installer, tick **Server mode** (24/7 monitoring) to run it from every boot and open it from other devices.
+needed. For 24/7 monitoring, tick **Server mode** in the installer, or later use Settings > General > **Server mode**.
+It then runs from every boot, and you open it from other devices.
 
 ### macOS
 
@@ -89,7 +90,7 @@ To try a demo with sample devices: `claritynet --demo`. Only scan networks you o
 
 ### Desktop app or Server mode (24/7 monitoring)
 
-ClarityNet runs in one of two ways. Switch any time; your names and history stay.
+ClarityNet has two modes: the desktop app and server mode. You can change later.
 
 | | Desktop app | Server mode |
 |---|---|---|
@@ -98,9 +99,9 @@ ClarityNet runs in one of two ways. Switch any time; your names and history stay
 | Sign-in | Not needed: only this computer can open it | Owner password, two-step verification (2FA), read-only family view |
 | Alerts | Desktop notices and phone alerts | Phone alerts |
 | Integrations | Webhooks | Prometheus and Grafana, REST API, Home Assistant (MQTT), webhooks |
-| Turn it on | The Windows installer, or `claritynet` | Installer option **Server mode**, `claritynet --service on`, Docker or the Home Assistant add-on |
+| Turn it on | The Windows installer, or `claritynet` | Settings > General > **Server mode**, the installer's **Server mode** box, `claritynet --service on`, Docker or the Home Assistant add-on |
 
-In the desktop app, Settings > **Server mode** shows the same. Guide: [server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md).
+In the desktop app: Settings > General > Server mode. Guide: [server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md).
 
 ## Features
 
@@ -185,7 +186,7 @@ sites. ClarityNet aims to be the easiest to install on any computer, with few bu
 
 ## Privacy and security
 
-Your device list stays on your computer or server. ClarityNet checks GitHub once a day for a signed update (no names,
+Your device list is stored only on your computer or server. ClarityNet checks GitHub once a day for a signed update (no names,
 no ID; `--no-update-check` stops it), and sends alerts only to the channels you add.
 To report a security problem privately, see [SECURITY.md](https://github.com/lucidarasoft/clarity-net/blob/main/SECURITY.md).
 
