@@ -63,10 +63,10 @@ WelcomeLabel2=This installs ClarityNet {#AppVersion}.%n%nYou can see every devic
 ; One line each at the default wizard width (about 70 characters fit; these are at most 62). The "ask" variants
 ; (an install for one user) have the same text: the note under the list says Windows asks for approval.
 Name: "desktopicon"; Description: "Add a desktop shortcut"; Flags: unchecked
-Name: "firewall"; Description: "Allow ClarityNet through Windows Firewall, to see device names"; Check: IsAdminInstallMode
-Name: "firewallask"; Description: "Allow ClarityNet through Windows Firewall, to see device names"; Check: not IsAdminInstallMode
-Name: "server"; Description: "24/7 monitoring: keep running, open from your phone"; Flags: unchecked; Check: IsAdminInstallMode
-Name: "serverask"; Description: "24/7 monitoring: keep running, open from your phone"; Flags: unchecked; Check: not IsAdminInstallMode
+Name: "firewall"; Description: "Allow ClarityNet through Windows Firewall to show device names"; Check: IsAdminInstallMode
+Name: "firewallask"; Description: "Allow ClarityNet through Windows Firewall to show device names"; Check: not IsAdminInstallMode
+Name: "server"; Description: "Start with Windows and allow access from your phone (24/7 monitoring)"; Flags: unchecked; Check: IsAdminInstallMode
+Name: "serverask"; Description: "Start with Windows and allow access from your phone (24/7 monitoring)"; Flags: unchecked; Check: not IsAdminInstallMode
 
 [Files]
 Source: "{#DistDir}\ClarityNet\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -198,7 +198,7 @@ begin
   Note.Top := WizardForm.TasksList.Top + WizardForm.TasksList.Height + ScaleY(10);
   Note.Width := WizardForm.TasksList.Width;
   Note.WordWrap := True;
-  Note.Caption := 'For the firewall and 24/7 monitoring, Windows asks for administrator approval after the files are copied. Without it, ClarityNet still installs and works.';
+  Note.Caption := '24/7 monitoring keeps ClarityNet running, even when no one is signed in. You open it from your phone with a password. For this and the firewall, Windows asks for administrator approval after the files are copied. Without it, ClarityNet still installs and works.';
 end;
 
 { After the person chose to install (an update of a running copy, too). }
