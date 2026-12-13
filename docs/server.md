@@ -33,7 +33,7 @@ journalctl -u claritynet
 ```
 
 **A Windows PC or Mac that stays on.** On Windows, open Settings > General > **Server mode** in ClarityNet and choose
-**Turn on** (or tick **Server mode** in the installer). Windows asks for approval. On a Mac, install with
+**Turn on** (or tick **Server mode** in the installer). Windows may ask for approval. On a Mac, install with
 `pipx install claritynet`, then run `sudo claritynet --service on`. Then open `http://127.0.0.1:8765` on that computer.
 
 **Home Assistant OS.** Open Settings > Add-ons > Add-on store > menu (three dots) > **Repositories**, and add
@@ -172,19 +172,22 @@ normal data folder. You open the dashboard in a browser.
 
 - **Windows:** a scheduled task that starts a minute after Windows starts. Windows keeps no password for it, so
   changing your Windows password does not affect it. The easy way to turn it on is Settings > General > **Server mode**
-  > **Turn on**. Windows asks for approval (an administrator's password, if your account is not an administrator).
-  Then the desktop app closes, ClarityNet starts again in server mode, and the page reloads.
+  > **Turn on**. Windows may ask for approval (an administrator's password, if your account is not an administrator).
+  Then the desktop app closes, ClarityNet starts again in server mode, and the page opens it. The first time, you
+  create a password there.
 - **Windows icon:** while you are signed in, a ClarityNet icon in the notification area (next to the clock) opens
   the dashboard. Its menu has **Open ClarityNet**, **Scan now**, **Hide this icon** and **Stop ClarityNet**. **Hide
   this icon** hides only the icon, and ClarityNet keeps running. **Stop ClarityNet** asks you to confirm, then stops it
   until Windows restarts. To show a hidden icon again, turn on Settings > General > **Show the ClarityNet icon in the
   notification area**.
 - **Windows, stop or turn off from any device:** Settings > General > **Stop ClarityNet** stops it until Windows
-  restarts. **Server mode** > **Turn off** stops it, and it no longer starts with Windows (no approval is needed). To use
-  ClarityNet again, open it from the Start menu.
+  restarts. **Server mode** > **Turn off** stops it, and it no longer starts with Windows (no approval is needed). Each
+  one asks you to confirm. The page then says that ClarityNet has stopped, and other devices cannot open it. To use
+  ClarityNet again, open it from the Start menu on the server computer. **Check again** on that page opens the
+  dashboard once ClarityNet runs again.
 - **Mac:** a LaunchDaemon that starts ClarityNet each time the Mac starts. It runs as you, never as root.
 
-The command to turn it on depends on how you installed ClarityNet. On Windows, use a normal terminal, and Windows asks
+The command to turn it on depends on how you installed ClarityNet. On Windows, use a normal terminal, and Windows may ask
 for approval:
 
 | Installed with | Turn it on |

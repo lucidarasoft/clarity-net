@@ -781,6 +781,14 @@ class Page(unittest.TestCase):
         for name in server.JS_FILES + server.CSS_FILES:
             self.assertIn("SPDX-License-Identifier: Apache-2.0", server.read_web(name), name)
 
+    def test_windows_approval_is_never_promised_and_its_icon_shows_only_on_windows(self):
+        # An administrator account with Windows' default settings may get no prompt: the page says "may ask".
+        page = server.page_for()
+        self.assertNotRegex(page, r"(?<!If )Windows asks for( administrator)? approval")
+        self.assertIn("Windows may ask for approval.", page)
+        tip = re.search(r"servermode: \(\) => \[.*?\]\)?,\n", page, re.S).group(0)
+        self.assertIn('S.platform === "Windows" ? ["- A small icon in the notification area', tip)
+
     def test_every_detail_width_has_a_grid_rule(self):
         # A saved report has no settings card, so Identity and Activity use c6.
         css = "".join(server.read_web(name) for name in server.CSS_FILES)

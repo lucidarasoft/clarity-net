@@ -374,7 +374,7 @@ def service_elevated(what, port):
     if what == "off" and not boot_server():
         print("\n  Server mode is not on.\n")
         return 0
-    print("\n  Windows asks for approval. Look for the prompt. It may be waiting in the taskbar.")
+    print("\n  Windows may ask for approval. If it does, look for the prompt. It may be waiting in the taskbar.")
     code = elevate(switch_command(what, port), time.monotonic() + APPROVAL_WAIT)
     if code == CANCELLED:
         lines = [f"Not turned {what}. Windows approval was not given."]
@@ -637,7 +637,7 @@ def make_parser():
     add("--startup", choices=("on", "off"), help="start ClarityNet quietly when you sign in (on), or stop doing that (off)")
     add("--service", choices=("on", "off", "status"),
         help="on: run ClarityNet in server mode, so it starts each time the computer starts, before anyone signs in "
-             "(--port works too; on Linux and macOS use sudo, and Windows asks for approval). off: turn server mode "
+             "(--port works too; on Linux and macOS use sudo, and Windows may ask for approval). off: turn server mode "
              "off. status: show how it runs. Linux uses a system service, Windows a scheduled task, macOS a LaunchDaemon")
     add("--restore", metavar="FILE", help="load a backup file (Settings > Data and backup > Download backup) into this copy, then "
                                           "exit. Its names, groups and notes fill in only empty ones, and the history is joined")

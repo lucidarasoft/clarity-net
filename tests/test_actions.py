@@ -427,7 +427,7 @@ class WindowsTask(unittest.TestCase):
 
     def test_status_off_and_stopped(self):
         self.assertEqual(actions.service_status(), (["Server mode is not on. Add it with: claritynet --service on "
-                                                     "(Windows asks for approval)"], False))
+                                                     "(Windows may ask for approval)"], False))
         actions.set_service(True)
         with mock.patch.object(actions, "knock", return_value=(None, None)):
             lines, running = actions.service_status()

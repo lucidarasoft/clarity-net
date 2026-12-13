@@ -68,7 +68,7 @@ function updateView(u) {
       uBtn("install", "Install now", true) + laterMenu(L) + whatsNew, ""];
     if (u.limited && !ready) return ["new", I.gauge, `Version ${v} is available` + levelChip(L.level), reason || `You're on a limited connection${info("limiteddata")}`,
       uBtn(u.auto ? "download" : "install", `${u.auto ? "Download anyway" : "Update"} (${sized})`, true) + laterMenu(L) + whatsNew, ""];
-    const note = [released(L.published), sized].filter(Boolean).join(" · ") + (u.admin ? " · Windows asks for administrator approval" : "");
+    const note = [released(L.published), sized].filter(Boolean).join(" · ") + (u.admin ? " · Windows may ask for administrator approval" : "");
     return ["new", I.arrowUp, `Version ${v} is available` + levelChip(L.level), (reason || note) + service,
       uBtn("install", "Update", true, u.admin ? I.shield : "") + laterMenu(L) + whatsNew, ""];
   }
@@ -90,7 +90,7 @@ function updateBlock(u) {
     + (button ? `<div class="u-acts">${button}</div>` : "") + "</div>";
   if (!["installer-user", "installer-all", "pyz", "pip", "systemd", "demo"].includes(u.how)) return status;   // a tool or Docker updates it
   const note = u.locked ? "Set when ClarityNet was started" : !u.auto ? "Asks you first" : u.server ? "Installs at night (2 to 5 am)"
-    : u.admin ? "Downloads automatically. Installing asks for administrator approval" : "Installs while this page is closed";
+    : u.admin ? "Downloads automatically. Installing may ask for administrator approval" : "Installs while this page is closed";
   return status + `<div class="ab-row"><div><b>Automatic updates${info("autoupdate")}</b><small>${note}</small></div>`
     + `<button class="switch" type="button" role="switch" data-upd="auto" aria-checked="${u.auto}" aria-label="Automatic updates"${u.locked ? " disabled" : ""}><span class="track"><span class="thumb"></span></span></button></div>`;
 }
@@ -108,7 +108,7 @@ function updateNotice() {
                 `ClarityNet ${v} · back in a few seconds`, uBtn("install", "Restart now", true) + (L ? laterMenu(L) : "")],
     available: ["", I.arrowUp, `ClarityNet ${v} is available` + chipped, reason || [released(L && L.published), L && L.size ? fileSize(L.size) : ""].filter(Boolean).join(" · "),
                 (u.can ? uBtn("install", "Update", true, u.admin ? I.shield : "") : uBtn("how", "How to update", true)) + (L ? laterMenu(L) : "")],
-    ready: ["", I.arrowUp, `ClarityNet ${v} is ready to install` + chipped, reason || (u.admin ? "Windows asks for administrator approval" : "It takes a few seconds"),
+    ready: ["", I.arrowUp, `ClarityNet ${v} is ready to install` + chipped, reason || (u.admin ? "Windows may ask for administrator approval" : "It takes a few seconds"),
             uBtn("install", "Update", true, u.admin ? I.shield : "") + (L ? laterMenu(L) : "")],
     limited: ["", I.gauge, `ClarityNet ${v} is ready to download` + chipped, reason || "You're on a limited connection",
               uBtn("download", `Download (${L ? fileSize(L.size) : ""})`, true) + (L ? laterMenu(L) : "")],

@@ -10,7 +10,7 @@ For server mode (24/7 monitoring) on a Raspberry Pi, NAS or server, see the [ser
 
 **Windows:** download `ClarityNet-Setup-<version>.exe` from the
 [latest release](https://github.com/lucidarasoft/clarity-net/releases/latest) and run it. It needs no administrator
-rights. It can also add a firewall rule for ClarityNet. Only that step asks for
+rights. It can also add a firewall rule for ClarityNet. Only that step may ask for
 administrator approval, and the install finishes even if you say no. Windows SmartScreen may warn that it does not
 know the installer yet. If it does, choose **More info**, then **Run anyway**.
 
@@ -92,7 +92,7 @@ release can be stopped early. Important fixes come at once.
 
 | Installed with | How it updates |
 |---|---|
-| The Windows installer | Automatically. An install for all users asks for administrator approval |
+| The Windows installer | Automatically. An install for all users may ask for administrator approval |
 | The single file (`.pyz`), or `pip` in your own environment | Automatically, in the same place |
 | `pipx`, `uv tool` or your system's Python | Settings shows the command, like `pipx upgrade claritynet` |
 | The Linux service, Docker, the Home Assistant add-on | See [Updates in the server guide](server.md#updates) |

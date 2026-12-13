@@ -34,7 +34,8 @@
 Download `ClarityNet-Setup-<version>.exe` from the
 **[latest release](https://github.com/lucidarasoft/clarity-net/releases/latest)** and run it. No administrator rights
 needed. For 24/7 monitoring, tick **Server mode** in the installer, or turn it on later in Settings > General > **Server mode**.
-ClarityNet then starts each time the computer starts, and you can open it from other devices.
+ClarityNet then starts each time the computer starts, and you can open it from other devices. The installer also adds
+the `claritynet` command for terminals.
 
 ### macOS
 
@@ -64,7 +65,7 @@ The log shows the address and a one-time setup code. Open the address on any dev
 
 ### Docker
 
-Run ClarityNet Run ClarityNet 24/7 on a Raspberry Pi, NAS or Linux server:
+Run ClarityNet 24/7 on a Raspberry Pi, NAS or Linux server:
 
 ```
 docker run -d --name claritynet --network host --restart unless-stopped \

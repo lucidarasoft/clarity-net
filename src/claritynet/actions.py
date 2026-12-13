@@ -36,7 +36,7 @@ DAEMON_LABEL = "com.lucidarasoft.claritynet.server"
 DAEMON = Path("/Library/LaunchDaemons") / (DAEMON_LABEL + ".plist")   # macOS: the LaunchDaemon that does the same
 TASK_PORT = re.compile(r"--port\s+(\d+)")         # the port in the task's arguments (schtasks /query /xml)
 SERVER_OFF = "server-off"                         # Windows: in the data folder, server mode was turned off on its page
-ADMIN = {"Windows": "This needs administrator rights. Run it again: Windows asks for approval.",
+ADMIN = {"Windows": "This needs administrator rights. Run it again. Windows may ask for approval.",
          "Darwin": "Run this with sudo."}         # what --service needs on each system (Linux: sudo too)
 APPROVAL_WAIT = 600                               # Windows: the approval prompt and the step after it may take this long (s)
 CANCELLED = 1223                                  # ERROR_CANCELLED: the Windows approval prompt was answered No
@@ -197,7 +197,7 @@ def set_startup(on, port=DEFAULT_PORT):
     if SYSTEM in ADMIN and boot_server() and not server_turned_off():
         if not as_admin():
             raise ScanError("ClarityNet is in server mode, so it starts with the computer. To start it at sign-in instead, "
-                            "first turn server mode off with: claritynet --service off" + (" (Windows asks for approval)." if SYSTEM == "Windows" else " with sudo."))
+                            "first turn server mode off with: claritynet --service off" + (" (Windows may ask for approval)." if SYSTEM == "Windows" else " with sudo."))
         set_service(False)
         before = "Turned off server mode (ClarityNet uses server mode or the start at sign-in, not both). "
     cmd = launch_command(port)
@@ -629,7 +629,7 @@ def boot_status():
         found = TASK_PORT.search(text)
         port = int(found.group(1)) if found else DEFAULT_PORT
         start = "Start it: restart the computer, or run claritynet --service on again."
-        add = "Add it with: claritynet --service on (Windows asks for approval)"
+        add = "Add it with: claritynet --service on (Windows may ask for approval)"
     else:
         try:
             args = plistlib.loads(DAEMON.read_bytes()).get("ProgramArguments") or []
@@ -643,7 +643,7 @@ def boot_status():
         return [f"Server mode is not on. {add}"], False
     if server_turned_off():
         return ["Server mode was turned off in Settings. Turn it on again with: "
-                "claritynet --service on (Windows asks for approval)"], False
+                "claritynet --service on (Windows may ask for approval)"], False
     running = knock("127.0.0.1", port, timeout=1.0)[0] == "open"
     lines = [f"ClarityNet server mode: {'running' if running else 'not running'}", f"Port: {port}"]
     if running:

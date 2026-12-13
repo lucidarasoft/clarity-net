@@ -65,7 +65,7 @@ WelcomeLabel2=This installs ClarityNet {#AppVersion}.%n%nYou can see every devic
 
 [Tasks]
 ; One line each at the default wizard width (about 70 characters fit; these are at most 62). The "ask" variants
-; (an install for one user) have the same text: the note under the list says Windows asks for approval.
+; (an install for one user) have the same text: the note under the list says Windows may ask for approval.
 Name: "desktopicon"; Description: "Add a desktop shortcut"; Flags: unchecked
 Name: "firewall"; Description: "Allow ClarityNet through Windows Firewall to show device names"; Check: IsAdminInstallMode
 Name: "firewallask"; Description: "Allow ClarityNet through Windows Firewall to show device names"; Check: not IsAdminInstallMode
@@ -248,7 +248,7 @@ begin
   Note.Top := WizardForm.TasksList.Top + WizardForm.TasksList.Height + ScaleY(10);
   Note.Width := WizardForm.TasksList.Width;
   Note.WordWrap := True;
-  Note.Caption := 'Server mode runs ClarityNet 24/7, even when no one is signed in. Open it from any device at home, or through a VPN, with a password. For server mode and the firewall, Windows asks for administrator approval after the files are copied. If you say no, it still installs and works.';
+  Note.Caption := 'Server mode runs ClarityNet 24/7, even when no one is signed in. Open it from any device at home, or through a VPN, with a password. For server mode and the firewall, Windows may ask for administrator approval after the files are copied. If you say no, it still installs and works.';
 end;
 
 { After the person chose to install (an update of a running copy, too). }

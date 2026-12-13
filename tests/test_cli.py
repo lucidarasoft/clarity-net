@@ -762,7 +762,7 @@ class RestoreAndService(unittest.TestCase):
         answers[:] = [0]
         code, out = self.main("--service", "on", "--port", "9000")
         self.assertEqual((code, asked[-1]), (0, ["ClarityNet.exe", "--service", "on", "--port", "9000"]))
-        self.assertIn("Windows asks for approval.", out)
+        self.assertIn("Windows may ask for approval.", out)
         self.assertIn("Turned off the start at sign-in, because server mode replaces it.", out)
         self.assertIn("It runs as PC\\Ann (no password stored), with your data in " + str(self.data) + ".", out)
         self.assertIn('"--tray" "--data"', start.read_text(encoding="utf-8"))      # in its place: the server's icon

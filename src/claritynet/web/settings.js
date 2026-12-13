@@ -35,9 +35,9 @@ const catTitle = key => key === "about" && !S.update ? "About" : CATS.find(([k])
 /* The pages under a category. `form`: drawn once on entry, never by a poll, and asks before what was typed is lost.
    `ok`: the page still has what it shows (else Settings goes to its parent). */
 const SUBS = {
-  "general/server": {title: () => S.server || svOff(S.boot) ? "Turn off server mode?" : "Turn on server mode?", form: true,
+  "general/server": {title: () => svGone ? "Server mode" : S.server || svOff(S.boot) ? "Turn off server mode?" : "Turn on server mode?", form: true,
                      ok: () => !!svGone || !!S.boot && (S.boot.state === "server" ? S.boot.by === "task" : S.boot.can !== "no")},
-  "general/stop": {title: () => "Stop ClarityNet?", form: true, ok: () => !!svGone || !!S.boot && S.boot.by === "task"},
+  "general/stop": {title: () => svGone ? "Stop ClarityNet" : "Stop ClarityNet?", form: true, ok: () => !!svGone || !!S.boot && S.boot.by === "task"},
   "alerts/add": {title: () => "Add a channel"},
   "alerts/channel": {title: () => channelForm.id ? "Edit channel" : "Add " + CHANNEL_KINDS[channelForm.kind].name, form: true,
                    ok: () => !!channelForm && (!channelForm.id || !!channelOf(channelForm.id))},
@@ -198,7 +198,7 @@ function leavePage(path) {
   else if (path === "apps/token" || path === "apps/metrics-token") { tokenForm = mxAsk = false; tokenMade = null; }
   else if (path === "data") { restoreCard = null; restoreError = ""; }
   else if (path === "general/server" && !svOpen) svAsked = "";
-  if (path === "general/server" || path === "general/stop") svGone = "";
+  if (path === "general/server" || path === "general/stop") { svGone = svBusy = ""; svLost = false; }
 }
 
 function closeSettings(fromHistory) {
@@ -535,7 +535,8 @@ function aboutCard() {
    with no answer); svWatching: the loop that follows S.boot runs. */
 const SERVER_GUIDE = "https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md";
 const SERVER_ICON = `<rect x="4" y="4.5" width="16" height="6.5" rx="1.6"/><rect x="4" y="13" width="16" height="6.5" rx="1.6"/><circle cx="8" cy="7.75" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="16.25" r="1" fill="currentColor" stroke="none"/>`;
-let svAsked = "", svOpen = null, svWatching = false, svGone = "";     // svGone: "off" or "stop" once the server stopped
+let svAsked = "", svOpen = null, svWatching = false;
+let svBusy = "", svGone = "", svLost = false;     // a server: "off" or "stop" while it is asked, then once it stopped; svLost: no answer came
 const svMoving = b => !!b && ["wait", "busy", "on"].includes(b.state);
 /* The page turns it off (it is set up), or on; while a step runs or after it failed, the way that step went. */
 const svOff = b => !!b && (svAsked ? svAsked === "off" : svMoving(b) || b.state === "failed" ? b.turning === "off" : !!b.set);
@@ -591,7 +592,7 @@ function svHTML() {
        ...(win ? ["The ClarityNet icon stays in the notification area while you are signed in.",
                   "The desktop app will close, and ClarityNet will start again in server mode. This page then opens ClarityNet in server mode."] : [])];
   let how;
-  if (win) how = `<p class="sv-ask">${I.shield}Windows asks for approval.</p>${svLive(b, off)}`;
+  if (win) how = `<p class="sv-ask">${I.shield}Windows may ask for approval.</p>${svLive(b, off)}`;
   else {
     how = `<p class="sv-sub">Run this command in Terminal on this computer:</p>${(b.command || []).map(cmdBox).join("")}`;
     if (!off && S.platform === "Linux") how += `<p class="sv-small">Before you run it, quit this app: Settings > Quit ClarityNet.</p>`
@@ -604,27 +605,38 @@ function svHTML() {
     + `<a class="sv-guide" href="${SERVER_GUIDE}" target="_blank" rel="noopener">Server guide${I.ext}</a>`;
 }
 /* A server the Windows task started: Turn off server mode (general/server) or Stop ClarityNet (general/stop), each
-   after this page says what happens. Done, the server stops: what happened and how to use ClarityNet again. */
+   after this page says what happens. While it is asked, the button says so. Then the server stops: what happened, and
+   how to use ClarityNet again. svLost: the connection ended before an answer (it most likely stopped). */
 const SV_SERVER = {
   off: {lines: ["ClarityNet stops now and will no longer start when Windows starts.", "Other devices cannot open it. Your data is kept.",
                 "To use ClarityNet again, open it from the Start menu on the server computer."],
-        button: "Turn off", title: "Server mode is off",
-        done: "ClarityNet has stopped. To use it again, open ClarityNet from the Start menu on the server computer."},
+        button: "Turn off", busy: "Turning off", title: "Server mode is off",
+        done: ["ClarityNet has stopped, and it will not start when Windows starts. Your data is kept.",
+               "To use ClarityNet again, open it from the Start menu on the server computer."]},
   stop: {lines: ["Other devices cannot open ClarityNet until it starts again.", "It starts again when Windows restarts."],
-         button: "Stop", title: "ClarityNet has stopped", done: "It starts again when Windows restarts. Your data is saved."},
+         button: "Stop", busy: "Stopping", title: "ClarityNet has stopped",
+         done: ["Your data is saved. Other devices cannot open ClarityNet now.",
+                "It starts again when Windows restarts on the server computer."]},
 };
 function svServerHTML() {
   const what = curPath() === "general/stop" ? "stop" : "off", page = SV_SERVER[what];
-  if (svGone) return `<div class="sv-done" role="status"><span class="sv-hero">${glyph(SERVER_ICON, 22, 1.7)}</span><h3 id="sv-focus" tabindex="-1">${page.title}</h3><p>${page.done}</p></div>`;
+  if (svGone) {
+    const lines = svLost ? ["The connection to ClarityNet ended before it answered. It has most likely stopped.", page.done[page.done.length - 1]] : page.done;
+    return `<div class="sv-done sv-off" role="status"><span class="sv-hero${svLost ? " warn" : ""}">${svLost ? I.alert : glyph(CAT_ICONS.quit, 22, 1.7)}</span>`
+      + `<h3 id="sv-focus" tabindex="-1">${svLost ? "ClarityNet stopped answering" : page.title}</h3>${lines.map(line => `<p>${line}</p>`).join("")}`
+      + '<div class="pw-acts sv-acts"><button class="btn sm" type="button" data-sv="check">Check again</button>'
+      + '<button class="btn sm solid" type="button" data-sv="close">Close</button></div></div>';
+  }
+  const main = svBusy ? `<button class="btn sm solid warn busy" type="button" disabled aria-busy="true"><span class="u-spin" aria-hidden="true"></span>${page.busy}</button>`
+    : `<button class="btn sm solid warn" type="button" data-sv="${what}" id="sv-focus">${page.button}</button><button class="btn sm" type="button" data-sv="cancel">Cancel</button>`;
   return `<div class="sv-intro"><span class="sv-hero warn">${glyph(CAT_ICONS.quit, 22, 1.7)}</span>${page.lines.map(line => `<p>${line}</p>`).join("")}</div>`
-    + `<div class="pw-acts sv-acts"><button class="btn sm solid warn" type="button" data-sv="${what}" id="sv-focus">${page.button}</button>`
-    + '<button class="btn sm" type="button" data-sv="cancel">Cancel</button></div>';
+    + `<div class="pw-acts sv-acts" role="status">${main}</div>`;
 }
 /* Windows: the buttons, and how the step goes: waiting for approval, starting, or why it did not work. */
 function svLive(b, off) {
   const what = off ? "off" : "on", moving = svMoving(b), failed = !moving && b.state === "failed";
   let note = "";
-  if (b.state === "wait") note = `<p class="sv-note" role="status">Look for the Windows prompt. It may be waiting in the taskbar.</p>`;
+  if (b.state === "wait") note = `<p class="sv-note" role="status">If Windows asks for approval, look for its prompt. It may be waiting in the taskbar.</p>`;
   else if (failed && b.why === "refused") note = `<p class="a-err" role="alert">Not turned ${what}. Windows approval was not given.</p>`;
   else if (failed && b.why === "timeout") note = `<p class="a-err" role="alert">No approval was given.</p>`;
   else if (failed) note = `<div class="a-err sv-err" role="alert"><b>Could not turn ${what} server mode.</b> ${esc(b.error || "")} `
@@ -637,6 +649,7 @@ function svLive(b, off) {
 function svPaint() {
   const page = $("sv-page");
   if (!page) return;
+  if (svGone && !stopped) { svGone = svBusy = ""; return leaveForm(); }     // it runs again: back to General
   const had = page.contains(document.activeElement);
   setHTML(page, svHTML());
   if (had && !page.contains(document.activeElement)) {
@@ -652,18 +665,9 @@ function svPaint() {
 async function serverAction(button) {
   const what = button.dataset.sv;
   if (what === "cancel" || what === "done") return leaveForm();
-  if (what === "off" || what === "stop") {                      // a server the Windows task started
-    button.disabled = true;
-    try {
-      await (what === "off" ? api("/api/service", "POST", {on: false}) : api("/api/quit", "POST", {}));
-    } catch (err) {
-      button.disabled = false;
-      return toast(err.fromScanner ? err.message : "ClarityNet doesn't answer");
-    }
-    svGone = what;
-    halted();                                                   // it stops now: no more polls
-    return svPaint();
-  }
+  if (what === "close") return closeSettings();
+  if (what === "check") return svCheck(button);
+  if (what === "off" || what === "stop") return serverStop(what);
   const on = !svOff(S.boot);
   button.disabled = true;
   try {
@@ -675,6 +679,40 @@ async function serverAction(button) {
     toast(err.fromScanner ? err.message : "ClarityNet doesn't answer");
   }
 }
+/* A server the Windows task started: Turn off or Stop. The button says so at once; the answer comes before it stops.
+   No answer in 15 s, or the connection ends: if ClarityNet still answers, nothing changed (say why, try again);
+   if not, it stopped, and the page says the connection ended. */
+async function serverStop(what) {
+  svBusy = what;
+  svPaint();
+  let error = "";
+  try {
+    await Promise.race([what === "off" ? api("/api/service", "POST", {on: false}) : api("/api/quit", "POST", {}),
+                        sleep(15000).then(() => { throw new Error("late"); })]);
+  } catch (err) {
+    if (err.fromScanner) error = err.message;
+    else if (await sleep(1500).then(svAnswer)) error = "ClarityNet did not answer in time. Try again.";
+    else svLost = true;
+  }
+  svBusy = "";
+  if (error) { svPaint(); return toast(error); }
+  svGone = what;
+  halted();                                                     // it stops now: the page shows it stopped, polls slow down
+  svPaint();
+  header(curPath());
+}
+/* Check again on the result page: ClarityNet runs again (started on the server computer), so the page comes back. */
+async function svCheck(button) {
+  button.disabled = true;
+  const now = await svAnswer();
+  button.disabled = false;
+  if (now) return location.reload();
+  toast("ClarityNet still does not answer");
+}
+/* Does ClarityNet answer on this page's address? "app" (the desktop app), "server", or "" (no answer in 5 s). */
+const svAnswer = () => fetch(BASE + "/api/state", {headers: {"X-ClarityNet": "1"}, cache: "no-store", signal: AbortSignal.timeout(5000)})
+  .then(async res => res.status === 200 && !(await res.json()).server ? "app" : "server", () => "");
+
 /* Follow the step once a second while it runs. Turning on, this app closes on its own: then the server opens here. */
 async function serverWatch() {
   if (svWatching) return;
@@ -700,12 +738,10 @@ async function serverOpen(port) {
   svOpen = {late: false};
   svPaint();
   const url = `http://127.0.0.1:${port}/`, here = +(location.port || 80) === +port, end = Date.now() + 40000;
-  const answer = () => fetch(BASE + "/api/state", {headers: {"X-ClarityNet": "1"}, cache: "no-store"})
-    .then(async res => res.status === 200 && !(await res.json()).server ? "app" : "server", () => "");
-  let now = await answer();
+  let now = await svAnswer();
   while (now !== "server" && (here || now === "app") && Date.now() < end) {     // "app": this app is still closing
     await sleep(now === "app" ? 500 : 1000);
-    now = await answer();
+    now = await svAnswer();
   }
   if (!here) await sleep(6000);
   if (!here || now === "server") return location.assign(url);

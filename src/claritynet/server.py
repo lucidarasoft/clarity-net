@@ -636,13 +636,13 @@ class Handler(BaseHTTPRequestHandler):
             if self.scanner.server and not (self.from_command_line() or started == "task" and self.rights == "owner"):
                 self.send_json(403, {"error": "Not on a server."})          # owner's Stop on the task's server (a confirm)
                 return
-            self.send_json(200, {"ok": True})
             if self.scanner.switch and self.scanner.switch.busy():
                 sign_in_start_off(startup_file())     # the new server at boot asked: it replaces the sign-in start
                 if SYSTEM == "Windows":           # and its icon shows now, in this desktop (the server has none)
                     set_tray(self.scanner.store.settings["tray"])
                     if self.scanner.store.settings["tray"]:
                         start_tray()
+            self.send_json(200, {"ok": True})     # after the steps above, so the one who asked finds them done
             if not self.scanner.server:           # a server writes its own last line (cli.main)
                 print("\n  Stopped from the dashboard.\n")
             elif not self.from_command_line():
