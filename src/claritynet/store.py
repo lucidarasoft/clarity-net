@@ -357,7 +357,7 @@ class Store:
         self.settings, self._fresh = {"every": 0, "notify": False, "keep": 30, "asked": False, "internet": "", "new_net": "ask",   # asked: "Keep watching" was answered
                                       "gone": 10, "updates": True, **UPDATE_FIELDS, "channels": [], "alert_link": "",
                                       "rules": {}, "quiet": dict(QUIET), "summary": dict(SUMMARY),
-                                      "metrics": False, "mqtt": dict(MQTT)}, []   # rules: the owner's choices only (RULES has the rest); metrics: /metrics on
+                                      "metrics": False, "mqtt": dict(MQTT), "tray": True}, []   # rules: the owner's choices only (RULES has the rest); metrics: /metrics on; tray: the icon of a Windows server at boot
         self._saved, self._dirty = float("-inf"), False   # _saved: time.monotonic() of the last write (never yet)
         self._introduced = {}                       # mac -> (name, system) heard from devices not seen yet
 
@@ -827,6 +827,8 @@ class Store:
                 self.settings["updates"] = changes["updates"]
             if isinstance(changes.get("metrics"), bool):
                 self.settings["metrics"] = changes["metrics"]
+            if isinstance(changes.get("tray"), bool):
+                self.settings["tray"] = changes["tray"]
             if changes.get("gone") in GONE_AFTER and isinstance(changes.get("gone"), int):
                 self.settings["gone"] = changes["gone"]
         self.save()

@@ -18,7 +18,7 @@ from claritynet.system import ScanError
 from support import DAY, NET, found
 
 UPDATES = {"updates": True, **store_mod.UPDATE_FIELDS, "channels": [], "alert_link": "", "rules": {},   # what the updater and alerts keep,
-           "quiet": dict(alerts.QUIET), "summary": dict(alerts.SUMMARY), "metrics": False, "mqtt": dict(store_mod.MQTT)}   # untouched here
+           "quiet": dict(alerts.QUIET), "summary": dict(alerts.SUMMARY), "metrics": False, "mqtt": dict(store_mod.MQTT), "tray": True}   # untouched here
 
 T = 1_000_000           # a fixed "now" for the tests
 GONE = 600              # how long a device may be missing by default (10 minutes, no background scan)
@@ -534,6 +534,15 @@ class Changes(unittest.TestCase):
             self.assertNotIn("new", store.devices["k"], change)
         store.update("k", {"known": False})
         self.assertNotIn("known", store.devices["k"])
+
+    def test_the_tray_icon_option(self):
+        """Settings > General > Show the ClarityNet icon in the notification area: on by default, a true or false only."""
+        store = Store(None)
+        self.assertIs(store.settings["tray"], True)
+        store.configure({"tray": "no"})
+        self.assertIs(store.settings["tray"], True)
+        store.configure({"tray": False})
+        self.assertIs(store.settings["tray"], False)
 
     def test_configure_accepts_only_the_offered_choices(self):
         store = Store(None)

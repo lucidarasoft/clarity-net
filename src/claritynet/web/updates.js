@@ -23,7 +23,7 @@ const uBtn = (action, label, solid, icon) =>
 const levelChip = level => level === "critical" ? `<span class="u-chip crit">Security fix${info("updateneeded")}</span>`
   : level === "important" ? `<span class="u-chip imp">Important${info("updateneeded")}</span>` : "";
 function laterMenu(latest) {
-  const label = {"1h": ["In 1 hour", ""], tomorrow: ["Tomorrow", "At " + clock(Date.now() / 1000 + 86400)], skip: ["Skip this version", "Tell me about the next one"]};
+  const label = {"1h": ["In 1 hour", ""], tomorrow: ["Tomorrow", "At " + clock(Date.now() / 1000 + 86400)], skip: ["Skip this version", "Notify me about the next one"]};
   return `<div class="drop u-later"><button class="btn sm" type="button" data-upd="later" aria-haspopup="menu" aria-expanded="false">Later${I.chev}</button>`
     + `<div class="menu u-menu" role="menu" hidden>${(LATER_FOR[latest.level] || []).map(o =>
       `<button type="button" role="menuitem" data-later="${o}"><span>${label[o][0]}</span>${label[o][1] ? `<small>${esc(label[o][1])}</small>` : ""}</button>`).join("")}</div></div>`;
@@ -31,7 +31,7 @@ function laterMenu(latest) {
 /* The command line a tool updates this copy with, ready to copy. */
 const commandChip = command => `<div class="u-cmd"><code>${esc(command)}</code><button class="copy" type="button" data-copy="${esc(command)}" aria-label="Copy command" title="Copy">${I.copy}</button></div>`;
 /* Docker: the compose command, then the one for docker run (the container is started again by hand). */
-const dockerRun = u => u.also ? `<small class="u-also">Using docker run? Pull the image, then start the container again.</small>${commandChip(u.also)}` : "";
+const dockerRun = u => u.also ? `<small class="u-also">If you use docker run, pull the image, then start the container again.</small>${commandChip(u.also)}` : "";
 
 /* What the update row says now: [state class, icon, title, small line, buttons, more below the text], or null when
    there is nothing to say (a source build: the version line says it). */
@@ -63,12 +63,12 @@ function updateView(u) {
   }
   if (L) {
     const reason = L.reason ? `<span class="u-reason">${esc(L.reason)}</span>` : "";
-    const by = u.server ? "Installs by itself at night" : "Installs by itself while this page is closed";
+    const by = u.server ? "Installs automatically at night" : "Installs automatically while this page is closed";
     if (u.auto && ready && !u.admin) return ["new", I.arrowUp, `${v} is ready` + levelChip(L.level), (reason || by) + service,
       uBtn("install", "Install now", true) + laterMenu(L) + whatsNew, ""];
     if (u.limited && !ready) return ["new", I.gauge, `Version ${v} is available` + levelChip(L.level), reason || `You're on a limited connection${info("limiteddata")}`,
       uBtn(u.auto ? "download" : "install", `${u.auto ? "Download anyway" : "Update"} (${sized})`, true) + laterMenu(L) + whatsNew, ""];
-    const note = [released(L.published), sized].filter(Boolean).join(" · ") + (u.admin ? " · Windows asks for administrator approval" : "");
+    const note = [released(L.published), sized].filter(Boolean).join(" · ") + (u.admin ? " · Windows may ask for administrator approval" : "");
     return ["new", I.arrowUp, `Version ${v} is available` + levelChip(L.level), (reason || note) + service,
       uBtn("install", "Update", true, u.admin ? I.shield : "") + laterMenu(L) + whatsNew, ""];
   }
@@ -90,7 +90,7 @@ function updateBlock(u) {
     + (button ? `<div class="u-acts">${button}</div>` : "") + "</div>";
   if (!["installer-user", "installer-all", "pyz", "pip", "systemd", "demo"].includes(u.how)) return status;   // a tool or Docker updates it
   const note = u.locked ? "Set when ClarityNet was started" : !u.auto ? "Asks you first" : u.server ? "Installs at night (2 to 5 am)"
-    : u.admin ? "Downloads by itself; installing asks for administrator approval" : "Installs while this page is closed";
+    : u.admin ? "Downloads automatically. Installing may ask for administrator approval" : "Installs while this page is closed";
   return status + `<div class="ab-row"><div><b>Automatic updates${info("autoupdate")}</b><small>${note}</small></div>`
     + `<button class="switch" type="button" role="switch" data-upd="auto" aria-checked="${u.auto}" aria-label="Automatic updates"${u.locked ? " disabled" : ""}><span class="track"><span class="thumb"></span></span></button></div>`;
 }
@@ -108,11 +108,11 @@ function updateNotice() {
                 `ClarityNet ${v} · back in a few seconds`, uBtn("install", "Restart now", true) + (L ? laterMenu(L) : "")],
     available: ["", I.arrowUp, `ClarityNet ${v} is available` + chipped, reason || [released(L && L.published), L && L.size ? fileSize(L.size) : ""].filter(Boolean).join(" · "),
                 (u.can ? uBtn("install", "Update", true, u.admin ? I.shield : "") : uBtn("how", "How to update", true)) + (L ? laterMenu(L) : "")],
-    ready: ["", I.arrowUp, `ClarityNet ${v} is ready to install` + chipped, reason || (u.admin ? "Windows asks for administrator approval" : "It takes a few seconds"),
+    ready: ["", I.arrowUp, `ClarityNet ${v} is ready to install` + chipped, reason || (u.admin ? "Windows may ask for administrator approval" : "It takes a few seconds"),
             uBtn("install", "Update", true, u.admin ? I.shield : "") + (L ? laterMenu(L) : "")],
     limited: ["", I.gauge, `ClarityNet ${v} is ready to download` + chipped, reason || "You're on a limited connection",
               uBtn("download", `Download (${L ? fileSize(L.size) : ""})`, true) + (L ? laterMenu(L) : "")],
-    failed: ["is-warn", I.alert, "The update didn't finish", `ClarityNet ${esc(S.version)} still runs. Your data is safe.`,
+    failed: ["is-warn", I.alert, "The update didn't finish", `ClarityNet ${esc(S.version)} is still running. Your data is kept.`,
              uBtn("install", "Try again", true) + (L ? laterMenu(L) : "")],
   }[u.notice];
   if (!parts) return null;
@@ -181,7 +181,7 @@ $("settings").addEventListener("click", updClick);
 function runHTML(version) {
   return `<h2 id="upd-run-title">Updating to ${esc(version)}</h2><ol class="u-steps">`
     + ["Saving your data", "Installing", "Starting again"].map((text, i) => `<li data-step="${i + 1}"><span class="u-dot">${I.check}</span>${text}</li>`).join("")
-    + `</ol><p class="u-run-note">This page reconnects by itself.${info("updating")}</p>`;
+    + `</ol><p class="u-run-note">This page reconnects automatically.${info("updating")}</p>`;
 }
 function markRun(step) {
   runStep = step;
@@ -205,7 +205,7 @@ function openRun(version) {
 /* Two minutes (three for an installer) and no answer: say how to start ClarityNet again. */
 function lostRun() {
   const u = upd(), how = (u && START_AGAIN[u.how]) || "Start ClarityNet again.";
-  $("upd-run").innerHTML = `<h2 id="upd-run-title">ClarityNet hasn't come back</h2><p class="u-run-note">${esc(how)} Your data is safe.</p>`
+  $("upd-run").innerHTML = `<h2 id="upd-run-title">ClarityNet has not started again</h2><p class="u-run-note">${esc(how)} Your data is kept.</p>`
     + `<div class="u-acts">${uBtn("reload", "Try again", true)}${uBtn("close", "Close")}</div>`;
 }
 $("upd-run").addEventListener("click", event => {

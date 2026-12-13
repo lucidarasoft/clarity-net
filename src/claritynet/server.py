@@ -27,11 +27,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import auth as signin
 from . import metrics
-from .actions import desktop_notify, open_on_computer, probe, set_startup, wake
+from .actions import desktop_notify, open_on_computer, probe, set_startup, set_tray, sign_in_start_off, start_tray, startup_file, wake
 from .alerts import Invalid, label, sessions_link
 from .log import log, plain
 from .store import BACKUP_MOST, CLEAN
-from .system import MAC, ScanError, local_addresses
+from .system import MAC, SYSTEM, ScanError, local_addresses
 from .vendors import download_vendors
 
 WEB = Path(__file__).with_name("web")
@@ -44,16 +44,16 @@ OPEN = ("/api/setup", "/api/login", "/api/login/code", "/api/logout",  # server 
 SESSION_ONLY = ("/api/password", "/api/passphrase", "/api/sessions", "/api/sessions/end",    # the owner's own, never a token
                 "/api/security-log", "/api/tokens", "/api/tokens/new", "/api/tokens/remove", "/api/viewer", "/api/two-step")
 VIEWER_OK = ("/api/ping",)                        # all a family (viewer) session may change: every other route is 403
-VIEWER_HIDDEN = ("alerts", "update", "env", "data", "startup", "mqtt")   # state a family session never gets (alert channels, files)
+VIEWER_HIDDEN = ("alerts", "update", "env", "data", "startup", "mqtt", "boot")   # state a family session never gets (alert channels, files)
 VIEWING_ONLY = "Viewing only."
 OWNER = OPEN + SESSION_ONLY                       # server mode only
-NO_TOKEN = SESSION_ONLY + ("/api/restore", "/api/update")   # never with an access token, whatever it may do (desktop mode too)
+NO_TOKEN = SESSION_ONLY + ("/api/restore", "/api/update", "/api/service")   # never with an access token, whatever it may do (desktop mode too)
 V1 = ("/api/v1/devices", "/api/v1/events")       # the stable read API for other programs (docs/api.md)
 FORWARDED = ("X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "Forwarded", "X-Real-IP")   # set by reverse proxies
 TLS_LOOK_EVERY = 300                              # replaced certificate files are noticed within this (seconds)
 MAX_BODY = 16 * 1024                              # the biggest request the dashboard sends is far smaller (a backup: BACKUP_MOST)
 MAX_READ = 1024 * 1024                            # bigger bodies are still read (and refused with 413), up to this
-LIVE_ONLY = ("update", "server", "listen", "addresses", "env", "alerts", "mqtt")   # state a saved report leaves out
+LIVE_ONLY = ("update", "server", "listen", "addresses", "env", "alerts", "mqtt", "boot")   # state a saved report leaves out
 PRESENCE = ("/api/device", "/api/forget", "/api/known", "/api/clear", "/api/restore", "/api/settings", "/api/integrations")
                                                   # changes Home Assistant may need to hear about (Scanner.share)
 HOME = tuple(ipaddress.ip_network(net) for net in (          # server mode answers these sources (--allow-from replaces it)
@@ -112,6 +112,10 @@ def with_nonce(page, nonce):
 
 class Forbidden(Exception):
     """The action is not allowed here (403), with a message for the person."""
+
+
+class Accepted(dict):
+    """An action's answer sent with 202: the work goes on in the background."""
 
 
 class TlsError(Exception):
@@ -538,7 +542,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200 if ok else 503, {"ok": True, **update} if ok else {"ok": False, "why": why, **update})
 
     def metrics(self):
-        """/metrics for Prometheus (metrics.render): server mode with Settings > Connected apps > Prometheus metrics on
+        """/metrics for Prometheus (metrics.render): server mode with Settings > Integrations > Prometheus metrics on
         (else 404), and an access token (read only is enough); never a session cookie."""
         if not self.server.auth or not self.scanner.store.settings["metrics"]:
             self.send_json(404, {"error": "Not found"})
@@ -628,12 +632,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(403, {"error": VIEWING_ONLY})
             return
         if self.path == "/api/quit":
-            if self.scanner.server and not self.from_command_line():     # nobody stops a server from a phone by mistake
-                self.send_json(403, {"error": "Not on a server."})
+            started = self.scanner.switch.by if self.scanner.switch else ""   # a server: its command line, or the
+            if self.scanner.server and not (self.from_command_line() or started == "task" and self.rights == "owner"):
+                self.send_json(403, {"error": "Not on a server."})          # owner's Stop on the task's server (a confirm)
                 return
-            self.send_json(200, {"ok": True})
+            if self.scanner.switch and self.scanner.switch.busy():
+                sign_in_start_off(startup_file())     # the new server at boot asked: it replaces the sign-in start
+                if SYSTEM == "Windows":           # and its icon shows now, in this desktop (the server has none)
+                    set_tray(self.scanner.store.settings["tray"])
+                    if self.scanner.store.settings["tray"]:
+                        start_tray()
+            self.send_json(200, {"ok": True})     # after the steps above, so the one who asked finds them done
             if not self.scanner.server:           # a server writes its own last line (cli.main)
                 print("\n  Stopped from the dashboard.\n")
+            elif not self.from_command_line():
+                log("INFO", "Stopped by the owner from the dashboard. It starts again when Windows restarts.")
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
         if self.path not in self.POST:
@@ -660,7 +673,7 @@ class Handler(BaseHTTPRequestHandler):
             if answer is None:
                 self.send_state()
             else:
-                self.send_json(200, answer)
+                self.send_json(202 if isinstance(answer, Accepted) else 200, answer)
             if self.server.after_change:          # the tray icon shows the new counts (Windows)
                 self.server.after_change()
 
@@ -679,11 +692,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.scanner.server:                   # names only: a value may one day be a secret
             log("INFO", f"Settings changed by owner: {', '.join(sorted(k for k in data if k in was)) or 'nothing'}")
         if data.get("notify") and not was["notify"] and not self.scanner.demo and not self.scanner.server:
-            desktop_notify("Alerts are on", "You will get a notice here when a new or watched device comes or goes.")
+            desktop_notify("Alerts are on", "You will get a notice here when a new device joins, or a watched device joins or leaves.")
         if store.settings["internet"] and store.settings["internet"] != was["internet"]:
             self.scanner.start()                  # the internet check was turned on: measure it now
         if "updates" in data and self.scanner.updater:
             self.scanner.updater.wake()           # automatic updates turned on or off: look again now
+        if "tray" in data and self.scanner.switch:
+            self.scanner.switch.tray(store.settings["tray"])     # the sign-in entry of the icon
 
     def clear(self):
         data = self.body()
@@ -721,6 +736,36 @@ class Handler(BaseHTTPRequestHandler):
         if self.scanner.demo:
             raise ScanError("Not in the demo.")
         set_startup(bool(self.body().get("on")), self.server.asked_port)
+
+    def service(self):
+        """Settings > General > Server mode on Windows: {"on": true | false}. The desktop app: only its own page, never
+        a token, and the browser must name this page (Origin; curl and other programs on this computer get 403). The
+        body gives only on or off: the command, port, folder and account come from this program (ServerSwitch). The
+        Windows approval prompt is the real consent. Answers 202 {port} at once; S.boot shows how it goes.
+        A server the Windows task started: {"on": false} from the owner (never a family session or a token) or its
+        icon (the command line's key) turns server mode off there (ServerSwitch.turn_off_here), then it stops."""
+        if self.scanner.server:
+            switch = self.scanner.switch
+            if self.body().get("on") is not False or not switch:
+                raise ValueError
+            switch.turn_off_here()
+            log("INFO", f"Server mode turned off by {self.who}. ClarityNet stops now and no longer starts with the computer.")
+            threading.Timer(0.5, self.server.shutdown).start()     # after this answer is sent; cli.main saves
+            return {"off": True}
+        if not self.headers.get("Origin"):
+            raise Forbidden("Not allowed")
+        on = self.body().get("on")
+        if not isinstance(on, bool) or not self.scanner.switch:
+            raise ValueError
+        self.scanner.switch.start(on)
+        return Accepted(port=self.server.asked_port)
+
+    def tray(self):
+        """The notification area icon of a Windows server at boot (ClarityNet --tray, tray.Companion): the counts for its
+        tooltip (scanner.counts), when the server started, and whether the icon is on. Its key only: no browser asks."""
+        if not self.from_command_line():
+            raise Forbidden("Not allowed")
+        return {"counts": self.scanner.counts, "started": self.scanner.started, "tray": self.scanner.store.settings["tray"]}
 
     def open_on(self):
         self.desktop_only()
@@ -915,7 +960,7 @@ class Handler(BaseHTTPRequestHandler):
         self.note(f"channel_{what}", config.get("name") or label(config))
 
     def integrations(self):
-        """Settings > Connected apps > Home Assistant (MQTT): {"action": "save" | "test", "mqtt": {...}} (mqtt.Mqtt.act).
+        """Settings > Integrations > Home Assistant (MQTT): {"action": "save" | "test", "mqtt": {...}} (mqtt.Mqtt.act).
         A save is a line in the security log."""
         mqtt, data = self.scanner.mqtt, self.body()
         if not mqtt:
@@ -994,7 +1039,7 @@ class Handler(BaseHTTPRequestHandler):
         auth.two_step_off(self.password_in(data), address, device)
 
     def tokens(self):
-        """Settings > Connected apps > Access tokens: the list (never a token or its hash)."""
+        """Settings > Integrations > Access tokens: the list (never a token or its hash)."""
         return {"tokens": self.server.auth.tokens.public()}
 
     def new_token(self):
@@ -1045,6 +1090,8 @@ class Handler(BaseHTTPRequestHandler):
         "/api/clear": (clear, "That could not be cleared."),
         "/api/restore": (restore, "That file could not be read."),
         "/api/startup": (startup, "That setting could not be read."),
+        "/api/service": (service, "Server mode is changing already."),
+        "/api/tray": (tray, UNREADABLE),
         "/api/open": (open_on, "That can't be opened here."),
         "/api/ping": (ping, "That device is not on the network right now."),
         "/api/makers": (makers, UNREADABLE),

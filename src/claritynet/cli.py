@@ -24,8 +24,10 @@ import webbrowser
 from pathlib import Path
 
 from . import version_text
-from .actions import (ADMIN, DEFAULT_PORT, SERVICE_CACHE, SERVICE_DATA, boot_server, service_installed, service_ready, service_status,
-                      set_service, set_startup)
+from .actions import (ADMIN, APPROVAL_WAIT, CANCELLED, DEFAULT_PORT, SERVICE_CACHE, SERVICE_DATA, SERVICE_EXIT, ServerSwitch,
+                      ServiceFailed, boot_server, desktop_notify, elevate, server_turned_off, service_installed, service_status,
+                      set_service, set_startup, set_tray, sign_in_start_off, start_tray, started_by, startup_file,
+                      switch_command, task_on, windows_user)
 from .alerts import Alerts, Invalid
 from .auth import Auth, AuthError, Refused, SecurityLog, private_write, read_auth, write_password
 from .log import log, set_mode
@@ -33,8 +35,8 @@ from .mqtt import Mqtt
 from .scanner import Scanner
 from .server import DashboardServer, TlsError, page_for, port_answers, print_devices, scan_line
 from .store import BACKUP_MOST, NOT_BACKUP, Store, internet_target, store_file
-from .system import MAX_ADDRESSES, SYSTEM, ScanError, as_root
-from .tray import Tray
+from .system import MAX_ADDRESSES, SYSTEM, ScanError, as_admin, as_root
+from .tray import Companion, Tray, only_one
 from .update import UpdateError, Updater, how, self_test, service_update
 from .vendors import cache_dir, load_vendors, set_data_dir
 
@@ -194,7 +196,7 @@ def open_running(port, args):
         done = call(port, "/api/settings", changes) is not None
         print("  Settings changed there." if done else "  The settings could not be changed there.")
     if args.subnet:
-        print("  To scan another range, quit it (Settings, Quit), then start again with --subnet.")
+        print("  To scan another range, quit ClarityNet (Settings > Quit ClarityNet), then start it again with --subnet.")
     print()
     if not args.no_browser and not args.server:
         webbrowser.open(url)
@@ -246,7 +248,7 @@ def update_running(port):
         if problem and problem.get("kind") != "check":
             print(f"  {problem['text']}\n")
             return 1
-    print("  ClarityNet didn't come back in time. Start it again.\n")
+    print("  ClarityNet did not start again in time. Start it yourself.\n")
     return 1
 
 
@@ -254,7 +256,7 @@ def update_here():
     """--update with no ClarityNet running: check, download and install in this process. Exit code."""
     updater = Updater(Store(store_file()).load())
     if updater.way["how"] == "source":
-        print("\n  Built from source. Update with git pull.\n")
+        print("\n  Built from source. Update it with git pull.\n")
         return 0
     if updater.way["how"] == "home-assistant":
         print("\n  Home Assistant keeps this add-on up to date.\n")
@@ -296,7 +298,7 @@ def set_password(reset_two_step=False):
     """--set-password: ask twice (hidden) and save, whether a server runs or not; a running one uses it at the next
     sign-in. With --reset-two-step two-step verification goes off too (a lost phone and no recovery codes). Exit code."""
     if not sys.stdin.isatty():
-        print("\n  This needs a terminal to type in. Docker: docker exec -it claritynet claritynet --set-password\n")
+        print("\n  This needs a terminal where you can type. In Docker, run: docker exec -it claritynet claritynet --set-password\n")
         return 1
     try:
         first = getpass.getpass("\n  New password (at least 15 characters): ")
@@ -329,26 +331,90 @@ def set_password(reset_two_step=False):
     return 0
 
 
-def service(what, port):
-    """--service on|off|status: print what was done, or why nothing was. Exit code (status: 0 while it runs).
-    Windows and macOS: the copy that runs on this computer stops first (one copy at a time; it saves its data), and
-    after "on" this waits until the new server answers."""
+def service(what, port, user=None):
+    """--service on|off|status: print what was done, or why nothing was. Exit code: 0 done (status: it runs), else a
+    SERVICE_EXIT code. Windows without administrator rights: the same again with them (service_elevated). Windows
+    and macOS: the copy that runs here stops once the new server is ready to start (one copy at a time; it saves its
+    data first), and after "on" this waits until the server answers. `user`: --service-user (see set_task)."""
+    code = 0
     try:
         if what == "status":
             lines, running = service_status()
+            code = 0 if running else 1
+        elif SYSTEM == "Windows" and not as_admin():
+            return service_elevated(what, port)
         else:
-            if SYSTEM in ADMIN and (what == "on" or boot_server()):
-                service_ready()                   # rights first: nothing stops when nothing may change
-                if find_running(port):
-                    quit_running(port)
-            lines, running = set_service(what == "on", port), True
+            lines = set_service(what == "on", port, user, functools.partial(stop_running, port, what == "on"))
             if what == "on" and SYSTEM in ADMIN and not answers_soon(port):
                 lines.append("It hasn't answered yet. Look again with: claritynet --service status")
+                code = 4
+    except ServiceFailed as problem:
+        print(f"\n  {problem}\n")
+        return problem.code
     except (ScanError, OSError) as problem:
         print(f"\n  {problem}\n")
         return 1
     print("\n" + "".join(f"  {line}\n" for line in lines))
-    return 0 if running else 1
+    return code
+
+
+def stop_running(port, any_copy):
+    """--service: stop the ClarityNet that runs on this computer; it saves its data first. Turning off (not `any_copy`):
+    only a server, never the desktop app that asked for it."""
+    running = find_running(port)
+    if running and (any_copy or (call(running, "/api/state") or {}).get("server")):
+        quit_running(running)
+
+
+def service_elevated(what, port):
+    """Windows without administrator rights: --service again with them, after the Windows approval prompt, for this
+    person (their account and data folder: the approval may come from another account). Waits, then says how it went
+    from the exit code. Turned on: the sign-in start goes here (the step with rights never touches this person's
+    files)."""
+    if what == "off" and not boot_server():
+        print("\n  Server mode is not on.\n")
+        return 0
+    print("\n  Windows may ask for approval. If it does, look for the prompt. It may be waiting in the taskbar.")
+    code = elevate(switch_command(what, port), time.monotonic() + APPROVAL_WAIT)
+    if code == CANCELLED:
+        lines = [f"Not turned {what}. Windows approval was not given."]
+    elif code is None:
+        lines, code = ["No approval was given."], 1
+    elif code:
+        lines = [SERVICE_EXIT.get(code, SERVICE_EXIT[1])]
+    elif what == "on":
+        lines = [*sign_in_start_off(startup_file()), *task_on(windows_user(), port)]
+        set_tray(True)                            # its icon, now and at each sign-in (the server removes it when off)
+        start_tray()
+    else:
+        set_tray(False)
+        lines = ["Server mode is off.", f"Your data is kept in {cache_dir()}."]
+    print("\n" + "".join(f"  {line}\n" for line in lines))
+    return code
+
+
+def tray_only():
+    """--tray (Windows, from the sign-in entry the server at boot writes): only the notification area icon for that
+    server (tray.Companion), once for each person. Exit code."""
+    if SYSTEM != "Windows":
+        print("\n  --tray works on Windows only.\n")
+        return 2
+    if not only_one():                            # it shows already
+        return 0
+
+    def ask(path, data):
+        port = recorded_port()
+        return call(port, path, data, timeout=5) if port else None
+
+    def open_page():
+        entry = running_entry()
+        if entry.get("port"):
+            webbrowser.open(f"{'https' if entry.get('tls') is True else 'http'}://127.0.0.1:{entry['port']}/")
+
+    def entry_gone():
+        return not startup_file().exists()
+    Companion(ask, open_page, entry_gone, desktop_notify).run()
+    return 0
 
 
 def answers_soon(port, wait=20):
@@ -509,18 +575,23 @@ def stop_on_signals(stop, reload=None):
         signal.signal(signal.SIGHUP, lambda *_: threading.Thread(target=reload, kwargs={"force": True}, daemon=True).start())
 
 
-def show_setup(auth, url):
-    """At a first start: where to go and the setup code, in the log (at WARN, so --quiet shows it too)."""
-    if auth and auth.needed():
-        log("WARN", f"First start: open {url.rstrip('/')} and enter the setup code {auth.new_code()}")
-        log("WARN", "(Docker: docker logs claritynet)")
+def show_setup(auth, server, url):
+    """At a first start: where to go and the setup code, in the log (at WARN, so --quiet shows it too). Listening on
+    every address (plain HTTP, no proxy on this computer), a browser on this computer can open 127.0.0.1 instead,
+    with no setup code (Handler.local); the log says so, as people on the server often open the network address."""
+    if not (auth and auth.needed()):
+        return
+    log("WARN", f"First start: open {url.rstrip('/')} and enter the setup code {auth.new_code()}")
+    here = ipaddress.ip_address("127.0.0.1")
+    if ipaddress.ip_address(server.listen).is_unspecified and not server.tls and not server.proxied(here):
+        log("WARN", f"On this computer, open http://{here}:{server.server_address[1]} instead. No setup code is needed there.")
 
 
 def make_parser():
     """The options, and next to each the CLARITYNET_ variable that can set it: (parser, [(action, NAME)])."""
     parser = argparse.ArgumentParser(description="See every device on your local network, Wi-Fi or cable, in a live dashboard. "
-                                                 "Each option can also be set with the variable named next to it; "
-                                                 "an option on the command line wins.",
+                                                 "Each option can also be set with the environment variable named next to it. "
+                                                 "An option on the command line wins over its variable.",
                                      epilog=f"{ENV}INSTALL=docker, home-assistant or systemd says how ClarityNet runs, so "
                                             "updates work the right way (the Docker image, the Home Assistant add-on and "
                                             "--service on set it). Server mode installs updates at night (2 to 5 am).")
@@ -536,51 +607,54 @@ def make_parser():
         help="scan this range instead of the detected one, e.g. 192.168.1.0/24 (useful when a VPN is on)")
     add("--save", metavar="FILE", help="scan once, write a standalone HTML report, and exit")
     add("--port", type=port_type, env="PORT",
-        help=f"port for the local dashboard (default {DEFAULT_PORT}); with --startup on, sign-in starts use it too")
+        help=f"port for the local dashboard (default {DEFAULT_PORT}). With --startup on, the start at sign-in uses it too")
     add("--no-browser", action="store_true", help="don't open the browser automatically")
-    add("--demo", action="store_true", help="show made-up devices instead of scanning")
+    add("--demo", action="store_true", help="show sample devices instead of scanning")
     add("--server", action="store_true", env="SERVER=1",
-        help="run all day with no browser or tray; open the dashboard from other devices")
+        help="run in server mode, 24/7, with no browser window or tray icon. Open the dashboard from other devices")
     add("--listen", type=listen_type, metavar="ADDRESS", env="LISTEN",
-        help=f"server mode: the address to listen on: {SERVER_LISTEN} (the default, every IPv4 address), "
-             ":: (IPv6 too) or 127.0.0.1 (this computer only, behind a reverse proxy)")
+        help=f"server mode: the address to listen on. {SERVER_LISTEN} (the default, every IPv4 address), "
+             ":: (also IPv6) or 127.0.0.1 (this computer only, for a reverse proxy)")
     add("--allow-from", type=ranges_type, metavar="RANGES", env="ALLOW_FROM",
-        help="server mode: answer only these network ranges, e.g. 192.168.1.0/24 (a comma between several; "
-             "this computer always). The default is every home network range")
+        help="server mode: answer only these network ranges, e.g. 192.168.1.0/24. Put a comma between several. "
+             "This computer is always allowed. The default is every home network range")
     add("--host-name", type=names_type, metavar="NAMES", env="HOST_NAME",
-        help="server mode: also open the dashboard by this name, e.g. nas.home (a comma between several)")
+        help="server mode: also open the dashboard by this name, e.g. nas.home. Put a comma between several")
     add("--tls-cert", metavar="FILE", env="TLS_CERT",
-        help="server mode: speak HTTPS with this certificate (PEM, the full chain); needs --tls-key")
+        help="server mode: use HTTPS with this certificate (PEM, the full chain). Needs --tls-key")
     add("--tls-key", metavar="FILE", env="TLS_KEY", help="server mode: the private key of --tls-cert (PEM, no password)")
     add("--trusted-proxy", type=ranges_type, metavar="RANGES", env="TRUSTED_PROXY",
-        help="server mode: the address of your reverse proxy, e.g. 127.0.0.1; only it may give the real visitor "
-             "address and scheme (X-Forwarded-For, -Proto, -Host). A comma between several")
+        help="server mode: the address of your reverse proxy, e.g. 127.0.0.1. Only this proxy may give the real visitor "
+             "address and scheme (X-Forwarded-For, -Proto, -Host). Put a comma between several")
     add("--data", metavar="DIR", env="DATA",
-        help="keep ClarityNet's data in this folder (made when missing) instead of the usual one; "
-             "copies with their own folder and port can run side by side")
+        help="keep ClarityNet's data in this folder instead of the usual one (the folder is made if it is missing). "
+             "Copies with their own folder and port can run at the same time")
     add("--every", type=int, choices=(0, 1, 5, 15), metavar="MIN", env="EVERY",
-        help="scan in the background every 1, 5 or 15 minutes (0 turns it off); remembered")
+        help="scan in the background every 1, 5 or 15 minutes (0 turns it off). ClarityNet remembers it")
     add("--internet", type=internet_type, metavar="TARGET", env="INTERNET",
         help="with each scan, ping the internet to show how fast it answers: cloudflare (1.1.1.1), "
-             "google (8.8.8.8), another public address, or off (the default); remembered")
+             "google (8.8.8.8), another public address, or off (the default). ClarityNet remembers it")
     add("--startup", choices=("on", "off"), help="start ClarityNet quietly when you sign in (on), or stop doing that (off)")
     add("--service", choices=("on", "off", "status"),
-        help="run ClarityNet in server mode from every boot, before anyone signs in (on: sudo, or on Windows a "
-             "terminal opened as administrator; --port too), remove it (off), or show how it runs (status). Linux: a "
-             "system service; Windows: a scheduled task; macOS: a LaunchDaemon")
+        help="on: run ClarityNet in server mode, so it starts each time the computer starts, before anyone signs in "
+             "(--port works too; on Linux and macOS use sudo, and Windows may ask for approval). off: turn server mode "
+             "off. status: show how it runs. Linux uses a system service, Windows a scheduled task, macOS a LaunchDaemon")
     add("--restore", metavar="FILE", help="load a backup file (Settings > Data and backup > Download backup) into this copy, then "
-                                          "exit: names, groups and notes fill only empty ones, history is joined")
+                                          "exit. Its names, groups and notes fill in only empty ones, and the history is joined")
     add("--replace", action="store_true", help="with --restore: replace every network and device with the backup's")
     add("--updates", type=on_off, choices=("on", "off"), env="UPDATES",
-        help="install new versions by themselves while the dashboard page is closed (on, the default), "
-             "or only tell you (off); remembered. The variable sets it for one run and the page can't change it")
+        help="install new versions automatically while the dashboard page is closed (on, the default), "
+             "or only tell you about them (off). ClarityNet remembers it. The variable sets it for one run only, and then the page cannot change it")
     add("--no-update-check", action="store_true", env="UPDATE_CHECK=off", help="never ask GitHub for a newer version")
     add("--quiet", action="store_true", env="QUIET=1", help="server mode: log only warnings and errors")
     add("--update", action="store_true", help="check for a newer version now and install it")
     add("--service-update", action="store_true", help=argparse.SUPPRESS)   # the Linux service's update helper (root)
-    add("--quit", action="store_true", help="stop the ClarityNet that runs, after it saves its data")
+    add("--service-user", metavar="USER", help=argparse.SUPPRESS)   # Windows: the account --service on runs the server as
+    add("--quit", action="store_true", help="stop the running ClarityNet, after it saves its data")
+    add("--tray", action="store_true", help="Windows: show only the notification area icon for the ClarityNet server "
+                                            "on this computer (ClarityNet starts this at sign-in)")
     add("--set-password", action="store_true", help="server mode: set the owner password (asks twice), then exit")
-    add("--reset-two-step", action="store_true", help="with --set-password: also turn two-step verification off (a lost phone)")
+    add("--reset-two-step", action="store_true", help="with --set-password: also turn two-step verification off (for a lost phone)")
     add("--password-file", metavar="FILE", env="PASSWORD_FILE",
         help="server mode: set the owner password from this file when none is set yet (for Docker secrets)")
     add("--self-test", action="store_true", help=argparse.SUPPRESS)   # the start-up test before an update
@@ -671,8 +745,12 @@ def main():
     locked = None
     if "UPDATES" in used:                         # the variable decides for this run only (not remembered; the page's switch is locked)
         locked, args.updates = args.updates == "on", None
+    if args.service_user and args.service not in ("on", "off"):
+        parser.error("--service-user goes with --service on or off.")
     if args.service:
-        sys.exit(service(args.service, args.port))
+        if args.data:                             # read only: --service writes no file in this folder
+            set_data_dir(Path(args.data).expanduser().resolve())
+        sys.exit(service(args.service, args.port, args.service_user))
     if args.service_update or args.update and service_installed() and not args.data:
         sys.exit(update_service(args))
     if args.replace and not args.restore:
@@ -711,6 +789,8 @@ def main():
 
     if args.quit:
         sys.exit(quit_running(args.port))
+    if args.tray:
+        sys.exit(tray_only())
     running = None if args.save or args.demo else find_running(args.port)
     if args.update:
         sys.exit(update_running(running) if running else update_here())
@@ -730,12 +810,13 @@ def main():
         store.configure(changes)
     tray = None                                   # the Windows tray icon, made once the dashboard runs
 
-    def show_counts():
-        if tray:
+    def show_counts():                            # the icon here, or the one at sign-in of the server at boot (/api/tray)
+        if tray or switch and switch.by == "task":
             shot = scanner.snapshot()
             here, latest = [d for d in shot["devices"] if not d["away"]], (shot.get("update") or {}).get("latest")
-            tray.show(len(here), sum(d["responding"] for d in here), sum(d["new"] for d in here),
-                      latest["version"] if latest and shot["update"]["can"] else "")
+            scanner.counts = (len(here), sum(d["responding"] for d in here), sum(d["new"] for d in here))
+            if tray:
+                tray.show(*scanner.counts, latest["version"] if latest and shot["update"]["can"] else "")
 
     def scan_done(sweep):
         if args.server:
@@ -748,9 +829,19 @@ def main():
                                                  server=args.server)
     alerts = None if args.save else Alerts(store, None if args.demo else cache_dir() / "secrets.json", server=args.server,   # a report sends none
                                            state_path=None if args.demo else cache_dir() / "alerts.json")
-    mqtt = Mqtt(store, alerts.secrets) if args.server else None     # Home Assistant presence (Settings > Connected apps)
+    mqtt = Mqtt(store, alerts.secrets) if args.server else None     # Home Assistant presence (Settings > Integrations)
+    switch = None if args.save else ServerSwitch(args.port, args.demo, args.server, started_by() if args.server and not args.demo else "terminal")
+    if switch and switch.by == "task":            # the server at boot on Windows
+        if server_turned_off():
+            log("INFO", "Server mode was turned off in Settings, so ClarityNet doesn't start. Your data is kept. "
+                        "To use it again, open ClarityNet from the Start menu.")
+            return
+        try:
+            set_tray(store.settings["tray"])      # the icon at sign-in, as Settings > General says
+        except OSError as problem:
+            log("WARN", f"The icon at sign-in could not be set: {problem}")
     scanner = Scanner(args.subnet, args.demo, on_done=scan_done, store=store, updater=updater, server=args.server, env=used,
-                      alerts=alerts, mqtt=mqtt)
+                      alerts=alerts, mqtt=mqtt, switch=switch)
 
     if args.save:
         print("\n  Scanning, this takes about ten seconds ...")
@@ -775,21 +866,23 @@ def main():
         remember_port(port, key, server.context is not None)
     if args.server:
         scanner.addresses = server.urls()
-        log("INFO", f"ClarityNet {version_text()} started in server mode" + (" with made-up devices" if args.demo else ""))
-        log("INFO", f"Data folder: {cache_dir()}")
+        log("INFO", f"ClarityNet {version_text()} started in server mode" + (" with sample devices" if args.demo else ""))
+        log("INFO", "Data: sample devices, in memory only. Nothing is saved." if args.demo else f"Data folder: {cache_dir()}")
         if used:
             log("INFO", f"Settings from the environment: {', '.join(used)}")
         for address in scanner.addresses:
             log("INFO", f"Dashboard: {address}")
-        log("INFO", f"A scan every {store.settings['every'] // 60} min, one line each. Stop it with Ctrl+C or claritynet --quit.")
-        show_setup(auth, scanner.addresses[0])
+        log("INFO", f"ClarityNet scans every {store.settings['every'] // 60} min and writes one line for each scan.")
+        log("INFO", "To stop it, press Ctrl+C in this window, or run claritynet --quit in another terminal." if switch.by == "terminal"
+            else "To stop it, open Settings > General on the dashboard.")
+        show_setup(auth, server, scanner.addresses[0])
         if SYSTEM == "Darwin":
             log("INFO", mac_note)
     else:
         if port != args.port:
             print(f"\n  Port {args.port} is used by another program, so the dashboard uses port {port} this time.")
         print(f"\n  Dashboard: {url}")
-        print("  Scanning now. Leave this running; press Ctrl+C here (or Quit in Settings) to stop.")
+        print("  Scanning now. Leave this window open. To stop ClarityNet, press Ctrl+C here, or use Settings > Quit ClarityNet.")
         if SYSTEM == "Darwin":
             print(f"  {mac_note}")
     def stop_server():

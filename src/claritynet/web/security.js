@@ -1,5 +1,5 @@
 /* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
-/* ---------- Settings (server mode): Family view, Security and Connected apps, and their form pages ----------
+/* ---------- Settings (server mode): Family view, Security and Integrations, and their form pages ----------
    Sessions, tokens and the activity log are fetched when their page opens. pwOpen: the password page is open;
    tokenForm: the "New token" page; tokenMade: {name, token} just made, shown once; tokensAll: every token shown. */
 let sessionRows = null, pwOpen = false;
@@ -32,7 +32,7 @@ function againSay(answer, id, other, go) {
 }
 /* Security: the password and two-step verification (each a page), the newest signed-in devices and the newest activity
    (each with "See all": a page of its own). */
-const looking = '<p class="sg-wait">Looking…</p>';
+const looking = '<p class="sg-wait">Looking</p>';
 function securityPage() {
   const t = S.two_step || {on: false, left: 0}, unset = noPassword(), rows = sessionRows || [], log = activity || [];
   const left = t.left <= 2 ? `<b class="ts-low">${count(t.left, "recovery code", "recovery codes")} left</b>` : `${t.left} recovery codes left`;
@@ -65,18 +65,20 @@ const RIGHTS = [["read", "Read only"], ["change", "Read and change"]];
 const TOKEN_DAYS = [[30, "30 days"], [90, "90 days"], [365, "1 year"], [0, "Never"]];
 const fullDay = at => new Date(at * 1000).toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"});
 
-/* Connected apps: Home Assistant, Prometheus and access tokens (10, then "Show all"). */
+/* Integrations: Home Assistant, Prometheus, access tokens (10, then "Show all") and a way to webhooks (in Alerts). */
 function appsPage() {
   const m = S.mqtt, rows = tokenRows || [], shown = tokensAll ? rows : rows.slice(0, TOKENS_SHOWN);
+  const hooks = ((S.alerts || {}).channels || []).filter(p => p.kind === "webhook").length;
   const tokens = !tokenRows ? looking : !rows.length
-    ? emptyCard("No tokens yet", "Make one for Home Assistant or your own scripts.", '<button class="btn sm solid" type="button" data-tok="new" data-opens="apps/token">New token</button>')
+    ? emptyCard("No tokens yet", "Make one to use the API from your own scripts or apps.", '<button class="btn sm solid" type="button" data-tok="new" data-opens="apps/token">New token</button>')
     : `<ul class="ss-list">${shown.map(tokenRow).join("")}</ul>`
       + (rows.length > shown.length ? `<button class="btn sm ss-more" type="button" data-tok="all">Show all ${rows.length}</button>` : "")
-      + goRow('data-tok="new"', "apps/token", "New token", "For a program that reads ClarityNet", `<span class="go-ico">${PLUS}</span>`);
+      + goRow('data-tok="new"', "apps/token", "New token", "For a script or app that uses the API", `<span class="go-ico">${PLUS}</span>`);
   return [
     m && group("ha", "Home Assistant", goRow('data-mq="open"', "apps/mqtt", "Home Assistant (MQTT)", mqttNote(m), m.on ? "" : '<span class="go-val">Set up</span>'), "mqtt"),
-    group("prom", "Prometheus", metricsRows(), "metrics"),
-    group("tokens", "Access tokens", tokens, "tokens"),
+    group("prom", "Prometheus and Grafana", metricsRows(), "metrics"),
+    group("tokens", "API access tokens", tokens, "tokens"),
+    group("hooks", "Webhooks", goRow('data-go="alerts"', "alerts", "Send alerts to a webhook", hooks ? `${count(hooks, "webhook", "webhooks")} set up` : "Add one in Settings > Alerts"), "webhooks"),
   ];
 }
 
@@ -122,7 +124,7 @@ async function makeToken(form) {
   if (!name.value.trim()) { authSay(name, "Give the token a name, like Home Assistant."); return name.focus(); }
   if (againMissing("tk-cur")) return;
   const pick = what => form.querySelector(`[data-tk="${what}"][aria-pressed="true"]`).dataset.value;
-  authBusy(go, "Making…");
+  authBusy(go, "Making");
   const answer = await authPost("/api/tokens/new", {name: name.value.trim(), rights: pick("rights"), days: +pick("days"), ...againSent("tk-cur")});
   authBusy(go);
   if (answer.status === 401) return signedOut();
@@ -140,7 +142,7 @@ async function removeToken(button) {
   try {
     tokenRows = (await api("/api/tokens/remove", "POST", {id: button.dataset.id})).tokens;
     renderSettings();
-    toast(`Removed ${row ? row.name : "the token"}. It works no more`, I.check);
+    toast(`Removed ${row ? row.name : "the token"}. It no longer works`, I.check);
     const next = shownLayer.querySelector('[data-tok="remove"]') || shownLayer.querySelector('[data-tok="new"]');
     if (next) next.focus({preventScroll: true});
     loadActivity();
@@ -169,10 +171,10 @@ let mxAsk = false;
 function metricsRows() {
   const on = !!cfg().metrics, url = metricsAddress(), made = (tokenRows || []).filter(t => t.name.startsWith("Prometheus"));
   const last = made[0], note = !made.length ? "Read only, for Prometheus" : `${last.name} · ${last.used ? "Used " + ago(last.used) : "Not used yet"}`;
-  return setRow("Prometheus metrics", "", setSwitch("metrics", on, "Prometheus metrics"), on ? "Counts and answer times at /metrics" : "Off")
+  return setRow("Prometheus metrics", "", setSwitch("metrics", on, "Prometheus metrics"), on ? "Device counts and response times at /metrics" : "Off")
     + (on ? `<div class="set-path mx-url"><span title="${esc(url)}">${esc(url)}</span>`
       + `<button class="copy" type="button" data-copy="${esc(url)}" data-said="the address" aria-label="Copy the scrape address" title="Copy">${I.copy}</button></div>`
-      + goRow('data-mx="token"', "apps/metrics-token", "Make a token", tokenRows ? note : "Looking…") : "");
+      + goRow('data-mx="token"', "apps/metrics-token", "Make a token", tokenRows ? note : "Looking") : "");
 }
 
 function metricsAskHTML() {
@@ -196,7 +198,7 @@ async function makeMetricsToken(go) {
   const taken = new Set((tokenRows || []).map(t => t.name));
   let name = "Prometheus";
   for (let n = 2; taken.has(name); n++) name = `Prometheus ${n}`;
-  authBusy(go, "Making…");
+  authBusy(go, "Making");
   const answer = await authPost("/api/tokens/new", {name, rights: "read", days: 365, ...againSent("mx-cur")});
   authBusy(go);
   if (answer.status === 401) return signedOut();
@@ -221,7 +223,7 @@ function mqttNote(m) {
   const watched = (S.devices || []).filter(d => d.watch && d.mac).length, st = m.status || {};
   if (!m.on) return m.host ? "Off" : "Watched devices as home or away";
   if (st.state === "error") return `<span class="mq-bad">${esc(st.text)}</span>`;
-  if (st.state !== "connected") return "Connecting…";
+  if (st.state !== "connected") return "Connecting";
   return `Connected · ${watched ? `${watched} watched ${plural(watched, "device", "devices")}` : "Watch a device to add it"}`;
 }
 
@@ -281,7 +283,7 @@ async function testMqtt(button) {
   const said = $("mq-said"), problem = mqttProblem();
   if (problem) { authSay(...problem); return problem[0].focus(); }
   said.className = "pl-said busy";
-  said.innerHTML = `<span class="u-spin" aria-hidden="true"></span>Connecting…`;
+  said.innerHTML = `<span class="u-spin" aria-hidden="true"></span>Connecting`;
   const answer = await mqttPost({action: "test", mqtt: mqttData($("mq-form"))}, button);
   if (!said.isConnected) return;
   if (!answer) { said.className = "pl-said"; said.textContent = ""; return; }
@@ -298,7 +300,7 @@ async function saveMqtt(form) {
   S = answer;
   leaveForm();
   render(true);
-  toast(was ? "Saved" : "Home Assistant (MQTT) on. Watched devices show up there", I.check);
+  toast(was ? "Saved" : "Home Assistant (MQTT) is on. Watched devices show up there", I.check);
   loadActivity();
 }
 
@@ -314,7 +316,7 @@ async function mqttAction(button) {
   S = answer;
   leaveForm();
   render(true);
-  toast("Home Assistant (MQTT) off. Its entities are removed", I.check);
+  toast("Home Assistant (MQTT) is off. Its entities are removed", I.check);
   loadActivity();
 }
 
@@ -475,7 +477,7 @@ async function twoAction(button) {
 /* The secret and its QR code (after the password, when there is one). `go`: the button that waits. */
 async function beginTwoStep(go) {
   if (go.disabled || againMissing("ts-cur")) return;
-  authBusy(go, "Starting…");
+  authBusy(go, "Starting");
   const answer = await authPost("/api/two-step", {action: "begin", ...againSent("ts-cur")});
   authBusy(go);
   if (answer.status === 401) return signedOut();
@@ -489,7 +491,7 @@ async function confirmTwoStep(form) {
   const field = $("ts-code"), go = form.querySelector(".ts-go"), code = field.value.replace(/\s/g, "");
   if (go.disabled) return;
   if (!/^\d{6}$/.test(code)) { authSay(field, "Type the 6 digits your app shows."); return field.focus(); }
-  authBusy(go, "Checking…");
+  authBusy(go, "Checking");
   const answer = await authPost("/api/two-step", {action: "confirm", code});
   authBusy(go);
   if (answer.status === 401) return signedOut();
@@ -511,7 +513,7 @@ async function turnOffTwoStep(form) {
   const pass = $("ts-pass"), go = form.querySelector(".ts-go");
   if (go.disabled) return;
   if (!pass.value) { authSay(pass, "Type your password."); return pass.focus(); }
-  authBusy(go, "Turning off…");
+  authBusy(go, "Turning off");
   const answer = await authPost("/api/two-step", {action: "off", password: pass.value});
   authBusy(go);
   if (answer.status === 401) return signedOut();
@@ -537,12 +539,12 @@ function homeAddress() {
 /* Family view: off, one card to turn it on; on, the password (a page), the address to share, and the family devices
    signed in, each with Sign out. */
 function familyPage() {
-  if (!S.family) return [group("off", "", emptyCard("Family view is off", "Let others at home look, not change.",
+  if (!S.family) return [group("off", "", emptyCard("Family view is off", "Let others at home look, but not change anything.",
     '<button class="btn sm solid" type="button" data-fam="on" data-opens="family/password">Turn on</button>'), "family")];
   const url = homeAddress(), fam = (sessionRows || []).filter(r => r.role === "viewer");
   return [
-    group("fam", "", setRow("Family view", "family", '<button class="btn sm" type="button" data-fam="off">Turn off</button>', "On. They can look, not change")
-      + goRow('data-fam="change"', "family/password", "Family password", "A new one signs your family out")
+    group("fam", "", setRow("Family view", "family", '<button class="btn sm" type="button" data-fam="off">Turn off</button>', "On. They can look, but not change anything")
+      + goRow('data-fam="change"', "family/password", "Family password", "A new password signs your family out")
       + setRow("Address for family", "familyshare", `<button class="copy" type="button" data-copy="${esc(url)}" data-said="the address" aria-label="Copy the address" title="Copy">${I.copy}</button>`,
                `<span class="fv-url">${esc(url)}</span>`)),
     group("devs", "Family devices", !sessionRows ? looking : fam.length ? `<ul class="ss-list">${fam.map(sessionRow).join("")}</ul>` : '<p class="sg-wait">Nobody signed in yet</p>'),
@@ -555,7 +557,7 @@ function familyFormHTML() {
     ${authPassword("fv-pass", "Family password", "new-password", true)}
     ${authPassword("fv-again", "Family password again", "new-password")}
     <div class="a-suggest"><button class="a-link" type="button" data-fam="suggest">Suggest a passphrase</button>${info("passphrase")}</div>
-    <p class="a-note" id="fv-written" hidden aria-live="polite">You can copy it to share on the next step.</p>
+    <p class="a-note" id="fv-written" hidden aria-live="polite">You can copy it on the next step, to share it.</p>
     ${againHTML("fv-cur")}
     <div class="pw-acts"><button class="btn sm" type="button" data-fam="cancel">Cancel</button><button class="btn sm solid fv-go" type="submit">${famForm === "on" ? "Turn on" : "Save password"}</button></div>
   </form>`;
@@ -589,7 +591,7 @@ async function familyAction(button) {
     try {
       S = await api("/api/viewer", "POST", {off: true});
       render(true);
-      toast("Family view off. Family devices are signed out", I.check, 3600);
+      toast("Family view is off. Family devices are signed out", I.check, 3600);
       loadSessions();
       const on = shownLayer.querySelector('[data-fam="on"]');
       if (on) on.focus({preventScroll: true});
@@ -604,7 +606,7 @@ async function saveFamily(form) {
   if (problem) { authSay(...problem); return problem[0].focus(); }
   if (againMissing("fv-cur")) return;
   const changing = famForm === "change";
-  authBusy(go, "Saving…");
+  authBusy(go, "Saving");
   const answer = await authPost("/api/viewer", {password: pass.value, ...againSent("fv-cur")});
   authBusy(go);
   if (answer.status === 401) return signedOut();
@@ -672,7 +674,7 @@ async function savePassword(form) {
   if (go.disabled) return;
   const problem = cur && !cur.value ? [cur, "Type your current password."] : authNewProblem(pass, again);
   if (problem) { authSay(...problem); return problem[0].focus(); }
-  authBusy(go, "Saving…");
+  authBusy(go, "Saving");
   const answer = await authPost("/api/password", cur ? {current: cur.value, new: pass.value} : {new: pass.value});
   authBusy(go);
   if (answer.status === 401) return signedOut();

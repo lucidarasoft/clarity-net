@@ -1,0 +1,53 @@
+# ClarityNet by LucidaraSoft (https://lucidarasoft.com)
+# Author: Oshan Pitigala
+# SPDX-License-Identifier: Apache-2.0
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+type: Bug
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Settings > Alerts
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: ClarityNet version
+      description: In Settings > About and updates, or from `claritynet --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you installed it
+      options:
+        - Windows installer
+        - pipx or pip
+        - Docker
+        - Linux service
+        - Home Assistant add-on
+        - Single file (.pyz)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system
+      placeholder: Windows 11, macOS 15, Ubuntu 24.04, Raspberry Pi OS ...
+  - type: textarea
+    id: more
+    attributes:
+      label: Screenshots or log lines
+      description: Remove passwords, tokens and addresses you do not want to share.

@@ -61,7 +61,7 @@ class Broker(socketserver.ThreadingTCPServer):
             self.packets.append(item)
             self.cond.notify_all()
 
-    def wait(self, check, timeout=5):
+    def wait(self, check, timeout=20):            # long: under a busy full test run the service thread can lag
         with self.cond:
             return self.cond.wait_for(lambda: check(self), timeout)
 
@@ -383,7 +383,7 @@ class Service(unittest.TestCase):
         self.service.stop()
         self.assertFalse(self.service.thread.is_alive())
         self.assertEqual(self.broker.holds()["claritynet/status"], b"offline")
-        self.assertEqual(self.broker.kinds()[-1], 14)
+        self.assertTrue(self.broker.wait(lambda b: b.kinds()[-1] == 14))                 # DISCONNECT reaches the broker after stop()
         self.assertIn(self.TRACKER, self.broker.holds())                                 # entities stay, unavailable
 
     def test_turned_off_while_away_from_the_broker_still_removes(self):

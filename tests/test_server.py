@@ -22,6 +22,7 @@ from pathlib import Path
 from unittest import mock
 
 import support
+from claritynet import actions as actions_mod
 from claritynet import auth
 from claritynet import scanner as scanner_mod
 from claritynet import server
@@ -508,6 +509,65 @@ class RealScannerRoutes(unittest.TestCase):
         probe.assert_called_once_with("192.168.1.50")
 
 
+class ServiceRoute(unittest.TestCase):
+    """Settings > General > Server mode: POST /api/service, only from this desktop app's own page (actions faked: no
+    approval prompt, nothing installed)."""
+
+    def setUp(self):
+        self.switch = mock.Mock(spec=actions_mod.ServerSwitch)
+        self.switch.by = "terminal"
+        self.switch.state.return_value = {"state": "off"}
+        self.switch.busy.return_value = False
+        self.scanner = Scanner(store=Store(None), switch=self.switch)
+        self.dashboard, self.port, _ = serve(self.scanner)
+        self.dashboard.asked_port = 9000
+        self.client = Client(self.port)
+        self.here = {"Origin": f"http://127.0.0.1:{self.port}"}
+        self.addCleanup(self.dashboard.server_close)
+        self.addCleanup(self.dashboard.shutdown)
+
+    def post(self, body, headers=None):
+        status, _, raw = self.client.call("POST", "/api/service", body, headers=headers)
+        return status, json.loads(raw)
+
+    def test_the_page_turns_it_on_with_nothing_from_the_body(self):
+        self.assertEqual(self.post({"on": True, "port": 1, "user": "evil", "cmd": "calc"}, self.here), (202, {"port": 9000}))
+        self.switch.start.assert_called_once_with(True)                  # the port, folder and account come from the program
+        state = json.loads(self.client.call("GET", "/api/state")[2])
+        self.assertEqual(state["boot"], {"state": "off"})
+
+    def test_refusals(self):
+        self.assertEqual(self.post({"on": True}), (403, {"error": "Not allowed"}))     # no Origin: curl or another program
+        self.assertEqual(self.post({"on": True}, {"Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.post({"on": "yes"}, self.here), (400, {"error": "Server mode is changing already."}))
+        self.switch.start.side_effect = ValueError                       # one at a time
+        self.assertEqual(self.post({"on": True}, self.here)[0], 400)
+        self.switch.start.side_effect = ScanError("Not in the demo.")
+        self.assertEqual(self.post({"on": True}, self.here), (500, {"error": "Not in the demo."}))
+        self.scanner.server = True                                      # a server: never turned on, and off only
+        self.switch.start.reset_mock(side_effect=True)                  # where the Windows task started it
+        self.assertEqual(self.post({"on": True}, self.here)[0], 400)
+        self.switch.turn_off_here.side_effect = ScanError("Run the command shown on this page.")
+        self.assertEqual(self.post({"on": False}, self.here), (500, {"error": "Run the command shown on this page."}))
+        self.switch.start.assert_not_called()
+        self.assertIn("/api/service", server.NO_TOKEN)                   # an access token can never do it
+        self.assertIn("boot", server.VIEWER_HIDDEN)
+        self.assertIn("boot", server.LIVE_ONLY)                          # a saved report leaves it out
+
+    def test_the_quit_from_the_new_server_removes_the_sign_in_start(self):
+        """Windows: the icon of the new server takes its place, and shows now (when Settings > General says so)."""
+        for busy, tray, calls in ((False, True, 0), (True, True, 1), (True, False, 1)):
+            self.switch.busy.return_value = busy
+            self.scanner.store.settings["tray"] = tray
+            with mock.patch.object(server, "sign_in_start_off") as off, mock.patch.object(self.dashboard, "shutdown"), \
+                    mock.patch.object(server, "SYSTEM", "Windows"), mock.patch.object(server, "set_tray") as set_tray, \
+                    mock.patch.object(server, "start_tray") as start_tray, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.client.post("/api/quit")[0], 200)
+            self.assertEqual((off.call_count, set_tray.call_count, start_tray.call_count), (calls, calls, calls if tray else 0))
+            if calls:
+                set_tray.assert_called_once_with(tray)
+
+
 class ServerMode(unittest.TestCase):
     """--server: actions for this computer's own screen are refused, a page can't quit, the command line can."""
 
@@ -536,6 +596,29 @@ class ServerMode(unittest.TestCase):
             self.assertEqual(self.client.post("/api/settings", {"every": 900, "notify": True})[0], 200)
         notify.assert_not_called()
         self.assertEqual(self.scanner.store.settings["every"], 900)
+
+    def test_the_task_server_turns_off_and_stops_from_its_page(self):
+        """The Windows task's server: Turn off (server mode) and Stop ClarityNet on its page, for the owner. Its icon
+        (--tray) asks for counts with the key only, and its option changes the sign-in entry."""
+        switch = self.scanner.switch = mock.Mock(spec=actions_mod.ServerSwitch)
+        switch.by, switch.state.return_value = "task", {"state": "server", "by": "task"}
+        self.scanner.counts = (5, 4, 1)
+        with mock.patch.object(self.dashboard, "shutdown") as shutdown, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.client.post("/api/service", {"on": False}), (200, {"off": True}))
+            switch.turn_off_here.assert_called_once_with()
+            self.assertEqual(self.client.post("/api/quit")[0], 200)              # Stop ClarityNet, after a confirm
+            for _ in range(20):
+                if shutdown.call_count == 2:
+                    break
+                time.sleep(0.1)
+            self.assertEqual(shutdown.call_count, 2)
+        self.assertEqual(self.client.post("/api/tray"), (403, {"error": "Not allowed"}))
+        status, _, raw = self.client.call("POST", "/api/tray", {}, headers={"X-ClarityNet-Key": "local-key"})
+        self.assertEqual((status, json.loads(raw)), (200, {"counts": [5, 4, 1], "started": self.scanner.started, "tray": True}))
+        self.assertEqual(self.client.post("/api/settings", {"tray": False})[0], 200)
+        switch.tray.assert_called_once_with(False)
+        switch.by = "terminal"                                                   # started by hand: Ctrl+C there
+        self.assertEqual(self.client.post("/api/quit"), (403, {"error": "Not on a server."}))
 
     def test_the_page_cannot_quit_the_command_line_can(self):
         self.assertEqual(self.client.post("/api/quit"), (403, {"error": "Not on a server."}))
@@ -607,7 +690,7 @@ class Channels(unittest.TestCase):
 
     def test_problems_name_the_field(self):
         self.assertEqual(self.client.post("/api/channels", {"action": "add", "kind": "ntfy", "topic": "no spaces"}),
-                         (400, {"error": "Type a topic: letters, numbers, - and _ only, at most 64.", "field": "topic"}))
+                         (400, {"error": "Type a topic. Use only letters, numbers, - and _, at most 64 characters.", "field": "topic"}))
         self.assertEqual(self.client.post("/api/channels", {"action": "fly"}), (400, {"error": "That alert channel could not be read."}))
         self.assertEqual(self.client.post("/api/channels", {"action": "test", "kind": "ntfy", "server": self.fake.url, "topic": "t"}),
                          (200, {"ok": True, "text": "Sent"}))                # a test before saving: what the form holds
@@ -697,6 +780,14 @@ class Page(unittest.TestCase):
         self.assertNotIn("googleapis", page)
         for name in server.JS_FILES + server.CSS_FILES:
             self.assertIn("SPDX-License-Identifier: Apache-2.0", server.read_web(name), name)
+
+    def test_windows_approval_is_never_promised_and_its_icon_shows_only_on_windows(self):
+        # An administrator account with Windows' default settings may get no prompt: the page says "may ask".
+        page = server.page_for()
+        self.assertNotRegex(page, r"(?<!If )Windows asks for( administrator)? approval")
+        self.assertIn("Windows may ask for approval.", page)
+        tip = re.search(r"servermode: \(\) => \[.*?\]\)?,\n", page, re.S).group(0)
+        self.assertIn('S.platform === "Windows" ? ["- A small icon in the notification area', tip)
 
     def test_every_detail_width_has_a_grid_rule(self):
         # A saved report has no settings card, so Identity and Activity use c6.

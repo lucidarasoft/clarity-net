@@ -3,24 +3,58 @@
    The sign-in card, on its own page (auth.js) and in place of the dashboard when a session ends (core.js signedOut).
    Loaded first in both, so it uses no dashboard helper; its names start with "auth" or "SIGN". */
 const SIGN_TIPS = {
-  keepsigned: "Stays signed in on this device for 30 days after your last visit. Untick it on a shared computer: you are then signed out after 12 hours.",
+  keepsigned: "Stays signed in on this device for 30 days after your last visit. Untick it on a shared computer. Then you are signed out after 12 hours.",
   throttle: "ClarityNet waits a little after many wrong passwords, so nobody can guess yours. If you forgot it, see Forgot password.",
   throttlecode: "ClarityNet waits a little after many wrong codes, so nobody can guess the code. The code is in the server's log.",
   throttletwo: "ClarityNet waits a little after many wrong codes, so nobody can guess them.",
-  otp: "The 6-digit code your authenticator app shows for ClarityNet. It changes every 30 seconds. Always wrong? Check the time on the server and on your phone.",
-  recoverycode: "One of the 10 codes you saved when you turned on two-step verification. Each works once. Lost them too? Run claritynet --set-password --reset-two-step on the server.",
+  otp: "The 6-digit code your authenticator app shows for ClarityNet. It changes every 30 seconds. If it is always wrong, check the time on the server and on your phone.",
+  recoverycode: "One of the 10 codes you saved when you turned on two-step verification. Each one works once. If you lost them too, run claritynet --set-password --reset-two-step on the server.",
   passphrase: "Four random words are easy to remember and hard to guess. Write them down or keep them in a password manager.",
-  unencrypted: "Fine on your home Wi-Fi. For more safety, use HTTPS or Tailscale. See the server guide.",
+  unencrypted: "This is fine on your home Wi-Fi. For more safety, use HTTPS or a VPN like Tailscale. See the server guide.",
 };
 /* The path before every address the page asks for: Home Assistant's panel puts its own in front (server.page_for). */
 const BASE = /*BASE*/"";
 const AUTH_SHORT = 15, AUTH_LONG = 128;                       // the password rules' lengths (auth.py)
 const authChars = text => [...text.normalize("NFKC")].length;  // each character once, as the server counts
 /* How to set a new password on the server itself, for "Forgot password?". */
-const AUTH_FORGOT = "Run this on the server: <code>claritynet --set-password</code><br>Docker: <code>docker exec -it claritynet claritynet --set-password</code>"
-  + "<br>Linux service: <code>sudo claritynet --set-password</code><br>Every device is then signed out.";
+const AUTH_FORGOT = "Run this on the server: <code>claritynet --set-password</code><br>In Docker: <code>docker exec -it claritynet claritynet --set-password</code>"
+  + "<br>For the Linux service: <code>sudo claritynet --set-password</code><br>Every device is then signed out.";
 const AUTH_STAR = `<svg class="star" viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0,-11 L2.6,-2.6 L11,0 L2.6,2.6 L0,11 L-2.6,2.6 L-11,0 L-2.6,-2.6 Z"/><circle r="2"/></svg>`;
 const authInfo = key => `<button class="info" type="button" data-tip="${key}" aria-label="More information" aria-expanded="false">i</button>`;
+
+/* ---------- the "i" tips, on both pages ----------
+   A tip is a string (\n starts a new line), or a list for a long one: a lead sentence (in bold), then plain lines as
+   paragraphs and "- " lines as a list; at most 6 items, more belongs in the docs. `code` in backticks shows as code.
+   All text is escaped. */
+const authEsc = text => String(text).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const tipInline = text => authEsc(text).replace(/`([^`]+)`/g, "<code>$1</code>");
+function tipHTML(value) {
+  if (!Array.isArray(value)) return tipInline(value || "").split("\n").join("<br>");
+  let html = `<p class="tip-lead">${tipInline(value[0])}</p>`, list = "";
+  for (const line of value.slice(1)) {
+    if (line.startsWith("- ")) { list += `<li>${tipInline(line.slice(2))}</li>`; continue; }
+    if (list) { html += `<ul>${list}</ul>`; list = ""; }
+    html += `<p>${tipInline(line)}</p>`;
+  }
+  return html + (list ? `<ul>${list}</ul>` : "");
+}
+/* Put the tip by its pill, on phones too (a popover, like other apps): above it, or below when there is more room
+   there; always inside the screen, and a tip longer than the room scrolls on its own. While it shows, the pill is
+   described by it (a toggletip: #pop is role=status). */
+function tipPlace(pop, button) {
+  const r = button.getBoundingClientRect(), gap = 10, edge = 8;
+  const room = {up: r.top - gap - edge, down: innerHeight - r.bottom - gap - edge};
+  pop.style.maxHeight = "";
+  pop.scrollTop = 0;
+  button.setAttribute("aria-describedby", "pop");
+  const w = pop.offsetWidth, full = pop.offsetHeight;
+  const side = full <= room.up || full > room.down && room.up > room.down ? "up" : "down";
+  const h = Math.min(full, room[side]);
+  pop.style.maxHeight = h < full ? h + "px" : "";
+  pop.classList.toggle("scroll", h < full);                   // too long for the room: it scrolls on its own
+  pop.style.left = Math.max(edge, Math.min(innerWidth - w - edge, r.left + r.width / 2 - w / 2)) + "px";
+  pop.style.top = (side === "up" ? r.top - gap - h : r.bottom + gap) + "px";
+}
 /* "Not encrypted", a quiet line for plain HTTP from another device. The auth page has it from the server (AUTH.plain);
    the sign-in card inside the dashboard sees it in the address (authPlainHere). */
 const AUTH_OPEN_LOCK = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8.5 11V7.5a3.5 3.5 0 0 1 6.8-1.2"/></svg>`;
@@ -105,7 +139,7 @@ async function authPost(path, data) {
     const wait = res.status === 429 ? Number(res.headers.get("Retry-After")) || Number(body.wait) || 0 : 0;
     return res.ok ? {ok: true, body} : {error: body.error || "That didn't work. Try again.", field: body.field || "", status: res.status, wait};
   } catch (err) {
-    return {error: "ClarityNet doesn't answer. Check that it still runs, then try again.", field: ""};
+    return {error: "ClarityNet doesn't answer. Check that it is still running, then try again.", field: ""};
   }
 }
 
@@ -203,7 +237,7 @@ function wireSignin(form, done) {
     if (pending) return sendCode(go);
     const pass = form.querySelector("#a-pass");
     if (!pass.value) { authSay(pass, "Type your password."); return pass.focus(); }
-    authBusy(go, "Signing in…");
+    authBusy(go, "Signing in");
     const answer = await authPost("/api/login", {password: pass.value, keep: form.querySelector("#a-keep").checked});
     if (answer.ok && answer.body.need === "code") {
       pending = answer.body.pending;
@@ -220,7 +254,7 @@ function wireSignin(form, done) {
     const field = form.querySelector("#a-code"), typed = field.value.trim();
     if (!recovery && !/^\d{6}$/.test(typed.replace(/\s/g, ""))) { authSay(field, "Type the 6 digits your app shows."); return field.focus(); }
     if (recovery && typed.replace(/[\s-]/g, "").length !== 10) { authSay(field, "Type the 10 letters and numbers of a recovery code."); return field.focus(); }
-    authBusy(go, "Checking…");
+    authBusy(go, "Checking");
     const answer = await authPost("/api/login/code", recovery ? {pending, recovery: typed} : {pending, code: typed});
     if (answer.ok) return done();
     authBusy(go);

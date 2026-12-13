@@ -244,7 +244,7 @@ class Link:
 # ---- the service ----
 
 class Mqtt:
-    """Settings > Connected apps > Home Assistant (MQTT), server mode. The broker settings live in the store
+    """Settings > Integrations > Home Assistant (MQTT), server mode. The broker settings live in the store
     (settings["mqtt"], fields of store.MQTT), the password in secrets.json (alerts.Secrets, under the name "mqtt"). One
     thread keeps the connection: pings, reconnects with growing waits, and after each connect it sends again everything
     the broker should hold. Scans and the page never wait for it: sync() only notes the new facts. A device no longer
@@ -289,7 +289,7 @@ class Mqtt:
         with self.lock:
             self.generation += 1
         if config["on"]:
-            self.say("connecting", "Connecting…")      # new settings: the last problem may be gone
+            self.say("connecting", "Connecting")      # new settings: the last problem may be gone
         self.wake.set()
         return None
 
@@ -389,7 +389,7 @@ class Mqtt:
             with self.lock:
                 retry = self.status["state"] == "error"
             if not retry:                         # while it fails, the page keeps showing why
-                self.say("connecting", "Connecting…")
+                self.say("connecting", "Connecting")
             try:
                 link = Link(config, self.password(), self.client, will=(STATUS, b"offline"))
             except MqttError as problem:

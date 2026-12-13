@@ -45,7 +45,7 @@ function draw(state) {
 
 function showWaiting() {
   $("first").hidden = !!SNAPSHOT;
-  setHTML($("first"), `<b>Looking around your network</b>${S && S.phase ? `<small>${esc(S.phase)}</small>` : ""}`);
+  setHTML($("first"), `<b>Scanning your network</b>${S && S.phase ? `<small>${esc(S.phase)}</small>` : ""}`);
   if (!rows.children.length) {
     rows.innerHTML = [46, 62, 38, 54, 44].map((width, i) => `<li class="row wait" style="--i:${i}"><div class="cols main">
       <span class="ico"></span>

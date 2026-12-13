@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tools" / "installer"))
 
 import build_pyz  # noqa: E402  (needs the paths above)
+import launch  # noqa: E402
 import make_installer  # noqa: E402
 import sign_update  # noqa: E402
 import version  # noqa: E402
@@ -159,6 +160,50 @@ class WindowsInstaller(unittest.TestCase):
         self.assertIn('DestName: "NOTICE.txt"', script)
         icon = (ROOT / "src" / "claritynet" / "web" / "claritynet.ico").read_bytes()
         self.assertEqual(icon[:4], b"\x00\x00\x01\x00")                         # a Windows icon file
+
+    def test_the_claritynet_command(self):
+        """bin\\claritynet.cmd on the PATH: it waits for ClarityNet.exe (output before the next prompt, its exit code,
+        keys to it) and calls it straight, so a pipe or a file gets its output (start /wait drops them); the server step runs as the person who started the installer, not as the administrator who approved."""
+        script = (ROOT / "tools" / "installer" / "claritynet.iss").read_text(encoding="utf-8")
+        self.assertIn('Source: "claritynet.cmd"; DestDir: "{app}\\bin"', script)
+        self.assertIn("ChangesEnvironment=yes", script)
+        self.assertIn("AddToPath();", script)
+        self.assertIn("RemoveFromPath();", script)
+        self.assertIn("ExecAsOriginalUser(ExpandConstant('{app}\\ClarityNet.exe'), '--service on'", script)
+        self.assertNotIn("ShellExec('runas', ExpandConstant('{app}\\ClarityNet.exe')", script)
+        cmd = (ROOT / "tools" / "installer" / "claritynet.cmd").read_bytes().decode("utf-8")
+        self.assertIn('\r\n@"%~dp0..\\ClarityNet.exe" %*\r\n@exit /b %errorlevel%\r\n', cmd)
+        self.assertNotIn("start", cmd.split("\r\n")[-3])
+
+    @mock.patch.object(launch, "redirected", return_value=None)          # no pipe or file (msvcrt is Windows only)
+    def test_the_app_writes_to_the_terminal_that_started_it(self, _):
+        import ctypes
+        windll = mock.Mock()
+        windll.kernel32.AttachConsole.return_value = 0                     # Start menu, installer, task, tray: silent
+        with mock.patch.object(ctypes, "windll", windll, create=True), mock.patch("builtins.open") as opened:
+            launch.use_console()
+        opened.assert_not_called()
+        windll.kernel32.AttachConsole.return_value = 1
+        with mock.patch.object(ctypes, "windll", windll, create=True), mock.patch("builtins.open") as opened, \
+                mock.patch.object(sys, "stdout"), mock.patch.object(sys, "stderr"), mock.patch.object(sys, "stdin"):
+            launch.use_console()
+            self.assertIs(sys.stdin, opened.return_value)
+        windll.kernel32.AttachConsole.assert_called_with(-1)              # ATTACH_PARENT_PROCESS
+        self.assertEqual([c.args[:2] for c in opened.call_args_list], [("CONIN$", "r"), ("CONOUT$", "w"), ("CONOUT$", "w")])
+
+    @unittest.skipUnless(sys.platform == "win32" and Path(sys.executable).with_name("pythonw.exe").is_file(), "Windows")
+    def test_output_reaches_a_pipe_or_a_file(self):
+        """`claritynet --version | more` or `> out.txt`: a program with no console of its own (pythonw.exe here, like
+        ClarityNet.exe) writes to the pipe or the file, not only to a terminal."""
+        code = (f"import sys; sys.path.insert(0, {str(ROOT / 'tools' / 'installer')!r}); import launch; "
+                "launch.use_console(); print('ClarityNet 1.1'); print('to stderr', file=sys.stderr)")
+        cmd = [str(Path(sys.executable).with_name("pythonw.exe")), "-I", "-c", code]
+        piped = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        self.assertEqual((piped.stdout.strip(), piped.stderr.strip()), (b"ClarityNet 1.1", b"to stderr"))
+        name = support.SANDBOX / f"{self.id()}.txt"
+        with open(name, "wb") as file:
+            subprocess.run(cmd, stdout=file, stderr=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(name.read_bytes().strip(), b"ClarityNet 1.1")
 
 
 class OneFileBuild(unittest.TestCase):
@@ -360,8 +405,8 @@ class HomeAssistantAddon(unittest.TestCase):
         self.assertIn('version: "0.0.0"', self.CONFIG)                               # the job's sed finds this line
 
 
-DOC_FILES = [ROOT / "README.md", ROOT / "SECURITY.md", ROOT / "CONTRIBUTING.md", ROOT / "ha-addon" / "claritynet" / "DOCS.md",
-             *sorted((ROOT / "docs").glob("*.md"))]
+DOC_FILES = [ROOT / "README.md", ROOT / "SECURITY.md", ROOT / "CONTRIBUTING.md", ROOT / "CODE_OF_CONDUCT.md",
+             ROOT / "ha-addon" / "claritynet" / "DOCS.md", *sorted((ROOT / "docs").glob("*.md"))]
 LINK = re.compile(r'\]\(([^)\s]+)\)|(?:href|src)="([^"]+)"')
 OWN = re.compile(r"https://(?:github\.com/lucidarasoft/clarity-net/blob/main/|raw\.githubusercontent\.com/lucidarasoft/clarity-net/main/)(.+)")
 FENCE = re.compile(r"```.*?```", re.S)

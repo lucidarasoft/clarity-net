@@ -6,11 +6,15 @@ boot (Linux service, Windows scheduled task, macOS LaunchDaemon) with every syst
 
 import plistlib
 import re
+import shlex
 import stat
 import subprocess
+import sys
+import threading
+import time
 import unittest
 import xml.etree.ElementTree as ET
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from unittest import mock
 
 import support
@@ -131,7 +135,7 @@ class SignInStart(unittest.TestCase):
                 with mock.patch.object(actions, "as_admin", return_value=True):
                     said = actions.set_startup(True)
                 service.assert_called_once_with(False)
-                self.assertTrue(said.startswith("Removed the server at boot (it is one or the other). Added "), said)
+                self.assertTrue(said.startswith("Turned off server mode (ClarityNet uses server mode or the start at sign-in, not both). Added "), said)
                 actions.set_startup(False)
 
     def test_turning_off_twice_is_fine(self):
@@ -312,7 +316,7 @@ class LinuxService(unittest.TestCase):
         self.assertFalse(any(self.unit.with_name(name).exists() for name in actions.UPDATE_UNITS))
         self.assertEqual(self.calls, [["systemctl", "disable", "--now", "claritynet", "claritynet-update.path", "claritynet-update.timer"],
                                       ["systemctl", "daemon-reload"]])
-        self.assertIn("Your data stays in /var/lib/claritynet.", lines)
+        self.assertIn("Your data is kept in /var/lib/claritynet.", lines)
         self.root = False
         with self.assertRaisesRegex(ScanError, "sudo"):
             actions.set_service(False)
@@ -362,10 +366,12 @@ class WindowsTask(unittest.TestCase):
     PROGRAM = ["C:\\Users\\Ann Lee\\AppData\\Local\\Programs\\ClarityNet\\ClarityNet.exe"]
 
     def setUp(self):
-        self.calls, self.xml, self.admin, self.task = [], "", True, False
+        self.calls, self.xml, self.admin, self.task, self.rule = [], "", True, False, True
 
         def fake_run(cmd, timeout=6, env=None):
             self.calls.append(cmd[:3])
+            if cmd[0] == "netsh":
+                return (0 if self.rule or cmd[3] == "add" else 1), ""
             if cmd[1] == "/create":
                 self.xml = Path(cmd[cmd.index("/xml") + 1]).read_text(encoding="utf-16")
                 self.task = True
@@ -391,9 +397,10 @@ class WindowsTask(unittest.TestCase):
     def test_on_makes_the_task_starts_it_and_turns_sign_in_start_off(self):
         with mock.patch.object(actions, "launch_command", return_value=LAUNCH), mock.patch.object(actions, "boot_server", return_value=False):
             actions.set_startup(True)
+        stop = mock.Mock(side_effect=lambda: self.calls.append(["stop", "stop"]))
         with mock.patch.object(actions, "program", return_value=("frozen", Path(self.PROGRAM[0]))):
-            lines = actions.set_service(True, 9000)
-        self.assertEqual([c[1] for c in self.calls], ["/end", "/create", "/run"])
+            lines = actions.set_service(True, 9000, stop=stop)
+        self.assertEqual([c[1] for c in self.calls], ["/end", "/create", "advfirewall", "stop", "/run"])   # the old copy stops last
         find = self.parts()
         self.assertEqual((find("t:Principals/t:Principal/t:UserId"), find("t:Principals/t:Principal/t:LogonType"),
                           find("t:Principals/t:Principal/t:RunLevel")), ("FAMILY-PC\\Ann Lee", "S4U", "LeastPrivilege"))
@@ -405,47 +412,78 @@ class WindowsTask(unittest.TestCase):
                          subprocess.list2cmdline(["--server", "--data", str(support.SANDBOX / "data"), "--port", "9000"]))
         self.assertNotIn("Password", self.xml)
         self.assertFalse(actions.startup_enabled())
-        self.assertEqual(lines[0], "Turned off the start at sign-in: the server at boot replaces it.")
+        self.assertEqual(lines[0], "Turned off the start at sign-in, because server mode replaces it.")
         self.assertIn("It runs as FAMILY-PC\\Ann Lee (no password stored), with your data in " + str(support.SANDBOX / "data") + ".", lines)
         self.assertIn("Dashboard: http://192.168.1.20:9000", lines)
-        self.assertIn("First time? Set the password at http://127.0.0.1:9000 on this computer (no setup code needed here).", lines)
+        self.assertIn("The first time, open http://127.0.0.1:9000 on this computer and create a password. "
+                      "No setup code is needed there.", lines)
         self.assertFalse(any("Firewall" in line for line in lines))           # the installer's rule covers ClarityNet.exe
         status, running = actions.service_status()
-        self.assertEqual((status, running), (["ClarityNet server at boot: running", "Port: 9000", "Dashboard: http://192.168.1.20:9000"], True))
+        self.assertEqual((status, running), (["ClarityNet server mode: running", "Port: 9000", "Dashboard: http://192.168.1.20:9000"], True))
 
     def test_python_copies_hear_about_the_firewall(self):
         lines = actions.set_service(True)
         self.assertIn(f"Windows Firewall may block phones: allow {self.PROGRAM[0]} on private networks.", lines)
 
     def test_status_off_and_stopped(self):
-        self.assertEqual(actions.service_status(), (["ClarityNet doesn't run at boot. Add it with: claritynet --service on "
-                                                     "(in a terminal opened as administrator)"], False))
+        self.assertEqual(actions.service_status(), (["Server mode is not on. Add it with: claritynet --service on "
+                                                     "(Windows may ask for approval)"], False))
         actions.set_service(True)
         with mock.patch.object(actions, "knock", return_value=(None, None)):
             lines, running = actions.service_status()
         self.assertFalse(running)
-        self.assertEqual(lines[:2], ["ClarityNet server at boot: not running", "Port: 8765"])
-        self.assertIn("schtasks /run /tn ClarityNet", lines[-1])
+        self.assertEqual(lines[:2], ["ClarityNet server mode: not running", "Port: 8765"])
+        self.assertIn("run claritynet --service on again", lines[-1])
 
     def test_off_removes_it_and_keeps_the_data(self):
-        self.assertEqual(actions.set_service(False), ["ClarityNet doesn't run at boot."])
+        self.assertEqual(actions.set_service(False), ["Server mode is not on."])
         actions.set_service(True)
         self.calls.clear()
-        self.assertEqual(actions.set_service(False)[0], "Removed the ClarityNet server at boot.")
+        stop = mock.Mock()
+        self.assertEqual(actions.set_service(False, stop=stop)[:2], ["Server mode is off.",
+                                                                     f"Your data is kept in {support.SANDBOX / 'data'}."])
         self.assertEqual([c[1] for c in self.calls], ["/query", "/end", "/delete"])
+        stop.assert_called_once_with()                                      # a server that runs saves its data first
         self.assertFalse(self.task)
 
     def test_without_administrator_nothing_changes(self):
         self.admin = False
         for on in (True, False):
-            with self.assertRaisesRegex(ScanError, "terminal opened as administrator"):
+            with self.assertRaisesRegex(ScanError, "administrator rights"):
                 actions.set_service(on)
         self.assertEqual(self.calls, [])
         self.assertEqual(actions.service_status()[1], False)                  # status needs no rights
 
-    def test_a_refused_step_says_so(self):
-        with mock.patch.object(actions, "run", return_value=(1, "")), self.assertRaisesRegex(ScanError, "Windows refused schtasks /create"):
-            actions.set_service(True)
+    def test_a_refused_task_stops_nothing(self):
+        """A refused /create (exit code 2): the copy that runs goes on, and nothing is started."""
+        stop = mock.Mock()
+        with mock.patch.object(actions, "run", return_value=(1, "")), self.assertRaises(actions.ServiceFailed) as refused:
+            actions.set_service(True, stop=stop)
+        self.assertEqual((refused.exception.code, str(refused.exception)), (2, actions.SERVICE_EXIT[2]))
+        stop.assert_not_called()
+
+    def test_another_account_approved_it(self):
+        """--service-user: the task runs as the person who asked, with their data; their sign-in start is left to them
+        (this process has the administrator's folders)."""
+        with mock.patch.object(actions, "launch_command", return_value=LAUNCH), mock.patch.object(actions, "boot_server", return_value=False):
+            actions.set_startup(True)
+        lines = actions.set_service(True, 9000, user="FAMILY-PC\\Bo")
+        self.assertEqual(self.parts()("t:Principals/t:Principal/t:UserId"), "FAMILY-PC\\Bo")
+        self.assertTrue(actions.startup_enabled())
+        self.assertEqual(lines[0], "ClarityNet runs in server mode now. It starts each time the computer starts, before anyone signs in.")
+        with self.assertRaises(actions.ServiceFailed) as bad:
+            actions.set_service(True, user="FAMILY-PC\\Bo\r\nX")
+        self.assertEqual(bad.exception.code, 3)
+
+    def test_the_firewall_rule_is_added_when_missing(self):
+        self.rule = False
+        ran = mock.Mock(wraps=actions.run)                                  # the fake from setUp
+        with mock.patch.object(actions, "program", return_value=("frozen", Path(self.PROGRAM[0]))), mock.patch.object(actions, "run", ran):
+            lines = actions.set_service(True)
+        added = [c.args[0] for c in ran.call_args_list if c.args[0][:4] == ["netsh", "advfirewall", "firewall", "add"]]
+        self.assertEqual(added, [["netsh", "advfirewall", "firewall", "add", "rule", "name=ClarityNet", "dir=in", "action=allow",
+                                  f"program={self.PROGRAM[0]}", "enable=yes", "profile=private"]])
+        self.assertIn("Windows Firewall: ClarityNet is allowed on private networks now.", lines)
 
 
 class MacDaemon(unittest.TestCase):
@@ -481,14 +519,14 @@ class MacDaemon(unittest.TestCase):
         self.assertEqual(self.calls, [["launchctl", "bootout", "system/com.lucidarasoft.claritynet.server"],
                                       ["launchctl", "bootstrap", "system", str(self.daemon)]])
         self.assertFalse(agent.exists())
-        self.assertEqual(lines[0], "Turned off the start at sign-in: the server at boot replaces it.")
+        self.assertEqual(lines[0], "Turned off the start at sign-in, because server mode replaces it.")
         self.assertIn(f"It runs as ann, with your data in {data}.", lines)
-        self.assertEqual(actions.service_status(), (["ClarityNet server at boot: running", "Port: 9000", "Dashboard: http://192.168.1.20:9000"], True))
+        self.assertEqual(actions.service_status(), (["ClarityNet server mode: running", "Port: 9000", "Dashboard: http://192.168.1.20:9000"], True))
 
     def test_off_and_refusals(self):
-        self.assertEqual(actions.set_service(False), ["ClarityNet doesn't run at boot."])
+        self.assertEqual(actions.set_service(False), ["Server mode is not on."])
         actions.set_service(True)
-        self.assertEqual(actions.set_service(False)[0], "Removed the ClarityNet server at boot.")
+        self.assertEqual(actions.set_service(False)[0], "Server mode is off.")
         self.assertFalse(self.daemon.exists())
         self.assertEqual(actions.service_status()[1], False)
         self.answer = (5, "")
@@ -502,6 +540,186 @@ class MacDaemon(unittest.TestCase):
         with self.assertRaisesRegex(ScanError, "Run this with sudo."):
             actions.set_service(True)
         self.assertEqual(self.calls, [])
+
+
+class Elevate(unittest.TestCase):
+    """Settings > General > Server mode on Windows: --service runs again with administrator rights, after the Windows
+    approval prompt (ShellExecuteExW "runas", faked: no prompt, nothing installed)."""
+    CMD = ["C:\\Program Files\\ClarityNet\\ClarityNet.exe", "--service", "on", "--port", "8765",
+           "--data", "C:\\Users\\Ann Lee\\AppData\\Local\\claritynet", "--service-user", "FAMILY-PC\\Ann Lee"]
+
+    def test_control_characters_never_reach_windows(self):
+        with mock.patch.object(actions, "run_as_admin") as ran:
+            self.assertEqual(actions.elevate([*self.CMD[:-1], "Ann\r\nLee"], time.monotonic() + 5), 3)
+        ran.assert_not_called()
+
+    def test_no_answer_by_the_deadline(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with mock.patch.object(actions, "run_as_admin", side_effect=lambda *args: release.wait(5)):
+            self.assertIsNone(actions.elevate(self.CMD, time.monotonic() + 0.2))
+
+    @unittest.skipUnless(sys.platform == "win32", "ShellExecuteExW is Windows only")
+    def test_the_command_goes_to_windows_as_it_is_with_no_shell(self):
+        import ctypes
+        seen, approved = {}, mock.Mock()
+
+        def execute(ref):
+            info = ref._obj
+            seen.update(verb=info.lpVerb, file=info.lpFile, parameters=info.lpParameters, show=info.nShow, mask=info.fMask)
+            info.hProcess = 4321
+            return True
+
+        def exit_code(handle, ref):
+            ref._obj.value = 2
+            return True
+        shell32, kernel32 = mock.Mock(ShellExecuteExW=execute), mock.Mock(GetExitCodeProcess=exit_code)
+        kernel32.WaitForSingleObject.return_value = 0
+        with mock.patch.object(ctypes, "WinDLL", side_effect=lambda name, use_last_error: shell32 if name == "shell32" else kernel32):
+            self.assertEqual(actions.run_as_admin(self.CMD, time.monotonic() + 5, approved), 2)
+        self.assertEqual(seen, {"verb": "runas", "file": self.CMD[0], "parameters": subprocess.list2cmdline(self.CMD[1:]),
+                                "show": 0, "mask": actions.SEE_MASK})
+        self.assertEqual(subprocess.list2cmdline(self.CMD[1:]).count('"'), 4)    # the folder and the name with a space: quoted
+        approved.assert_called_once_with()
+        kernel32.CloseHandle.assert_called_once_with(4321)
+        shell32.ShellExecuteExW = mock.Mock(return_value=False)
+        with mock.patch.object(ctypes, "WinDLL", side_effect=lambda name, use_last_error: shell32 if name == "shell32" else kernel32), \
+                mock.patch.object(ctypes, "get_last_error", return_value=1223):
+            self.assertEqual(actions.run_as_admin(self.CMD, time.monotonic() + 5, approved), actions.CANCELLED)
+
+
+class Switch(unittest.TestCase):
+    """S.boot (actions.ServerSwitch): what Settings > General > Server mode shows, and the page's Turn on / Turn off."""
+
+    def setUp(self):
+        self.set_up, self.code, self.cmds = False, 0, []
+
+        def fake_elevate(cmd, deadline, approved=None):
+            self.cmds.append(cmd)
+            if self.code not in (actions.CANCELLED, None) and approved:
+                approved()
+            return self.code
+        for patcher in (mock.patch.object(actions, "SYSTEM", "Windows"), mock.patch.object(actions, "boot_server", lambda: self.set_up),
+                        mock.patch.object(actions, "elevate", fake_elevate), mock.patch.object(actions.threading, "Thread", FakeThread),
+                        mock.patch.object(actions, "service_installed", return_value=False),
+                        mock.patch.dict(actions.os.environ, {"USERNAME": "Ann Lee", "USERDOMAIN": "FAMILY-PC"}),
+                        mock.patch.object(actions, "start_command", lambda args: ["C:\\ClarityNet\\ClarityNet.exe", *args])):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_windows_turns_it_on_for_this_person(self):
+        switch = actions.ServerSwitch(9000)
+        self.assertEqual(switch.state(), {"state": "off", "set": False, "turning": "on", "why": "", "error": "", "can": "click",
+                                          "port": 9000, "command": [], "backup": False})
+        self.assertFalse(switch.busy())
+        switch.start(True)
+        self.assertEqual(self.cmds, [["C:\\ClarityNet\\ClarityNet.exe", "--service", "on", "--port", "9000",
+                                      "--data", str(support.SANDBOX / "data"), "--service-user", "FAMILY-PC\\Ann Lee"]])
+        self.assertEqual(switch.state()["state"], "on")
+        self.assertTrue(switch.busy())                                     # the quit that comes now is the new server's
+
+    def test_each_answer_shows_its_state(self):
+        switch = actions.ServerSwitch(8765)
+        for code, why, error in ((actions.CANCELLED, "refused", ""), (None, "timeout", ""), (2, "code", actions.SERVICE_EXIT[2]),
+                                 (3, "code", actions.SERVICE_EXIT[3]), (4, "code", actions.SERVICE_EXIT[4]), (77, "code", actions.SERVICE_EXIT[1])):
+            self.code = code
+            with mock.patch.object(actions, "say") as said:
+                switch.start(True)
+            state = switch.state()
+            self.assertEqual((state["state"], state["why"], state["error"]), ("failed", why, error), code)
+            self.assertFalse(switch.busy())
+            self.assertEqual(said.call_count, 1 if why == "code" else 0)  # the reason goes to the log too
+        self.set_up, self.code = True, 0
+        switch.look()
+        switch.start(False)
+        self.assertEqual(self.cmds[-1][1:3], ["--service", "off"])
+        self.assertEqual((switch.state()["state"], switch.busy()), ("set", False))   # the fake left it set up
+
+    def test_one_at_a_time_and_not_in_the_demo(self):
+        switch = actions.ServerSwitch(8765)
+        switch.doing = "wait"
+        with self.assertRaises(ValueError):
+            switch.start(True)
+        with self.assertRaisesRegex(ScanError, "Not in the demo."):
+            actions.ServerSwitch(8765, demo=True).start(True)
+        self.assertEqual(self.cmds, [])
+
+    def test_macos_and_linux_show_the_command(self):
+        with mock.patch.object(actions, "SYSTEM", "Darwin"), mock.patch.object(actions, "shown_command", lambda args: "sudo claritynet " + " ".join(args)):
+            state = actions.ServerSwitch(9000).state()
+            self.assertEqual((state["can"], state["command"]), ("command", ["sudo claritynet --service on --port 9000"]))
+            with self.assertRaisesRegex(ScanError, "command"):
+                actions.ServerSwitch(9000).start(True)
+            self.set_up = True
+            self.assertEqual(actions.ServerSwitch(9000).state()["command"], ["sudo claritynet --service off"])
+        with mock.patch.object(actions, "SYSTEM", "Linux"), mock.patch.object(actions, "SYSTEMD", support.SANDBOX), \
+                mock.patch.object(actions, "others_can_read", return_value=False), mock.patch.object(actions, "service_installed", return_value=False):
+            self.set_up = False
+            state = actions.ServerSwitch(8765).state()
+            self.assertEqual(state["command"], ["sudo pipx install --global claritynet", "sudo claritynet --service on"])
+            self.assertTrue(state["backup"])
+        with mock.patch.object(actions, "SYSTEM", "Linux"), mock.patch.object(actions, "SYSTEMD", support.SANDBOX / "no-systemd"):
+            self.assertEqual(actions.ServerSwitch(8765).state()["can"], "no")
+
+    def test_a_server_says_how_it_was_started_and_how_to_stop_it(self):
+        with mock.patch.object(actions, "shown_command", return_value="sudo claritynet --service off"):
+            for by, command in (("daemon", ["sudo claritynet --service off"]), ("systemd", ["sudo claritynet --service off"]),
+                                ("docker", ["docker stop claritynet"]), ("home-assistant", []), ("terminal", []), ("task", [])):
+                self.assertEqual(actions.ServerSwitch(8765, server=True, by=by).state(),
+                                 {"state": "server", "by": by, "port": 8765, "command": command})
+
+    def test_started_by(self):
+        with mock.patch.dict(actions.os.environ, {"CLARITYNET_INSTALL": "Docker"}):
+            self.assertEqual(actions.started_by(), "docker")
+        with mock.patch.dict(actions.os.environ, {"CLARITYNET_INSTALL": ""}), mock.patch.object(actions, "SYSTEM", "Windows"), \
+                mock.patch.object(actions, "session_zero", return_value=True):
+            self.set_up = True
+            self.assertEqual(actions.started_by(), "task")               # session 0 and the task is there (setUp)
+            self.set_up = False
+            self.assertEqual(actions.started_by(), "terminal")           # session 0 with no task: by hand (SSH)
+        with mock.patch.dict(actions.os.environ, {"CLARITYNET_INSTALL": ""}), mock.patch.object(actions, "SYSTEM", "Linux"):
+            self.assertEqual(actions.started_by(), "terminal")
+
+    def test_turned_off_on_the_task_servers_page(self):
+        """Its page turns server mode off with no administrator rights: a file says off (the task stops the server at
+        once at each boot), the icon's sign-in entry goes, and the desktop app shows it off. --service on removes it."""
+        entry = actions.startup_file()
+        actions.server_off_file().parent.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(actions.server_off_file().unlink, missing_ok=True)
+        with mock.patch.object(actions, "SYSTEM", "Windows"), mock.patch.object(actions, "run", return_value=(0, "<Task/>")):
+            actions.set_tray(True)
+            self.assertIn('"--tray" "--data"', entry.read_text(encoding="utf-8"))
+            with self.assertRaisesRegex(ScanError, "command"):
+                actions.ServerSwitch(8765, server=True, by="terminal").turn_off_here()
+            self.set_up = True
+            actions.ServerSwitch(8765, server=True, by="task").turn_off_here()
+            self.assertTrue(actions.server_turned_off())
+            self.assertFalse(entry.exists())
+            self.assertEqual(actions.ServerSwitch(8765).state()["state"], "off")
+            lines, running = actions.boot_status()
+            self.assertFalse(running)
+            self.assertIn("turned off in Settings", lines[0])
+            actions.server_off_file().unlink()
+            actions.ServerSwitch(8765, server=True, by="task").tray(True)
+            self.assertTrue(entry.exists())
+            actions.ServerSwitch(8765, server=True, by="terminal").tray(False)   # not the task's server: nothing
+            self.assertTrue(entry.exists())
+            actions.set_tray(False)
+            self.assertFalse(entry.exists())
+
+    def test_shown_commands(self):
+        with mock.patch.object(actions, "program", return_value=("frozen", Path("C:/Program Files/ClarityNet/ClarityNet.exe"))):
+            self.assertEqual(actions.shown_command(["--service", "off"]), '& "C:\\Program Files\\ClarityNet\\ClarityNet.exe" --service off'
+                             if sys.platform == "win32" else '& "C:/Program Files/ClarityNet/ClarityNet.exe" --service off')
+        folder = support.SANDBOX / f"app-{self.id()}"
+        (folder / "bin").mkdir(parents=True, exist_ok=True)
+        (folder / "bin" / "claritynet.cmd").write_text("@start", encoding="utf-8")
+        with mock.patch.object(actions, "program", return_value=("frozen", folder / "ClarityNet.exe")):
+            self.assertEqual(actions.shown_command(["--service", "off"]), "claritynet --service off")   # the installer put it on the PATH
+        with mock.patch.object(actions, "SYSTEM", "Darwin"), mock.patch.object(actions.sys, "executable", "/usr/bin/python3"), \
+                mock.patch.object(actions, "program", return_value=("pyz", PurePosixPath("/Users/ann/My Apps/claritynet.pyz"))):
+            self.assertEqual(actions.shown_command(["--service", "on"]),        # quoted for the shell (Path: this test's own system)
+                             f"sudo {shlex.quote(str(Path('/usr/bin/python3')))} '/Users/ann/My Apps/claritynet.pyz' --service on")
 
 
 if __name__ == "__main__":

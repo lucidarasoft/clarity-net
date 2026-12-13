@@ -1,7 +1,7 @@
 <!-- ClarityNet by LucidaraSoft (https://lucidarasoft.com) | Author: Oshan Pitigala | SPDX-License-Identifier: Apache-2.0 -->
 # Security policy
 
-## Report a problem privately
+## Report a vulnerability
 
 Please do not open a public issue for a security problem.
 
@@ -13,12 +13,12 @@ Please do not open a public issue for a security problem.
 
 Only the maintainers can read your report.
 
-## Which versions get fixes
+## Supported versions
 
-Only the newest release. ClarityNet updates itself (or shows the command, for Docker and some installs), so
-please update first and check that the problem is still there.
+Only the newest release is supported. ClarityNet updates itself (for Docker and some installs, it shows the command to
+update). Please update first and check that the problem is still there.
 
-## What counts
+## In scope
 
 - A way past the sign-in, the setup code or the waits after wrong passwords.
 - A way for another website, or a device on your network, to read or change the dashboard's data.
@@ -28,8 +28,8 @@ please update first and check that the problem is still there.
 - A Docker image that is not signed by this repository's release job.
 
 Out of scope: problems that need someone who already controls the server or its data folder, and ClarityNet
-opened from the open internet (the [server guide](docs/server.md#away-from-home) says to use a VPN).
+opened from the open internet (the [server guide](docs/server.md#remote-access) says to use a VPN).
 
 ## More
 
-What ClarityNet does to keep you safe, and the check against OWASP ASVS: [docs/security.md](docs/security.md).
+To read how ClarityNet protects your data, and its check against OWASP ASVS, see [docs/security.md](docs/security.md).

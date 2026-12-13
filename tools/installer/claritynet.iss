@@ -7,10 +7,12 @@
 ; to let ClarityNet through Windows Firewall, so it hears the names devices give when they join: an install for
 ; everyone does it directly; an install for one user asks Windows for administrator approval just for that
 ; step, and if it is refused, the install still finishes and the last page says the firewall was not set up.
-; It also offers to run ClarityNet as a server all the time (ClarityNet.exe --service on: a scheduled task at boot,
+; It also offers server mode, to run ClarityNet 24/7 (ClarityNet.exe --service on: a scheduled task at boot,
 ; as this user, before anyone signs in); that needs administrator approval too, and the last page says how it went.
-; Uninstalling stops ClarityNet and removes its shortcuts, firewall rule, server task and sign-in start; the user's
-; devices.json stays. ClarityNet updates itself by running this installer silently (/VERYSILENT /CURRENTUSER or
+; It puts {app}\bin on the PATH (of this user, or of everyone), so `claritynet` works in a terminal: bin\claritynet.cmd
+; waits for ClarityNet.exe, which then writes to that terminal (launch.py).
+; Uninstalling stops ClarityNet and removes its shortcuts, PATH entry, firewall rule, server task and sign-in start;
+; the user's devices.json is kept. ClarityNet updates itself by running this installer silently (/VERYSILENT /CURRENTUSER or
 ; /ALLUSERS, src/claritynet/update.py); a small helper starts ClarityNet again afterwards, so "Open ClarityNet"
 ; stays skipped when silent.
 
@@ -55,21 +57,26 @@ WizardSmallImageFile=wizard-icon-55.png,wizard-icon-83.png,wizard-icon-110.png
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=no
+; {app}\bin is added to the PATH: open terminals hear about it
+ChangesEnvironment=yes
 
 [Messages]
-WelcomeLabel2=This installs ClarityNet {#AppVersion}.%n%nYou can see every device on your network, and know which one is which.%n%nPrivate by design: no account, no cloud, nothing leaves your computer.
+WelcomeLabel2=This installs ClarityNet {#AppVersion}.%n%nYou can see every device on your network, and know which one is which.%n%nIt is private: it needs no account and no cloud, and your device list is stored only on this computer.
 
 [Tasks]
+; One line each at the default wizard width (about 70 characters fit; these are at most 62). The "ask" variants
+; (an install for one user) have the same text: the note under the list says Windows may ask for approval.
 Name: "desktopicon"; Description: "Add a desktop shortcut"; Flags: unchecked
-Name: "firewall"; Description: "Let ClarityNet through Windows Firewall, so it hears device names"; Check: IsAdminInstallMode
-Name: "firewallask"; Description: "Let ClarityNet through Windows Firewall, so it hears device names (needs administrator approval)"; Check: not IsAdminInstallMode
-Name: "server"; Description: "Run ClarityNet as a server all the time (open it from your phone)"; Flags: unchecked; Check: IsAdminInstallMode
-Name: "serverask"; Description: "Run ClarityNet as a server all the time (open it from your phone; needs administrator approval)"; Flags: unchecked; Check: not IsAdminInstallMode
+Name: "firewall"; Description: "Allow ClarityNet through Windows Firewall to show device names"; Check: IsAdminInstallMode
+Name: "firewallask"; Description: "Allow ClarityNet through Windows Firewall to show device names"; Check: not IsAdminInstallMode
+Name: "server"; Description: "Server mode: start with Windows, open it from other devices"; Flags: unchecked; Check: IsAdminInstallMode
+Name: "serverask"; Description: "Server mode: start with Windows, open it from other devices"; Flags: unchecked; Check: not IsAdminInstallMode
 
 [Files]
 Source: "{#DistDir}\ClarityNet\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\..\NOTICE"; DestDir: "{app}"; DestName: "NOTICE.txt"; Flags: ignoreversion
+Source: "claritynet.cmd"; DestDir: "{app}\bin"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\ClarityNet"; Filename: "{app}\ClarityNet.exe"; Comment: "See every device on your network"
@@ -78,7 +85,7 @@ Name: "{autodesktop}\ClarityNet"; Filename: "{app}\ClarityNet.exe"; Tasks: deskt
 [Run]
 ; Delete first, so a reinstall never leaves two rules.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""ClarityNet"""; Flags: runhidden; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""ClarityNet"" dir=in action=allow program=""{app}\ClarityNet.exe"" enable=yes profile=private"; Flags: runhidden; Tasks: firewall; StatusMsg: "Letting ClarityNet through Windows Firewall..."
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""ClarityNet"" dir=in action=allow program=""{app}\ClarityNet.exe"" enable=yes profile=private"; Flags: runhidden; Tasks: firewall; StatusMsg: "Allowing ClarityNet through Windows Firewall..."
 Filename: "{app}\ClarityNet.exe"; Description: "Open ClarityNet"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
@@ -156,17 +163,62 @@ begin
   Result := Exec(ExpandConstant('{sys}\schtasks.exe'), '/query /tn ClarityNet', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
 end;
 
-{ Run ClarityNet as a server from every boot. It needs administrator rights: an install for everyone has them; an
-  install for one user asks Windows for approval just for this step. It waits until the server answers, so the
-  "Open ClarityNet" choice that follows opens that server's page. }
+{ Run ClarityNet as a server from every boot: ClarityNet.exe --service on, as the person who started this installer
+  (not as an administrator who approved it), so the server runs as them, with their data. It asks Windows for
+  approval itself, and waits until the server answers, so the "Open ClarityNet" choice that follows opens that
+  server's page. }
 procedure RunAsServer();
 var
   Code: Integer;
 begin
+  ExecAsOriginalUser(ExpandConstant('{app}\ClarityNet.exe'), '--service on', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+{ Where the PATH is kept: this user's (an install for one user) or everyone's. }
+function PathKey(): String;
+begin
   if IsAdminInstallMode() then
-    Exec(ExpandConstant('{app}\ClarityNet.exe'), '--service on', '', SW_HIDE, ewWaitUntilTerminated, Code)
+    Result := 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
   else
-    ShellExec('runas', ExpandConstant('{app}\ClarityNet.exe'), '--service on', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    Result := 'Environment';
+end;
+
+{ The place of ;Dir; in ;Paths; (any case), or 0. }
+function PathAt(Paths, Dir: String): Integer;
+begin
+  Result := Pos(';' + Uppercase(Dir) + ';', ';' + Uppercase(Paths) + ';');
+end;
+
+{ The claritynet command: the bin folder on the PATH, once (an update finds it there already). }
+procedure AddToPath();
+var
+  Paths, Dir: String;
+begin
+  Dir := ExpandConstant('{app}\bin');
+  if not RegQueryStringValue(HKA, PathKey(), 'Path', Paths) then
+    Paths := '';
+  if PathAt(Paths, Dir) > 0 then
+    exit;
+  if (Paths <> '') and (Copy(Paths, Length(Paths), 1) <> ';') then
+    Paths := Paths + ';';
+  RegWriteExpandStringValue(HKA, PathKey(), 'Path', Paths + Dir);
+end;
+
+{ Uninstall: take the bin folder off the PATH again; the rest of it stays as it is. }
+procedure RemoveFromPath();
+var
+  Paths, Dir: String;
+  At: Integer;
+begin
+  Dir := ExpandConstant('{app}\bin');
+  if not RegQueryStringValue(HKA, PathKey(), 'Path', Paths) then
+    exit;
+  At := PathAt(Paths, Dir);
+  if At = 0 then
+    exit;
+  Paths := ';' + Paths + ';';
+  Delete(Paths, At, Length(Dir) + 1);
+  RegWriteExpandStringValue(HKA, PathKey(), 'Path', Copy(Paths, 2, Length(Paths) - 2));
 end;
 
 { Uninstall: remove the server task first, so nothing starts ClarityNet again while its files go. }
@@ -189,14 +241,14 @@ var
 begin
   if IsAdminInstallMode() then
     exit;
-  WizardForm.TasksList.Height := WizardForm.TasksList.Height - ScaleY(48);
+  WizardForm.TasksList.Height := WizardForm.TasksList.Height - ScaleY(60);
   Note := TNewStaticText.Create(WizardForm);
   Note.Parent := WizardForm.SelectTasksPage;
   Note.Left := WizardForm.TasksList.Left;
   Note.Top := WizardForm.TasksList.Top + WizardForm.TasksList.Height + ScaleY(10);
   Note.Width := WizardForm.TasksList.Width;
   Note.WordWrap := True;
-  Note.Caption := 'For the firewall and the server, Windows asks for administrator approval after the files are copied. If it is not given, ClarityNet still installs and works.';
+  Note.Caption := 'Server mode runs ClarityNet 24/7, even when no one is signed in. Open it from any device at home, or through a VPN, with a password. For server mode and the firewall, Windows may ask for administrator approval after the files are copied. If you say no, it still installs and works.';
 end;
 
 { After the person chose to install (an update of a running copy, too). }
@@ -210,15 +262,16 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep <> ssPostInstall then
     exit;
+  AddToPath();
   { A silent update (ClarityNet updating itself) never asks for approval again when the rule is already there. }
   if WizardIsTaskSelected('firewallask') and not (WizardSilent() and FirewallRuleExists()) then
     AllowThroughFirewall();
   if (WizardIsTaskSelected('firewall') or WizardIsTaskSelected('firewallask')) and FirewallRuleExists() then
-    FirewallLine := 'Windows Firewall: ClarityNet is allowed, so it hears device names.'
+    FirewallLine := 'Windows Firewall: ClarityNet is allowed, so it can see device names.'
   else if WizardIsTaskSelected('firewall') or WizardIsTaskSelected('firewallask') then
-    FirewallLine := 'Windows Firewall: not set up, because administrator approval was not given. ClarityNet works; it may hear fewer device names.'
+    FirewallLine := 'Windows Firewall: not set up, because administrator approval was not given. ClarityNet works, but it may see fewer device names.'
   else
-    FirewallLine := 'Windows Firewall: not set up (not chosen). ClarityNet works; it may hear fewer device names.';
+    FirewallLine := 'Windows Firewall: not set up, because it was not chosen. ClarityNet works, but it may see fewer device names.';
   Log(FirewallLine);
   { A silent update never sets it up again: the task already starts this same ClarityNet.exe. }
   if (WizardIsTaskSelected('server') or WizardIsTaskSelected('serverask')) and not WizardSilent() then
@@ -226,10 +279,10 @@ begin
   if not (WizardIsTaskSelected('server') or WizardIsTaskSelected('serverask')) then
     ServerLine := ''
   else if ServerTaskExists() then
-    ServerLine := 'Server: ClarityNet now runs all the time, from every start of Windows, even before anyone signs in. ' +
-                  'Open it on this PC first to set a password. Settings > About shows the address for your phone.'
+    ServerLine := 'Server mode: ClarityNet now starts with Windows, even before anyone signs in. ' +
+                  'Open it on this PC first to set a password. Settings > General shows the address for other devices.'
   else
-    ServerLine := 'Server: not set up, because administrator approval was not given. ClarityNet works while you are signed in.';
+    ServerLine := 'Server mode: not set up, because administrator approval was not given. ClarityNet works while you are signed in.';
   Log(ServerLine);
 end;
 
@@ -239,7 +292,7 @@ begin
   if CurPageID <> wpFinished then
     exit;
   if ServerLine = '' then
-    ServerLine := 'ClarityNet also has an icon in the taskbar: click it to open the dashboard.';
+    ServerLine := 'ClarityNet also has an icon in the notification area, next to the clock. Click it to open the dashboard.';
   WizardForm.FinishedLabel.Caption := TrimRight(WizardForm.FinishedLabel.Caption) + #13#10#13#10 +
     'Installed in: ' + ExpandConstant('{app}') + #13#10#13#10 + FirewallLine + #13#10#13#10 + ServerLine;
   WizardForm.FinishedLabel.AdjustHeight();
@@ -257,6 +310,7 @@ begin
   begin
     RemoveServerTask();
     StopClarityNet(True);
+    RemoveFromPath();
   end;
   if (CurUninstallStep = usPostUninstall) and not IsAdminInstallMode() and FirewallRuleExists() then
     ShellExec('runas', ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall delete rule name=ClarityNet', '', SW_HIDE,

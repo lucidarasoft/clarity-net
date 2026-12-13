@@ -494,7 +494,7 @@ def service_update(asked=False):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:                           # a request while an update runs: that one checks anyway
-            say("Update: another update runs.")
+            say("Update: another update is already running.")
             return 0
         return _service_update(asked)
 
@@ -527,7 +527,7 @@ def _service_update(asked):
                           tries=tries.get("count", 0) if tries.get("version") == latest["version"] else 0,
                           slot=slot if isinstance(slot, int) else DAY, night=True, hour=time.localtime(now).tm_hour)
         if decision != "install":
-            say(f"Update: ClarityNet {latest['version']} is available; it installs when it's due (automatic updates on, at night).")
+            say(f"Update: ClarityNet {latest['version']} is available. Automatic updates are on, so it installs at night.")
             return 0
     backup = cache_dir() / "claritynet-before.pyz"
     try:
@@ -883,7 +883,7 @@ class Updater:
             return self._ask_system()
         with self.lock:
             self.status, self.switch_ready, self.countdown_at = "installing", True, None
-        say(f"Update: installing ClarityNet {self.manifest['version']}, back in a few seconds.")
+        say(f"Update: installing ClarityNet {self.manifest['version']}. It is back in a few seconds.")
         time.sleep(SHOW)                          # once: a page that is open shows "Updating" before the program stops
         if self.demo:
             threading.Thread(target=self._demo_installed, daemon=True).start()
@@ -944,7 +944,7 @@ class Updater:
             text = details = ""                   # the helper found nothing newer to install
         elif now - self.asked_at > SYSTEM_WAIT:
             text = "The system didn't install the update. ClarityNet still runs and your data is safe."
-            details = "See why with: journalctl -u claritynet-update (no helper? add it with: sudo claritynet --service on)"
+            details = "See why with: journalctl -u claritynet-update (if there is no helper, add it with: sudo claritynet --service on)"
         else:
             return
         with self.lock:

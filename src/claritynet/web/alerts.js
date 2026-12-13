@@ -1,5 +1,5 @@
 /* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
-/* ---------- Settings > Alerts: where alerts go, the channel forms, Tell me when, quiet times ---------- */
+/* ---------- Settings > Alerts: where alerts go, the channel forms, Notify me when, quiet times ---------- */
 /* Alerts, all in one place: where they go (this computer's desktop notices, the channels the owner adds, and the address
    their links open), and, while any alerts go somewhere, what they tell, when, and from which networks. With nowhere
    to send them yet, the kinds of channel show at once, so the first one is one tap away. */
@@ -8,13 +8,13 @@ function alertsPage() {
   const c = cfg(), a = S.alerts || {}, channels = a.channels || [], nets = S.networks || [], on = nets.filter(n => n.alerts).length;
   const empty = !channels.length && (S.server || !c.notify);
   const to = `<ul class="pl-list">${S.server ? "" : desktopRow(c)}${channels.map(channelRow).join("")}</ul>`
-    + (empty ? emptyCard("No alerts yet", S.server ? "Add your phone to know when a new device joins." : "Turn on This computer, or add your phone to know when a new device joins.") + addChoice()
+    + (empty ? emptyCard("No alerts yet", S.server ? "Add your phone to get notified when a new device joins." : "Turn on This computer, or add your phone to get notified when a new device joins.") + addChoice()
        : goRow('data-go="alerts/add"', "alerts/add", "Add a channel", "Phone, chat, email or webhook", `<span class="go-ico">${PLUS}</span>`))
     + (channels.length ? linkRow(a) : "");
   const any = alertsAny();
   return [
     group("to", "Send alerts to", to, "channels"),
-    any && group("when", "Tell me when", rulesHTML(c), "rules"),
+    any && group("when", "Notify me when", rulesHTML(c), "rules"),
     any && group("calm", "Quiet times", calmRows(c)),
     any && group("nets", "Which networks",
       setRow("New networks", "newnets", choice("new_net", [["ask", "Ask"], ["on", "On"], ["off", "Off"]], c.new_net || "ask"), S.server ? "When ClarityNet joins one" : "When this computer joins one")
@@ -85,7 +85,7 @@ const channelTitle = p => p.name || CHANNEL_KINDS[p.kind].name;
 const savedText = (p, field, o) => !p ? "" : o.saved ? `${p.site}/${p[field]}` : o.secret ? p[field] || "" : "";
 
 function desktopRow(c) {
-  return `<li class="pl-row pl-here" data-key="desktop">${channelIcon("desktop")}<div><b>This computer${info("alerts")}</b><small>Desktop notices</small></div>${setSwitch("notify", c.notify)}</li>`;
+  return `<li class="pl-row pl-here" data-key="desktop">${channelIcon("desktop")}<div><b>This computer${info("alerts")}</b><small>Desktop notifications</small></div>${setSwitch("notify", c.notify)}</li>`;
 }
 
 /* Where it sends (the address for email), whether it takes only important alerts, and the last send: when it worked,
@@ -200,7 +200,7 @@ function channelData(form) {
 /* A problem the page can see at once (the server checks again): [box, message], or null. */
 function channelProblem(form) {
   const kind = form.dataset.kind;
-  if (kind === "ntfy" && !/^[-_A-Za-z0-9]{1,64}$/.test($("pl-topic").value.trim())) return [$("pl-topic"), "Type a topic: letters, numbers, - and _ only, at most 64."];
+  if (kind === "ntfy" && !/^[-_A-Za-z0-9]{1,64}$/.test($("pl-topic").value.trim())) return [$("pl-topic"), "Type a topic. Use only letters, numbers, - and _, at most 64 characters."];
   for (const [field, , o] of CHANNEL_KINDS[kind].fields) {
     const box = $("pl-" + field);
     if (o.need && !box.value.trim() && !(box.dataset.saved && !channelClear.has(box.id))) return [box, o.need];
@@ -237,7 +237,7 @@ async function testChannel(button) {
   const form = $("pl-form"), said = $("pl-said"), problem = channelProblem(form);
   if (problem) { authSay(...problem); return problem[0].focus(); }
   said.className = "pl-said busy";
-  said.innerHTML = `<span class="u-spin" aria-hidden="true"></span>Sending…`;
+  said.innerHTML = `<span class="u-spin" aria-hidden="true"></span>Sending`;
   const answer = await channelPost({...channelData(form), action: "test"}, button);
   if (!said.isConnected) return;
   if (!answer) { said.className = "pl-said"; said.textContent = ""; return; }
@@ -285,9 +285,9 @@ function channelAction(button) {
   }
 }
 
-/* "Tell me when": a switch per event that sends alerts (to every channel and this computer's desktop notices). The
+/* "Notify me when": a switch per event that sends alerts (to every channel and this computer's desktop notices). The
    internet rule needs the internet check, and says so with a way to turn it on; sign-ins exist only on a server. */
-const RULES = [["new", "A new device joins", "rulenew"], ["watch", "A watched device comes or goes", "rulewatch"],
+const RULES = [["new", "A new device joins", "rulenew"], ["watch", "A watched device joins or leaves", "rulewatch"],
                ["important", "An important device is offline", "ruleimportant"], ["internet", "The internet stops answering", "ruleinternet"],
                ["scans", "Scans keep failing", "rulescans"], ["address", "A known device gets a new address", "ruleaddress"],
                ["signin", "Someone signs in from a new device", "rulesignin"], ["update", "A new version is out", "ruleupdate"]];
@@ -318,12 +318,12 @@ function calmRows(c) {
       + setRow("New devices still alert", "quietbreak", setSwitch("quietbreak", q.new_break, "New devices still alert"), "", "set-dep") : "")
     + setRow("Daily summary", "summary", setSwitch("summary", s.on, "Daily summary"), s.on ? `Every day at ${hm(s.at)}` : "One message a day")
     + (s.on ? `<div class="set-row set-dep cm-times">${timeBox("summary", "at", "At", s.at)}<p class="a-err cm-err" id="cm-summary-err" aria-live="polite"></p></div>` : "")
-    + setRow("Hourly limit", "alertlimit", "", "10 alerts per channel, then they wait in Activity");
+    + setRow("Hourly limit", "alertlimit", "", "10 alerts an hour for each channel. The rest stay in Activity");
 }
 function calmSwitch(name) {
   const q = quietOf(cfg()), s = summaryOf(cfg());
   if (name === "quiet") return change("/api/settings", {quiet: {on: !q.on}}, q.on ? "Quiet hours off" : `Quiet hours on: ${hm(q.from)} to ${hm(q.to)}`);
-  if (name === "quietbreak") return change("/api/settings", {quiet: {new_break: !q.new_break}}, q.new_break ? "New devices wait for the morning too" : "New devices still alert in quiet hours");
+  if (name === "quietbreak") return change("/api/settings", {quiet: {new_break: !q.new_break}}, q.new_break ? "New devices also wait until quiet hours end" : "New devices still alert in quiet hours");
   change("/api/settings", {summary: {on: !s.on}}, s.on ? "Daily summary off" : `Daily summary at ${hm(s.at)}`);
 }
 function saveTime(input) {
