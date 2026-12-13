@@ -1,7 +1,4 @@
-<p align="center">
-  <img src="https://raw.githubusercontent.com/lucidarasoft/clarity-net/main/src/claritynet/web/icon-192.png" alt="ClarityNet icon" width="96">
-</p>
-<h1 align="center">ClarityNet</h1>
+<h1 align="center"><img src="https://raw.githubusercontent.com/lucidarasoft/clarity-net/main/src/claritynet/web/icon-192.png" alt="" width="36" align="absmiddle"> ClarityNet</h1>
 <p align="center">
   <b>See every device on your network, and know which one is which.</b>
 </p>
@@ -36,7 +33,7 @@
 
 Download `ClarityNet-Setup-<version>.exe` from the
 **[latest release](https://github.com/lucidarasoft/clarity-net/releases/latest)** and run it. No administrator rights
-needed. Tick **24/7 monitoring** in the installer to run it as a server from every boot.
+needed. In the installer, tick **Server mode** (24/7 monitoring) to run it from every boot and open it from other devices.
 
 ### macOS
 
@@ -48,13 +45,13 @@ pipx install claritynet
 claritynet
 ```
 
-`claritynet --startup on` starts it when you sign in. `sudo claritynet --service on` runs it 24/7 from every boot,
-before anyone signs in.
+`claritynet --startup on` starts it when you sign in. `sudo claritynet --service on` runs it in server mode, 24/7
+from every boot, before anyone signs in.
 
 ### Linux
 
-On a Linux desktop, the same as macOS: `pipx install claritynet`, then `claritynet`. For a server that runs 24/7 and
-starts at every boot (a systemd service):
+On a Linux desktop, the same as macOS: `pipx install claritynet`, then `claritynet`. For server mode, 24/7 from every
+boot (a systemd service):
 
 ```
 sudo pipx install --global claritynet
@@ -62,7 +59,7 @@ sudo claritynet --service on
 journalctl -u claritynet
 ```
 
-The log shows the address and a one-time setup code. Open the address on your phone, type the code and choose a password.
+The log shows the address and a one-time setup code. Open the address on any device at home, type the code and choose a password.
 
 ### Docker
 
@@ -77,7 +74,7 @@ docker run -d --name claritynet --network host --restart unless-stopped \
 docker logs claritynet
 ```
 
-The log shows the address and a one-time setup code. Open the address on your phone, type the code and choose a password.
+The log shows the address and a one-time setup code. Open the address on any device at home, type the code and choose a password.
 A browser on the server itself needs no code: open `http://127.0.0.1:8765` there.
 
 ### Home Assistant
@@ -90,20 +87,20 @@ More ways to install (single file, `pip`, NAS): the
 [server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md).
 To try a demo with sample devices: `claritynet --demo`. Only scan networks you own or have permission to scan.
 
-### Desktop app or 24/7 server
+### Desktop app or Server mode (24/7 monitoring)
 
 ClarityNet runs in one of two ways. Switch any time; your names and history stay.
 
-| | Desktop app | 24/7 server |
+| | Desktop app | Server mode |
 |---|---|---|
 | Runs | While you are signed in (tray icon on Windows) | All day, from every boot, before anyone signs in |
-| Open the dashboard | On this computer | On any phone or computer at home, and on your phone's home screen |
+| Open the dashboard | On this computer | On any device at home (phone, tablet, computer), or from anywhere through a VPN |
 | Sign-in | Not needed: only this computer can open it | Owner password, two-step verification (2FA), read-only family view |
 | Alerts | Desktop notices and phone alerts | Phone alerts |
 | Integrations | Webhooks | Prometheus and Grafana, REST API, Home Assistant (MQTT), webhooks |
-| Turn it on | The Windows installer, or `claritynet` | Installer option **24/7 monitoring**, `claritynet --service on`, Docker or the Home Assistant add-on |
+| Turn it on | The Windows installer, or `claritynet` | Installer option **Server mode**, `claritynet --service on`, Docker or the Home Assistant add-on |
 
-In the desktop app, Settings > **24/7 monitoring** shows the same. Guide: [server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md).
+In the desktop app, Settings > **Server mode** shows the same. Guide: [server guide](https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md).
 
 ## Features
 
@@ -125,9 +122,10 @@ In the desktop app, Settings > **24/7 monitoring** shows the same. Guide: [serve
 - Fewer, grouped alerts: one message per scan, quiet hours, a daily summary and an hourly limit
 - Mark a new device as known from the alert (**It's mine** button in ntfy)
 
-### 24/7 monitoring
+### Server mode (24/7 monitoring)
 - Docker (amd64, arm64, 32-bit ARM), Linux service, Windows or Mac service, Home Assistant add-on
-- Open the dashboard from any phone or computer at home, and add it to your phone's home screen
+- Open the dashboard from any device at home, or from anywhere through a VPN (Tailscale, WireGuard), with a password
+- Add it to your phone's home screen
 - Uptime and offline alerts for important devices, such as a NAS, camera or printer
 
 ### Security and privacy
@@ -146,7 +144,7 @@ In the desktop app, Settings > **24/7 monitoring** shows the same. Guide: [serve
 | **Notifications** | ntfy, Pushover, Gotify, Telegram, Discord, Slack, Microsoft Teams and email |
 | **Health check** | `/healthz` for Uptime Kuma, Docker and other monitors |
 
-Prometheus, the API and MQTT work in server mode ([24/7 server](#desktop-app-or-247-server)). Set them up in
+Prometheus, the API and MQTT work in server mode ([Server mode](#desktop-app-or-server-mode-247-monitoring)). Set them up in
 Settings > **Integrations**. Guide:
 [API and integrations](https://github.com/lucidarasoft/clarity-net/blob/main/docs/api.md).
 
@@ -170,8 +168,8 @@ Settings > **Integrations**. Guide:
 | Alerts | Desktop notices and 9 services, grouped | 80+ services (Apprise) | Many services (Shoutrrr) | In the Fing app |
 | Find a device by turning its Wi-Fi off and on | Yes | ? | ? | ? |
 | Several subnets or sites at once | No (one network at a time) | Yes (sync nodes) | Yes (several interfaces) | ? |
-| Plugins | No | Yes | ? | ? |
 | API and Prometheus metrics | Yes | Yes | Yes | ? |
+| Plugins | No | Yes | ? | ? |
 
 From each project's own README or website. "?" means we could not confirm it, not that
 it is missing. Fing is known for its device recognition, and NetAlertX for its many plugins and support for several

@@ -3,10 +3,10 @@
 const AUTH = /*AUTH*/null;             // {"kind": "setup" | "signin", "code": the setup code is needed, "plain": not encrypted}
 const WORDS = /*WORDS*/[];             // passphrase words (web/words.txt), setup only
 const TIPS = Object.assign({
-  setupcode: "A one-time code that shows you can reach the computer ClarityNet runs on. ClarityNet writes it where it runs: "
-    + "in its window or terminal, or in its log (Linux service: journalctl -u claritynet; Docker: docker logs claritynet; "
-    + "Home Assistant: the add-on's Log tab). It works for 60 minutes; restart ClarityNet for a new one. "
-    + `On that computer itself, open ${location.protocol}//127.0.0.1${location.port ? ":" + location.port : ""} instead: no code needed there.`,
+  setupcode: "A one-time code that shows you can reach the computer ClarityNet runs on. Find it in ClarityNet's window "
+    + "or log (Linux service: journalctl -u claritynet; Docker: docker logs claritynet; Home Assistant: the add-on's Log tab). "
+    + "It works for 60 minutes; restart ClarityNet for a new one. "
+    + `On that computer itself, open ${location.protocol}//127.0.0.1${location.port ? ":" + location.port : ""}: no code needed.`,
 }, SIGN_TIPS);
 const box = document.getElementById("auth"), pop = document.getElementById("pop");
 
@@ -66,8 +66,10 @@ function wireSetup(form) {
   });
 }
 
-/* The "i" pills: their text in a small popover, on hover, focus or tap. */
-function showTip(button) {
+/* The "i" pills: their text in a small popover, on hover, focus or tap. A click or tap pins it (hover and focus came
+   first, so the click must not close it again); a second click on the same pill closes it. */
+let pinned = false;
+function showTip(button, pin) {
   const text = TIPS[button.dataset.tip] || "";
   pop.textContent = text;
   button.setAttribute("aria-expanded", "true");
@@ -76,20 +78,22 @@ function showTip(button) {
   pop.style.top = (r.top - h - 10 < 8 ? r.bottom + 10 : r.top - h - 10) + "px";
   pop.classList.add("show");
   pop.dataset.for = button.dataset.tip;
+  pinned = !!pin;
 }
 function hideTip() {
   document.querySelectorAll(".info[aria-expanded=true]").forEach(b => b.setAttribute("aria-expanded", "false"));
   pop.classList.remove("show");
   pop.dataset.for = "";
+  pinned = false;
 }
 document.addEventListener("click", event => {
   const button = event.target.closest(".info");
   if (!button) return hideTip();
   event.preventDefault();                                     // inside a label: don't tick the box
-  if (pop.dataset.for === button.dataset.tip) hideTip(); else showTip(button);
+  if (pop.dataset.for === button.dataset.tip && pinned) hideTip(); else showTip(button, true);
 });
-document.addEventListener("mouseover", event => { const b = event.target.closest(".info"); if (b && matchMedia("(hover: hover)").matches) showTip(b); });
-document.addEventListener("mouseout", event => { if (event.target.closest(".info") && matchMedia("(hover: hover)").matches) hideTip(); });
+document.addEventListener("mouseover", event => { const b = event.target.closest(".info"); if (b && !pinned && matchMedia("(hover: hover)").matches) showTip(b); });
+document.addEventListener("mouseout", event => { if (event.target.closest(".info") && !pinned && matchMedia("(hover: hover)").matches) hideTip(); });
 document.addEventListener("focusin", event => { if (event.target.matches(".info")) showTip(event.target); else hideTip(); });
 document.addEventListener("keydown", event => { if (event.key === "Escape") hideTip(); });
 addEventListener("scroll", hideTip, {passive: true});

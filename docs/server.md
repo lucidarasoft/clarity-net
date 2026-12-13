@@ -1,8 +1,8 @@
 <!-- ClarityNet by LucidaraSoft (https://lucidarasoft.com) | Author: Oshan Pitigala | SPDX-License-Identifier: Apache-2.0 -->
-# Server guide: 24/7 monitoring
+# Server guide: Server mode (24/7 monitoring)
 
-Run ClarityNet on a computer that stays on. Then open the dashboard from any phone or laptop at home, and get alerts
-on your phone. It takes about 10 minutes.
+Run ClarityNet in server mode on a computer that stays on. Then open the dashboard from any device at home (phone,
+tablet or computer), or from anywhere through a [VPN](#remote-access), with a password. Alerts reach your phone. It takes about 10 minutes.
 
 Contents: [Quick start](#quick-start) | [First sign-in](#first-sign-in) | [Docker](#docker) |
 [Linux service](#linux-service) | [Windows or Mac at boot](#windows-or-mac-at-boot) | [Home Assistant](#home-assistant) |
@@ -32,7 +32,7 @@ sudo claritynet --service on
 journalctl -u claritynet
 ```
 
-**A Windows PC or Mac that stays on.** Windows: in the installer, tick **24/7 monitoring**
+**A Windows PC or Mac that stays on.** Windows: in the installer, tick **Server mode**
 (or, in a terminal opened as administrator: `claritynet --service on`). Mac: install with `pipx install claritynet`,
 then `sudo claritynet --service on`. Then open `http://127.0.0.1:8765` on that computer.
 
@@ -249,7 +249,7 @@ for one.
 ## Remote access
 
 Use a VPN: [Tailscale](https://tailscale.com) (easiest, free for home use) or WireGuard. Install it on the server
-and on your phone, then open the server's VPN address, for example `http://100.101.102.103:8765`.
+and on each phone or computer you use, then open the server's VPN address, for example `http://100.101.102.103:8765`.
 
 **Never forward the port on your router.** That puts the dashboard on the open internet, where attackers try passwords
 all the time. A VPN lets only your own devices in.

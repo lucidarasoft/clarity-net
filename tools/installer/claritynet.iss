@@ -7,7 +7,7 @@
 ; to let ClarityNet through Windows Firewall, so it hears the names devices give when they join: an install for
 ; everyone does it directly; an install for one user asks Windows for administrator approval just for that
 ; step, and if it is refused, the install still finishes and the last page says the firewall was not set up.
-; It also offers to run ClarityNet 24/7 as a server (ClarityNet.exe --service on: a scheduled task at boot,
+; It also offers server mode, to run ClarityNet 24/7 (ClarityNet.exe --service on: a scheduled task at boot,
 ; as this user, before anyone signs in); that needs administrator approval too, and the last page says how it went.
 ; Uninstalling stops ClarityNet and removes its shortcuts, firewall rule, server task and sign-in start; the user's
 ; devices.json stays. ClarityNet updates itself by running this installer silently (/VERYSILENT /CURRENTUSER or
@@ -65,8 +65,8 @@ WelcomeLabel2=This installs ClarityNet {#AppVersion}.%n%nYou can see every devic
 Name: "desktopicon"; Description: "Add a desktop shortcut"; Flags: unchecked
 Name: "firewall"; Description: "Allow ClarityNet through Windows Firewall to show device names"; Check: IsAdminInstallMode
 Name: "firewallask"; Description: "Allow ClarityNet through Windows Firewall to show device names"; Check: not IsAdminInstallMode
-Name: "server"; Description: "Start with Windows and allow access from your phone (24/7 monitoring)"; Flags: unchecked; Check: IsAdminInstallMode
-Name: "serverask"; Description: "Start with Windows and allow access from your phone (24/7 monitoring)"; Flags: unchecked; Check: not IsAdminInstallMode
+Name: "server"; Description: "Server mode: start with Windows, open it from other devices"; Flags: unchecked; Check: IsAdminInstallMode
+Name: "serverask"; Description: "Server mode: start with Windows, open it from other devices"; Flags: unchecked; Check: not IsAdminInstallMode
 
 [Files]
 Source: "{#DistDir}\ClarityNet\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -191,14 +191,14 @@ var
 begin
   if IsAdminInstallMode() then
     exit;
-  WizardForm.TasksList.Height := WizardForm.TasksList.Height - ScaleY(48);
+  WizardForm.TasksList.Height := WizardForm.TasksList.Height - ScaleY(60);
   Note := TNewStaticText.Create(WizardForm);
   Note.Parent := WizardForm.SelectTasksPage;
   Note.Left := WizardForm.TasksList.Left;
   Note.Top := WizardForm.TasksList.Top + WizardForm.TasksList.Height + ScaleY(10);
   Note.Width := WizardForm.TasksList.Width;
   Note.WordWrap := True;
-  Note.Caption := '24/7 monitoring keeps ClarityNet running, even when no one is signed in. You open it from your phone with a password. For this and the firewall, Windows asks for administrator approval after the files are copied. Without it, ClarityNet still installs and works.';
+  Note.Caption := 'Server mode runs ClarityNet 24/7, even when no one is signed in. Open it from any device at home, or through a VPN, with a password. For this and the firewall, Windows asks for administrator approval after the files are copied. Without it, ClarityNet still installs and works.';
 end;
 
 { After the person chose to install (an update of a running copy, too). }
@@ -228,10 +228,10 @@ begin
   if not (WizardIsTaskSelected('server') or WizardIsTaskSelected('serverask')) then
     ServerLine := ''
   else if ServerTaskExists() then
-    ServerLine := '24/7 monitoring: ClarityNet now starts with Windows, even before anyone signs in. ' +
-                  'Open it on this PC first to set a password. Settings > General shows the address for your phone.'
+    ServerLine := 'Server mode: ClarityNet now starts with Windows, even before anyone signs in. ' +
+                  'Open it on this PC first to set a password. Settings > General shows the address for other devices.'
   else
-    ServerLine := '24/7 monitoring: not set up, because administrator approval was not given. ClarityNet works while you are signed in.';
+    ServerLine := 'Server mode: not set up, because administrator approval was not given. ClarityNet works while you are signed in.';
   Log(ServerLine);
 end;
 

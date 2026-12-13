@@ -28,10 +28,10 @@ const CAT_ICONS = {
   about: `<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><circle cx="12" cy="7.9" r="1" fill="currentColor" stroke="none"/>`,
   quit: `<path d="M12 3.5v8M7 6.5a7 7 0 1 0 10 0"/>`,
 };
-const CATS = [["general", "General"], ["scanning", "Scanning"], ["alerts", "Alerts"], ["networks", "Networks"], ["monitoring", "24/7 monitoring"],
+const CATS = [["general", "General"], ["scanning", "Scanning"], ["alerts", "Alerts"], ["networks", "Networks"], ["monitoring", "Server mode"],
               ["family", "Family view"], ["security", "Security"], ["apps", "Integrations"], ["data", "Data and backup"], ["about", "About and updates"]];
 const SERVER_CATS = ["family", "security", "apps"];
-/* The desktop app shows "24/7 monitoring" in their place: what server mode adds, and how to turn it on. */
+/* The desktop app shows "Server mode" in their place: what server mode adds, and how to turn it on. */
 const catsShown = () => CATS.filter(([key]) => key === "monitoring" ? !(S && S.server) : !SERVER_CATS.includes(key) || (S && S.server));
 const catTitle = key => key === "about" && !S.update ? "About" : CATS.find(([k]) => k === key)[1];
 /* The pages under a category. `form`: drawn once on entry, never by a poll, and asks before what was typed is lost.
@@ -396,7 +396,7 @@ function rootSummary(key) {
     return !where ? "Not set up" : where + (q.on ? ` · Quiet ${hm(q.from)} to ${hm(q.to)}` : "");
   }
   if (key === "networks") return count(nets.length, "network", "networks") + (hasBells() ? ` · ${nets.filter(n => n.alerts).length} with alerts` : "");
-  if (key === "monitoring") return "Phone access, sign-in, family view, Integrations";
+  if (key === "monitoring") return "Runs 24/7, open it from other devices";
   if (key === "family") return S.family ? "On" : "Off";
   if (key === "security") return noPassword() ? "Password not set" : (S.two_step || {}).on ? "Two-step on" : "Password only";
   if (key === "apps") return !(S.mqtt && S.mqtt.on) && !c.metrics ? "Home Assistant, Prometheus, API, webhooks"     // none on yet: what is here
@@ -523,15 +523,15 @@ function aboutCard() {
 /* Desktop app only: what server mode adds (so the owner knows sign-in, family view and Integrations exist) and how to
    turn it on: the Windows installer for the installed app, else the command; the server guide for the rest. */
 const SERVER_GUIDE = "https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md";
-const MONITORING_ADDS = [["Open it from your phone", "Any phone or computer at home"],
+const MONITORING_ADDS = [["Runs 24/7", "Starts with the computer, before anyone signs in"],
+  ["Open it from other devices", "Phone, tablet or computer at home, or through a VPN"],
   ["Owner sign-in", "A password, and two-step verification if you want it"],
   ["Family view", "A password for your family that can only look"],
-  ["Integrations", "Prometheus and Grafana, Home Assistant, the API"],
-  ["Runs all day", "Starts with the computer, before anyone signs in"]];
+  ["Integrations", "Prometheus and Grafana, Home Assistant, the API"]];
 function monitoringPage() {
   const u = upd(), app = !!(u && /^installer-/.test(u.how || "")), win = S.platform === "Windows";
   const command = win ? "claritynet --service on" : "sudo claritynet --service on";
-  const how = app ? setRow("Windows installer", "", "", "Run it again and tick 24/7 monitoring")
+  const how = app ? setRow("Windows installer", "", "", "Run it again and tick Server mode")
     : setRow("Command", "", "", win ? "In a terminal opened as administrator" : "In a terminal")
       + `<div class="set-path"><span title="${command}">${command}</span><button class="copy" type="button" data-copy="${command}" aria-label="Copy command" title="Copy">${I.copy}</button></div>`;
   return [

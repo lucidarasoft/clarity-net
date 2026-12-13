@@ -179,12 +179,13 @@ const TIPS = {
   alertlink: "Alerts link here. Use an address your phone can open. Leave it empty to use the first address ClarityNet shows.",
   startup: "Starts ClarityNet quietly when you sign in to this computer (Windows, macOS or Linux), without opening the page. To see the page later, start ClarityNet again: it opens the one already running.",
   envvars: "Some settings were given when ClarityNet started (environment variables). Change them where ClarityNet is started, for example in your Docker compose file or the Home Assistant add-on's Configuration tab.",
-  server: "ClarityNet runs on this computer 24/7, and you open it from other devices. Features that open things on this computer's own screen are hidden.",
-  monitoring: "Server mode keeps ClarityNet running all day, even before anyone signs in to this computer. You open it in a "
-    + "browser on any phone or computer at home, with a password. There is no window or tray icon then. Your names and history stay.",
+  server: "Server mode: ClarityNet runs on this computer 24/7, and you open it from other devices. Features that open things on this computer's own screen are hidden.",
+  monitoring: "Server mode (24/7 monitoring) keeps ClarityNet running all day, even before anyone signs in to this computer. "
+    + "You open it in a browser on any device at home (phone, tablet or computer), or from anywhere through a VPN like "
+    + "Tailscale or WireGuard, with a password. There is no window or tray icon then. Your names and history stay.",
   monitoron: "Only one copy can run at a time: quit this one first (Quit ClarityNet, at the end of Settings). "
     + "For Docker, a Linux server, a Mac or Home Assistant, see the server guide.",
-  addresses: "Open one of these on any phone or computer at home. They work only on your home network.",
+  addresses: "Open one of these on any phone, tablet or computer at home. Away from home, use a VPN like Tailscale or WireGuard.",
   security: "Who can open this dashboard, and how. A new password signs out every other device.",
   hapassword: "Inside Home Assistant you need no ClarityNet password. ClarityNet's own address (the port, for phones and other computers) asks for one. Set it here to use that address.",
   viewer: "You can look, but not change anything. Ask the owner for changes.",
