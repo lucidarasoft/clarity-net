@@ -16,21 +16,27 @@ Usage:
                                                            into this working copy, print version= and build=
     python tools/version.py --release --build ID           CI, a later job of the same release (the Windows
                                                            installer): the same version, and this build ID
+    python tools/version.py [--release ...] --notes body.md  also write What's new for this version (the merged pull
+                                                           request's body) into web/release-notes.json
 
 Standard library only; --release needs git and the tags (actions/checkout with fetch-depth: 0)."""
 
 import argparse
+import json
 import re
 import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from sign_update import notes_of
+
 INIT = Path(__file__).resolve().parents[1] / "src" / "claritynet" / "__init__.py"
 FIELD = r'^(__{}__ = ")([^"]*)(")'                       # a comment may follow the value
 VERSION_LINE, BUILD_LINE = (re.compile(FIELD.format(name), re.M) for name in ("version", "build"))
 SOURCE = re.compile(r"(\d+)\.(\d+)\.dev0")
 RELEASE_TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
+NOTES = INIT.parent / "web" / "release-notes.json"       # read by server.release_notes(); never committed
 BUILD_ID = re.compile(r"\d{6}-\d{4}-run\d+\.\d+")
 
 
@@ -79,6 +85,12 @@ def stamp(version, build, path=None):
     path.write_text(text, encoding="utf-8")
 
 
+def write_notes(body, version, path=None):
+    """What's new in this version, for Settings > About and updates: the same lines as the signed update file."""
+    path = path or NOTES
+    path.write_text(json.dumps({"version": version, "notes": notes_of(body, version)}, ensure_ascii=False), encoding="utf-8")
+
+
 def git_tags(*args):
     done = subprocess.run(["git", "tag", "--list", "v*", *args], stdout=subprocess.PIPE, check=True,
                           cwd=INIT.parent, text=True)
@@ -91,9 +103,15 @@ def main(argv=None):
     parser.add_argument("--run", type=int, help="the CI run number (with --release)")
     parser.add_argument("--attempt", type=int, default=1, help="the CI run attempt (with --release)")
     parser.add_argument("--build", help="with --release: use this build ID, from an earlier job of the same release")
+    parser.add_argument("--notes", type=Path, help="also write What's new for this version from this file (the merged "
+                        "pull request's body)")
     args = parser.parse_args(argv)
+    body = args.notes.read_text(encoding="utf-8-sig") if args.notes else None
     if not args.release:
-        print(read_version())
+        if body is None:
+            print(read_version())
+        else:
+            write_notes(body, read_version())
         return
     if args.run is None and not args.build:
         parser.error("--release needs --run (or --build)")
@@ -102,6 +120,8 @@ def main(argv=None):
     version = next_version(read_version(), git_tags(), git_tags("--points-at", "HEAD"))
     build = args.build or build_id(args.run, args.attempt)
     stamp(version, build)
+    if body is not None:
+        write_notes(body, version)
     print(f"version={version}\nbuild={build}")
 
 

@@ -7,7 +7,8 @@
 # build. "Re-run all jobs" keeps the version (the tag on this commit) with a new build ID; PyPI keeps the
 # files it already has. Pushes that change only docs or tests don't run.
 # Release notes: the merged pull request's body ({version} becomes the version, "Closes #N" and "Update:" lines
-# are left out), then a Full Changelog link. A pull request with no body gets GitHub's generated notes.
+# are left out), then a Full Changelog link. A pull request with no body gets GitHub's generated notes. The same
+# lines go inside every build (tools/version.py --notes), for "What's new in this version" in Settings.
 # The release stays a draft until the Windows installer is added and the "publish" job has signed
 # claritynet-update.json (tools/sign_update.py, key in the release-signing environment); then it goes public in
 # one step, so "latest" never points at a release without its installer or update file. Emergency stop for a bad
@@ -18,6 +19,8 @@
 # (keyless, GitHub OIDC). It runs last, so a failed image never holds up the release; "Re-run failed jobs" retries it.
 # Then it publishes the Home Assistant add-on (ha-addon/) to the branch home-assistant with this version, so Home
 # Assistant offers the update only once its image exists. To hold a bad version back there, push the one before.
+# The image must be public (a new GitHub package is private, and only its settings page can change that): the job
+# checks that anyone can download it before it publishes the add-on.
 name: release
 
 on:
@@ -54,9 +57,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"                 # the newest stable Python
-      - name: Work out the version and build ID
+      - name: Work out the version and build ID, and put the notes inside
         id: version
-        run: python tools/version.py --release --run "$GITHUB_RUN_NUMBER" --attempt "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].body // ""' > "$RUNNER_TEMP/body.md"
+          python tools/version.py --release --run "$GITHUB_RUN_NUMBER" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --notes "$RUNNER_TEMP/body.md" >> "$GITHUB_OUTPUT"
       - name: Build the package and the one file
         run: |
           python -m pip install --upgrade build
@@ -99,6 +107,7 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write                           # to add the installer to the release
+      pull-requests: read                       # the notes inside the app: the merged pull request's body
     steps:
       - uses: actions/checkout@v4
         with:
@@ -106,8 +115,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
-      - name: Take the release's version and build ID
-        run: python tools/version.py --release --build "${{ needs.github-release.outputs.build }}"
+      - name: Take the release's version, build ID and notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].body // ""' > "$RUNNER_TEMP/body.md"
+          python tools/version.py --release --build "${{ needs.github-release.outputs.build }}" --notes "$RUNNER_TEMP/body.md"
       - name: Get the build tools (PyInstaller, Inno Setup)
         run: |
           python -m pip install "pyinstaller>=6,<7"
@@ -265,6 +279,16 @@ jobs:
           cosign verify "$IMAGE:$VERSION" \
             --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
+      - name: Check that anyone can download the image
+        run: |
+          repo=${IMAGE#ghcr.io/}
+          token=$(curl -fsS "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r .token)
+          if ! curl -fsS -o /dev/null -H "Authorization: Bearer $token" \
+              -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" \
+              "https://ghcr.io/v2/$repo/manifests/$VERSION"; then
+            echo "::error::The image is private, so docker pull and the Home Assistant add-on fail. Make it public once: the organization's Packages > claritynet > Package settings > Change visibility > Public. Then choose Re-run failed jobs."
+            exit 1
+          fi
       - name: Publish the Home Assistant add-on (branch home-assistant) with this version
         env:
           GH_TOKEN: ${{ github.token }}

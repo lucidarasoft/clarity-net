@@ -26,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from . import __version__
 from . import auth as signin
 from . import metrics
 from .actions import desktop_notify, open_on_computer, probe, set_startup, set_tray, sign_in_start_off, start_tray, startup_file, wake
@@ -170,6 +171,18 @@ def font_face():
             "U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}")
 
 
+@functools.lru_cache(maxsize=1)
+def release_notes():
+    """What's new in this version (Settings > About and updates): web/release-notes.json, written by the release build
+    (tools/version.py --notes). A source checkout has none, and a file left from another version is not shown."""
+    try:
+        data = json.loads(web_file("release-notes.json"))
+    except (OSError, ValueError):
+        return []
+    notes = data.get("notes") if isinstance(data, dict) and data.get("version") == __version__ else None
+    return [str(line)[:300] for line in notes[:40]] if isinstance(notes, list) else []
+
+
 def page_for(snapshot=None, nonce=None, base=""):
     """The dashboard as one self-contained page: web/index.html with the styles and scripts put inside.
     With a snapshot baked in it works as a standalone file, no server needed. Read fresh each time,
@@ -180,7 +193,8 @@ def page_for(snapshot=None, nonce=None, base=""):
     page = (with_nonce(read_web("index.html"), nonce)
             .replace("<!--HOME-->", HOME_TAGS if snapshot is None and not base else "", 1)
             .replace("/*APP_CSS*/", "\n".join([font_face(), *map(read_web, CSS_FILES)]), 1)
-            .replace("/*APP_JS*/", "\n".join(map(read_web, JS_FILES)).replace('/*BASE*/""', json.dumps(base), 1), 1))
+            .replace("/*APP_JS*/", "\n".join(map(read_web, JS_FILES)).replace('/*BASE*/""', json.dumps(base), 1)
+                         .replace("/*NOTES*/[]", json.dumps(release_notes()).replace("<", "\\u003c"), 1), 1))
     report = None if snapshot is None else {k: v for k, v in snapshot.items() if k not in LIVE_ONLY}
     baked = "null" if report is None else json.dumps(report).replace("<", "\\u003c")
     return page.replace("/*SNAPSHOT*/null", baked, 1)

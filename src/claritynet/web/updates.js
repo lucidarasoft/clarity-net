@@ -8,7 +8,11 @@ const released = at => {
   const days = Math.floor(Math.max(0, Date.now() / 1000 - at) / 86400);
   return !at ? "" : days < 1 ? "Released today" : days === 1 ? "Released yesterday" : `Released ${days} days ago`;
 };
+/* What's new in the version that runs, put in the page by server.page_for (web/release-notes.json); [] from source. */
+const NOTES = /*NOTES*/[];
 const noteLine = line => String(line).replace(/^\s*[-*]\s+/, "").replace(/\s*\(#\d+\)\s*$/, "");
+/* One line of notes as HTML: escaped, and `code` (a command or address) shown as code, like on GitHub. */
+const noteHTML = line => esc(noteLine(line)).replace(/`([^`]+)`/g, "<code>$1</code>");
 const PROBLEM = {check: "Couldn't check for updates", unsafe: "The update didn't pass the safety check", download: "The download didn't finish",
                  test: "The new version didn't pass its start-up test", failed: "The update didn't finish"};
 const LATER_FOR = {normal: ["1h", "tomorrow", "skip"], important: ["1h", "tomorrow"], critical: ["1h"]};
@@ -148,6 +152,7 @@ function updClick(event) {
     closeMenu();
     return change("/api/update", {action: "later", for: later.dataset.later}, LATER_DONE[later.dataset.later]());
   }
+  if (button && button.dataset.upd === "mine") return openNotes(S.version, NOTES, `${REPO}/releases/tag/v${S.version}`);  // also read-only
   if (!button || !u || button.disabled) return;
   const what = button.dataset.upd, L = u.latest;
   if (what === "later") {        // under the button, moved left just enough to stay on the screen
@@ -243,7 +248,7 @@ function lostDuringUpdate() {
 function openNotes(version, notes, url) {
   const box = $("upd-notes");
   box.innerHTML = `<header><h2 id="upd-notes-title">What's new in ${esc(version)}</h2><button class="ghost" type="button" data-close aria-label="Close">${I.close}</button></header>`
-    + `<ul>${(notes || []).map(n => `<li>${esc(noteLine(n))}</li>`).join("")}</ul>`
+    + `<ul>${(notes || []).map(n => `<li>${noteHTML(n)}</li>`).join("")}</ul>`
     + `<footer>${url ? `<a class="btn sm" href="${esc(url)}" target="_blank" rel="noopener">Full notes on GitHub${I.ext}</a>` : ""}<button class="btn sm solid" type="button" data-close>Close</button></footer>`;
   box.showModal();
 }

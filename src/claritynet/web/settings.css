@@ -141,6 +141,9 @@ a.set-go{text-decoration:none}
 .ab-ver{flex:1;min-width:0;font-variant-numeric:tabular-nums}
 .ab-ver b{display:block;font-weight:600;font-size:14px}
 .ab-ver small{display:block;margin-top:1px;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
+/* What's new in this version: a quiet text link under the version lines, in the buttons' colour */
+.ab-notes{display:block;margin-top:4px;padding:0;border:0;background:none;color:var(--navy);font:500 12.5px/1.4 var(--sans);cursor:pointer;text-decoration:underline 1px color-mix(in srgb,currentColor 35%,transparent);text-underline-offset:3px;transition:text-decoration-color .15s}
+.ab-notes:hover{text-decoration-color:currentColor}
 .set-about .copy{width:32px;height:32px;opacity:1}
 .ab-server{padding-right:8px}                      /* the copy button lines up with the version's */
 .ab-server > div{min-width:0}
