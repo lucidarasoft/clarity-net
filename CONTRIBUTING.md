@@ -80,7 +80,8 @@ Version and build ID are written into the release only, never committed. Merges 
 The release notes are the body of the pull request merged into `main`, so write it for users. Write one `- ` line
 for each change, in simple English, with no pull request or issue numbers. Put commands and addresses in backticks,
 such as `/healthz`. `Closes #N` and `Update:` lines are left out of the notes. The `- ` lines (at most 40) also go
-inside every build, for Settings > About and updates > What's new in this version.
+inside every build, for Settings > About and updates > Release notes. `###` headings group the lines in the app
+too. Use them for a large release. A small release can be a plain list.
 
 PyPI uses trusted publishing, with no token. It is set up in pypi.org > Your account > Publishing, with the project
 `claritynet`, this repository, the workflow `release.yml` and the environment `pypi`.

@@ -86,18 +86,19 @@ class Version(unittest.TestCase):
             version.stamp("1.4.4", "x", path)
 
     def test_notes_inside_the_build_are_the_signed_file_lines(self):
-        # What's new in this version (Settings > About): the same lines as claritynet-update.json, with the version.
+        # Release notes of this version (Settings > About): the same lines and groups as claritynet-update.json.
         path = support.SANDBOX / f"notes-{self.id()}.json"
         version.write_notes("Intro\n### Alerts\n- Health check at `/healthz` in {version}\nCloses #3\nUpdate: normal", "1.4.0", path)
         self.assertEqual(json.loads(path.read_text(encoding="utf-8")),
-                         {"version": "1.4.0", "notes": ["Health check at `/healthz` in 1.4.0"]})
+                         {"version": "1.4.0", "notes": ["Health check at `/healthz` in 1.4.0"],
+                          "sections": [{"title": "Alerts", "notes": ["Health check at `/healthz` in 1.4.0"]}]})
 
     def test_notes_without_a_release_use_the_code_version(self):
         body, out = support.SANDBOX / f"body-{self.id()}.md", support.SANDBOX / f"notes-{self.id()}.json"
         body.write_text("\ufeff- One change\n", encoding="utf-8")         # a byte order mark from PowerShell is skipped
         with mock.patch.object(version, "NOTES", out), mock.patch.object(version, "read_version", return_value="1.4.dev0"):
             version.main(["--notes", str(body)])
-        self.assertEqual(json.loads(out.read_text(encoding="utf-8")), {"version": "1.4.dev0", "notes": ["One change"]})
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8")), {"version": "1.4.dev0", "notes": ["One change"], "sections": []})
 
     def test_missing_version_line(self):
         path = support.SANDBOX / f"init-{self.id()}.py"
@@ -268,6 +269,19 @@ class SignUpdate(unittest.TestCase):
         template = (ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")     # the form contributors fill in
         self.assertEqual(sign_update.notes_of(template, "1.2.0"), ["<what changed for people, in simple words, with commands in `backticks`>"])
         self.assertEqual(sign_update.level_of(template), ("normal", ""))
+
+    def test_groups_only_from_the_headings_of_the_notes(self):
+        # A large release groups its lines under its "###" headings; a small one with no heading is one plain list.
+        body = ("Intro line\n- Before any heading\n## ClarityNet {version}\n### Server mode\n- One\n* Two (#7)\n\n"
+                "### Empty\n### Alerts\n- Three\nCloses #3\n### Checklist\n- [ ] Tests\n<!-- ### Hidden\n- no -->")
+        self.assertEqual(sign_update.sections_of(body, "1.2.0"), [
+            {"title": "", "notes": ["Before any heading"]}, {"title": "Server mode", "notes": ["One", "Two (#7)"]},
+            {"title": "Alerts", "notes": ["Three"]}])
+        self.assertEqual([line for group in sign_update.sections_of(body, "1.2.0") for line in group["notes"]],
+                         sign_update.notes_of(body, "1.2.0"))                    # the same lines as the flat list
+        self.assertEqual(sign_update.sections_of("- One fix\n- Another\nCloses #4", "1.2.0"), [])     # no heading made up
+        many = "### A\n" + "".join(f"- Line {n}\n" for n in range(30)) + "### B\n" + "".join(f"- More {n}\n" for n in range(30))
+        self.assertEqual(sum(len(group["notes"]) for group in sign_update.sections_of(many, "1.2.0")), 40)
 
     def test_manifest_verifies_and_carries_levels_forward(self):
         folder = self.dist()

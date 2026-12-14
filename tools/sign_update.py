@@ -62,6 +62,22 @@ def notes_of(body, version):
     return [line[:300] for line in (items or lines)][:40]
 
 
+def sections_of(body, version):
+    """The notes in the groups of the body's headings ("### Alerts"), for the What's new dialog: [{"title", "notes"}],
+    the same lines as notes_of. [] when the body has no heading over a list line: the page then shows one plain list."""
+    groups, title, left = [], "", 40
+    for line in COMMENT.sub("", body).splitlines():
+        line = line.replace("{version}", version).strip()
+        if line.startswith("#"):
+            title = line.lstrip("#").strip()
+        elif re.match(r"^[-*]\s+", line) and not SKIP_LINE.match(line) and not CHECKBOX.match(line) and left:
+            if not groups or groups[-1]["title"] != title:
+                groups.append({"title": title, "notes": []})
+            groups[-1]["notes"].append(re.sub(r"^[-*]\s+", "", line)[:300])
+            left -= 1
+    return groups if any(group["title"] for group in groups) else []
+
+
 def file_entry(path):
     digest = hashlib.sha256()
     with open(path, "rb") as file:
@@ -85,6 +101,7 @@ def build(dist, version, build_id, body, previous=None, repo="lucidarasoft/clari
         files[kind] = file_entry(path)
     return {"format": 1, "version": version, "build": build_id, "published": int(now or time.time()),
             "url": f"https://github.com/{repo}/releases/tag/v{version}", "notes": notes_of(body, version),
+            "sections": sections_of(body, version),
             "level": level, "reason": reason, "needed": needed, "files": files}
 
 

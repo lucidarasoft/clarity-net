@@ -8,7 +8,8 @@ const released = at => {
   const days = Math.floor(Math.max(0, Date.now() / 1000 - at) / 86400);
   return !at ? "" : days < 1 ? "Released today" : days === 1 ? "Released yesterday" : `Released ${days} days ago`;
 };
-/* What's new in the version that runs, put in the page by server.page_for (web/release-notes.json); [] from source. */
+/* The release notes of the version that runs, in groups ([{title, notes}]), put in the page by server.page_for
+   (web/release-notes.json); [] from source. */
 const NOTES = /*NOTES*/[];
 const noteLine = line => String(line).replace(/^\s*[-*]\s+/, "").replace(/\s*\(#\d+\)\s*$/, "");
 /* One line of notes as HTML: escaped, and `code` (a command or address) shown as code, like on GitHub. */
@@ -152,7 +153,8 @@ function updClick(event) {
     closeMenu();
     return change("/api/update", {action: "later", for: later.dataset.later}, LATER_DONE[later.dataset.later]());
   }
-  if (button && button.dataset.upd === "mine") return openNotes(S.version, NOTES, `${REPO}/releases/tag/v${S.version}`);  // also read-only
+  if (button && button.dataset.upd === "mine")    // also read-only
+    return openNotes(`Release notes for ${S.version}`, NOTES, `${REPO}/releases/tag/v${S.version}`);
   if (!button || !u || button.disabled) return;
   const what = button.dataset.upd, L = u.latest;
   if (what === "later") {        // under the button, moved left just enough to stay on the screen
@@ -164,8 +166,8 @@ function updClick(event) {
     }
     return;
   }
-  if (what === "notes") return openNotes(L.version, L.notes, L.url);
-  if (what === "whatsnew") return openNotes(u.updated, u.notes, L && L.url);
+  if (what === "notes") return openNotes(`What's new in ${L.version}`, L.sections, L.url);
+  if (what === "whatsnew") return openNotes(`What's new in ${u.updated}`, u.sections, L && L.url);
   if (what === "seen") return change("/api/update", {action: "seen"});
   if (what === "details") return copyDetails();
   if (what === "check") return checkNow();
@@ -244,11 +246,13 @@ function lostDuringUpdate() {
   return updating;
 }
 
-/* ---------- What's new ---------- */
-function openNotes(version, notes, url) {
+/* ---------- What's new (an update) and Release notes (this version) ----------
+   The groups come from the headings of the release notes; notes with no headings are one list with no title. */
+function openNotes(title, sections, url) {
   const box = $("upd-notes");
-  box.innerHTML = `<header><h2 id="upd-notes-title">What's new in ${esc(version)}</h2><button class="ghost" type="button" data-close aria-label="Close">${I.close}</button></header>`
-    + `<ul>${(notes || []).map(n => `<li>${noteHTML(n)}</li>`).join("")}</ul>`
+  box.innerHTML = `<header><h2 id="upd-notes-title">${esc(title)}</h2><button class="ghost" type="button" data-close aria-label="Close">${I.close}</button></header>`
+    + `<div class="u-notes">${(sections || []).map(group => (group.title ? `<h3>${esc(group.title)}</h3>` : "")
+      + `<ul>${group.notes.map(n => `<li>${noteHTML(n)}</li>`).join("")}</ul>`).join("")}</div>`
     + `<footer>${url ? `<a class="btn sm" href="${esc(url)}" target="_blank" rel="noopener">Full notes on GitHub${I.ext}</a>` : ""}<button class="btn sm solid" type="button" data-close>Close</button></footer>`;
   box.showModal();
 }

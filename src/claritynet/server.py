@@ -34,6 +34,7 @@ from .alerts import Invalid, label, sessions_link
 from .log import log, plain
 from .store import BACKUP_MOST, CLEAN
 from .system import MAC, SYSTEM, ScanError, local_addresses
+from .update import note_groups
 from .vendors import download_vendors
 
 WEB = Path(__file__).with_name("web")
@@ -173,14 +174,17 @@ def font_face():
 
 @functools.lru_cache(maxsize=1)
 def release_notes():
-    """What's new in this version (Settings > About and updates): web/release-notes.json, written by the release build
-    (tools/version.py --notes). A source checkout has none, and a file left from another version is not shown."""
+    """The release notes of this version, in groups (Settings > About and updates > Release notes): web/release-notes.json,
+    written by the release build (tools/version.py --notes). A source checkout has none ([]), and a file left from
+    another version is not shown."""
     try:
         data = json.loads(web_file("release-notes.json"))
     except (OSError, ValueError):
         return []
     notes = data.get("notes") if isinstance(data, dict) and data.get("version") == __version__ else None
-    return [str(line)[:300] for line in notes[:40]] if isinstance(notes, list) else []
+    if not isinstance(notes, list):
+        return []
+    return note_groups(data.get("sections"), [str(line)[:300] for line in notes[:40]])
 
 
 def page_for(snapshot=None, nonce=None, base=""):

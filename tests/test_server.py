@@ -827,16 +827,20 @@ class Page(unittest.TestCase):
         real = server.web_file
         self.addCleanup(server.release_notes.cache_clear)
         line = "Health check at `/healthz` </script>"
-        page = notes({"version": server.__version__, "notes": [line]})
-        self.assertIn("const NOTES = " + json.dumps([line]).replace("<", "\\u003c") + ";", page)
+        grouped = [{"title": "Server mode", "notes": [line]}]
+        page = notes({"version": server.__version__, "notes": [line], "sections": grouped})
+        self.assertIn("const NOTES = " + json.dumps(grouped).replace("<", "\\u003c") + ";", page)
         self.assertNotIn("</script>\"", page)
+        plain = notes({"version": server.__version__, "notes": [line], "sections": []})     # no headings: no title made up
+        self.assertIn("const NOTES = " + json.dumps([{"title": "", "notes": [line]}]).replace("<", "\\u003c") + ";", plain)
         for other in ({"version": "0.9.0", "notes": [line]}, {"version": server.__version__, "notes": "x"}, [line], b"{broken"):
             self.assertIn("const NOTES = [];", notes(other))                    # another version's file, or a bad one
         with mock.patch.object(server, "web_file", side_effect=FileNotFoundError):
             server.release_notes.cache_clear()
             self.assertEqual(server.release_notes(), [])                         # a source checkout has none
         js = server.read_web("settings.js") + server.read_web("updates.js")
-        self.assertIn('NOTES.length ? `<button class="ab-notes" type="button" data-upd="mine"', js)
+        self.assertIn('NOTES.length ? `<button class="ab-notes" type="button" data-upd="mine" aria-haspopup="dialog">Release notes</button>`', js)
+        self.assertIn('(group.title ? `<h3>${esc(group.title)}</h3>` : "")', js)        # a heading only when the notes have one
         self.assertIn('`<li>${noteHTML(n)}</li>`', js)
         self.assertIn('esc(noteLine(line)).replace(/`([^`]+)`/g, "<code>$1</code>")', js)   # escaped first, then code
 

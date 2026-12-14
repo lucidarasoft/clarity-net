@@ -29,7 +29,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sign_update import notes_of
+from sign_update import notes_of, sections_of
 
 INIT = Path(__file__).resolve().parents[1] / "src" / "claritynet" / "__init__.py"
 FIELD = r'^(__{}__ = ")([^"]*)(")'                       # a comment may follow the value
@@ -88,7 +88,8 @@ def stamp(version, build, path=None):
 def write_notes(body, version, path=None):
     """What's new in this version, for Settings > About and updates: the same lines as the signed update file."""
     path = path or NOTES
-    path.write_text(json.dumps({"version": version, "notes": notes_of(body, version)}, ensure_ascii=False), encoding="utf-8")
+    path.write_text(json.dumps({"version": version, "notes": notes_of(body, version),
+                                "sections": sections_of(body, version)}, ensure_ascii=False), encoding="utf-8")
 
 
 def git_tags(*args):
