@@ -4,13 +4,20 @@
 @media (max-width:760px){
   .wrap{padding-top:14px}
   .bar{flex-wrap:nowrap;min-height:40px}
-  .brand .cidr{display:none}
+  .brand{flex:1;min-width:0;gap:8px}
+  .brand .brand-demo{display:none}
+  .brand #net-info{display:none}
+  .net-drop{flex:none}
+  .netchip{max-width:34vw}
+  .net-menu{position:fixed;left:12px;right:12px;top:58px;width:auto}
   .actions{width:auto;gap:6px}
   #status{display:none}
+  .ro-tag{padding-left:8px}
+  .ro-tag>span{display:none}                /* the eye and its "i" say it on a phone */
   .icon-btn,.ghost{width:38px;height:38px}
 
   /* summary row: count and status on the left, a mini radar on the right */
-  .hero{grid-template-columns:minmax(0,1fr) 112px;align-items:center;gap:14px;padding:16px 0 18px}
+  .hero{--dial:112px;grid-template-columns:minmax(0,1fr) var(--dial);align-items:center;gap:14px;padding:16px 0 18px}
   .count{gap:2px 10px}
   .count b{font-size:56px;letter-spacing:-.05em}
   .count span{font-size:18px}
@@ -19,11 +26,12 @@
   .m-status:empty{display:none}
   .m-status.stopped{display:inline-block}
   .hero-acts{margin-top:12px}
-  .watch-offer{width:calc(100% + 126px);max-width:none;margin-top:14px}     /* below the mini radar, so it takes the full width */
+  .watch-offer{width:calc(100% + var(--dial) + 14px);max-width:none;margin-top:14px}     /* below the mini radar, so it takes the full width */
   .hero.big .watch-offer{width:auto}
   .hero-acts .btn{height:34px;padding:0 12px;font-size:13px}
-  .dial{justify-self:end;width:112px;max-width:none;view-transition-name:dial;cursor:zoom-in}
+  .dial{justify-self:end;width:var(--dial);max-width:none;view-transition-name:dial;cursor:zoom-in}
   .dial>.info,.dial .marks,.dial .ticks,.dial .inet,.dial .sector-ico{display:none}
+  .hero:not(.big) .tip{display:none}     /* a name label on the mini radar would stick out past the screen's edge */
   .hero.big{grid-template-columns:minmax(0,1fr)}
   .hero.big .dial{grid-column:1/-1;justify-self:center;width:min(100%,380px);cursor:zoom-out}
   .hero.big .dial .marks,.hero.big .dial .ticks{display:block}
@@ -33,16 +41,30 @@
   /* tabs fill the width; tools stay compact */
   .views{margin-bottom:12px;padding-block:8px}
   .tabs button{height:34px;font-size:13.5px}
-  .tools{gap:8px}
-  .sort{font-size:12.5px}
+  .tools{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+  .tools .search{max-width:none}
+  .tools .seg{grid-column:1/-1;order:3;-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent);mask-image:linear-gradient(90deg,#000 88%,transparent)}
+  .view-btn{padding:0 12px}
+  .view-btn>span{display:none}
+  .view-menu{right:0}
+  .tools .chips{grid-column:1/-1;order:4;overflow-x:auto;scrollbar-width:none}
+  .act-tools{grid-template-columns:minmax(0,1fr) auto auto auto}
   .notice{padding:10px 12px;gap:8px}
   .notice .acts .btn{height:30px}
+  /* updates: What's new rises from the bottom; the notice keeps its buttons in one easy row */
+  .u-dlg{width:100%;max-width:none;max-height:85vh;margin:auto 0 0;border-radius:18px 18px 0 0}
+  .u-dlg[open]{animation:rise .3s var(--ease)}
+  .u-dlg footer{padding-bottom:max(16px,env(safe-area-inset-bottom))}
+  .watch-offer.u-note .u-acts .btn{height:34px}
+  /* the update row in Settings (a server is mostly seen from a phone): buttons share the full width */
+  .u-row:not(.side) .u-acts>.btn,.u-row:not(.side) .u-acts>.drop{flex:1 1 auto}
+  .u-row:not(.side) .u-acts>.btn,.u-row:not(.side) .u-acts>.drop>.btn{justify-content:center;width:100%}
 
   /* shorter charts */
   .bars{height:104px;margin-bottom:20px}
   .hbar small{font-size:10px}
   .ins-week .tile{padding:9px 11px}
-  .ins-week .tile b{font-size:20px}
+  .ins-week .tile b{font-size:clamp(15px,17cqi,20px)}
   .card{padding:12px 14px 13px}
 
   /* footer: hints first, then the LucidaraSoft line, then the tagline */
@@ -50,7 +72,13 @@
   .foot-meta{order:-1;gap:6px 18px}
 }
 @media (max-width:380px){
-  .hero{grid-template-columns:minmax(0,1fr) 92px}
-  .dial{width:92px}
+  .hero{--dial:92px}
+  .brand .star{flex:none}
+  .brand:has(.net-drop:not([hidden])) #brand{display:none}     /* the star and the network chip say enough here */
+  .views-in{gap:6px}
+  .tabs button{gap:4px;padding:0 4px;font-size:13px}     /* three tabs, 4-digit counts and the "i" fit 320 px */
+  .tabs i{padding:1px 5px}
   .count b{font-size:48px}
+  .kv dt{padding-right:10px}
+  .kv dd>span{white-space:normal;overflow-wrap:anywhere}     /* a full address that wraps beats one cut short */
 }

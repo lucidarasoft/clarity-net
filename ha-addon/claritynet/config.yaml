@@ -1,0 +1,36 @@
+# ClarityNet by LucidaraSoft (https://lucidarasoft.com)
+# Author: Oshan Pitigala
+# SPDX-License-Identifier: Apache-2.0
+# The Home Assistant add-on: the same image as Docker (ghcr.io/lucidarasoft/claritynet, Dockerfile), started with
+# the host network to see the devices. Home Assistant's panel (ingress) opens the dashboard with no password: ClarityNet
+# trusts only requests from the Supervisor's address (server.Handler.ingress_path). ClarityNet's own port asks for the
+# owner password. Options are read from /data/options.json (cli.from_addon). The release job writes the version.
+name: ClarityNet
+version: "0.0.0"
+slug: claritynet
+description: See every device on your network, with names, presence and alerts.
+url: https://github.com/lucidarasoft/clarity-net
+arch:
+  - aarch64
+  - amd64
+  - armv7
+image: ghcr.io/lucidarasoft/claritynet
+init: false
+startup: application
+boot: auto
+host_network: true
+privileged:
+  - NET_RAW
+ingress: true
+ingress_port: 8765
+panel_icon: mdi:radar
+panel_title: ClarityNet
+environment:
+  CLARITYNET_INSTALL: home-assistant
+options:
+  scan_every: 5
+  internet: "off"
+schema:
+  scan_every: list(1|5|15)
+  subnet: str?
+  internet: list(off|cloudflare|google)

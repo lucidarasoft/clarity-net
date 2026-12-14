@@ -6,7 +6,21 @@
 # MAJOR.MINOR in the tags (0 after a MINOR or MAJOR change). The build ID (time, run, attempt) is new each
 # build. "Re-run all jobs" keeps the version (the tag on this commit) with a new build ID; PyPI keeps the
 # files it already has. Pushes that change only docs or tests don't run.
+# Release notes: the merged pull request's body ({version} becomes the version, "Closes #N" and "Update:" lines
+# are left out), then a Full Changelog link. A pull request with no body gets GitHub's generated notes. The same
+# lines go inside every build (tools/version.py --notes), for "What's new in this version" in Settings.
+# The release stays a draft until the Windows installer is added and the "publish" job has signed
+# claritynet-update.json (tools/sign_update.py, key in the release-signing environment); then it goes public in
+# one step, so "latest" never points at a release without its installer or update file. Emergency stop for a bad
+# release: mark it pre-release or delete its claritynet-update.json; copies that haven't updated stop seeing it.
 # PyPI uses trusted publishing (no token): CONTRIBUTING.md > Versions and releases.
+# After that, the "docker" job builds the image ghcr.io/lucidarasoft/claritynet from the published wheel (tags X.Y.Z,
+# X.Y, X and latest; amd64, arm64, arm/v7), tests it, pushes it with SBOM and provenance, and signs it with cosign
+# (keyless, GitHub OIDC). It runs last, so a failed image never holds up the release; "Re-run failed jobs" retries it.
+# Then it publishes the Home Assistant add-on (ha-addon/) to the branch home-assistant with this version, so Home
+# Assistant offers the update only once its image exists. To hold a bad version back there, push the one before.
+# The image must be public (a new GitHub package is private, and only its settings page can change that): the job
+# checks that anyone can download it before it publishes the add-on.
 name: release
 
 on:
@@ -32,6 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write                           # to create the release and its tag
+      pull-requests: read                       # the merged pull request's body is the release notes
     outputs:
       version: ${{ steps.version.outputs.version }}
       build: ${{ steps.version.outputs.build }}
@@ -42,16 +57,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"                 # the newest stable Python
-      - name: Work out the version and build ID
+      - name: Work out the version and build ID, and put the notes inside
         id: version
-        run: python tools/version.py --release --run "$GITHUB_RUN_NUMBER" --attempt "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].body // ""' > "$RUNNER_TEMP/body.md"
+          python tools/version.py --release --run "$GITHUB_RUN_NUMBER" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --notes "$RUNNER_TEMP/body.md" >> "$GITHUB_OUTPUT"
       - name: Build the package and the one file
         run: |
           python -m pip install --upgrade build
           python -m build
           python tools/build_pyz.py
-          python dist/claritynet-*.pyz --version
-      - name: Create the GitHub Release (or refresh it on a re-run)
+          python dist/claritynet.pyz --version
+          python dist/claritynet.pyz --self-test       # every module imports and the page builds
+      - name: Create the GitHub Release as a draft (or refresh it on a re-run)
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ steps.version.outputs.version }}
@@ -62,8 +83,17 @@ jobs:
             body=$(gh release view "$TAG" --json body --jq .body)
             gh release edit "$TAG" --notes "Build: $BUILD"$'\n'"${body#*$'\n'}"
           else
-            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "ClarityNet ${TAG#v}" \
-              --notes "Build: $BUILD" --generate-notes
+            body=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].body // ""' \
+              | sed -E '/^(closes|fixes|resolves) #[0-9]+/Id; /^update:/Id' | sed "s/{version}/${TAG#v}/g")
+            if [ -n "${body//[[:space:]]/}" ]; then
+              since=$(git describe --tags --abbrev=0 2>/dev/null || true)
+              link=${since:+$'\n\n'"**Full Changelog**: https://github.com/$GITHUB_REPOSITORY/compare/$since...$TAG"}
+              gh release create "$TAG" dist/* --draft --target "$GITHUB_SHA" --title "ClarityNet ${TAG#v}" \
+                --notes "Build: $BUILD"$'\n\n'"$body$link"
+            else
+              gh release create "$TAG" dist/* --draft --target "$GITHUB_SHA" --title "ClarityNet ${TAG#v}" \
+                --notes "Build: $BUILD" --generate-notes
+            fi
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -77,6 +107,7 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write                           # to add the installer to the release
+      pull-requests: read                       # the notes inside the app: the merged pull request's body
     steps:
       - uses: actions/checkout@v4
         with:
@@ -84,21 +115,63 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
-      - name: Take the release's version and build ID
-        run: python tools/version.py --release --build "${{ needs.github-release.outputs.build }}"
+      - name: Take the release's version, build ID and notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].body // ""' > "$RUNNER_TEMP/body.md"
+          python tools/version.py --release --build "${{ needs.github-release.outputs.build }}" --notes "$RUNNER_TEMP/body.md"
       - name: Get the build tools (PyInstaller, Inno Setup)
         run: |
           python -m pip install "pyinstaller>=6,<7"
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
       - name: Build the installer
         run: python tools/installer/make_installer.py
+      - name: Start-up test of the built app
+        run: |
+          $run = Start-Process -FilePath "dist\ClarityNet\ClarityNet.exe" -ArgumentList "--self-test" -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "ClarityNet.exe --self-test failed with exit code $($run.ExitCode)" }
       - name: Add it to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "v${{ needs.github-release.outputs.version }}" "dist/ClarityNet-Setup-${{ needs.github-release.outputs.version }}.exe" --clobber
 
+  publish:                                      # the signed update file, then the release goes public in one step
+    needs: [github-release, windows-installer]
+    runs-on: ubuntu-latest
+    environment: release-signing                # holds UPDATE_SIGNING_KEY; allowed from main only
+    permissions:
+      contents: write                           # to add the update file and publish the release
+      pull-requests: read                       # the level line ("Update: critical - ...") is in the merged pull request
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Sign the update file and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          VERSION: ${{ needs.github-release.outputs.version }}
+          BUILD: ${{ needs.github-release.outputs.build }}
+        run: |
+          TAG="v$VERSION"
+          gh release download "$TAG" -D dist -p "*.exe" -p "*.pyz" -p "*.whl"     # the files exactly as published
+          previous=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)   # the latest public release
+          if [ -n "$previous" ] && [ "$previous" != "$TAG" ]; then
+            gh release download "$previous" -D previous -p claritynet-update.json || true   # older releases have none
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].body // ""' > body.md
+          python tools/sign_update.py --dist dist --version "$VERSION" --build "$BUILD" --body-file body.md \
+            --previous previous/claritynet-update.json
+          gh release upload "$TAG" dist/claritynet-update.json dist/claritynet-update.json.sig --clobber
+          gh release download "$TAG" -D check -p claritynet-update.json                 # what users will read
+          cmp check/claritynet-update.json dist/claritynet-update.json
+          gh release edit "$TAG" --draft=false --latest
+
   pypi:
-    needs: github-release
+    needs: [github-release, publish]            # after the GitHub release is public, so both offer the same version
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -111,3 +184,122 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           skip-existing: true                   # a re-run after a full release: PyPI keeps its files
+
+  docker:                                       # the image, from the wheel exactly as published (see the top)
+    needs: [github-release, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60                         # arm builds run in QEMU
+    permissions:
+      contents: write                           # to publish the Home Assistant add-on (branch home-assistant)
+      packages: write                           # to push to ghcr.io
+      id-token: write                           # keyless cosign signature (GitHub OIDC)
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/claritynet
+      VERSION: ${{ needs.github-release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Take the wheel from the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "v$VERSION" -D dist -p "claritynet-$VERSION-py3-none-any.whl"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Tags and labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=true
+          tags: |
+            type=semver,pattern={{version}},value=${{ env.VERSION }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.VERSION }}
+            type=semver,pattern={{major}},value=${{ env.VERSION }}
+      - name: Build the amd64 image to test it
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: claritynet:test
+          build-args: VERSION=${{ env.VERSION }}
+          cache-to: type=gha,mode=max
+      - name: Test it (version, start-up test, size, ping, health, setup code, --set-password, stop, Docker's own network)
+        run: |
+          docker run --rm claritynet:test --version | grep -F "ClarityNet $VERSION "
+          docker run --rm --read-only --tmpfs /tmp claritynet:test --self-test
+          size=$(docker image inspect claritynet:test --format '{{.Size}}')
+          echo "amd64 image: $((size / 1000000)) MB"
+          [ "$size" -lt 80000000 ]
+          docker run --rm --cap-drop ALL --cap-add NET_RAW --entrypoint ping claritynet:test -n -c 1 -W 1 127.0.0.1
+          docker run -d --name demo --cap-drop ALL --cap-add NET_RAW --cap-add NET_BIND_SERVICE \
+            --security-opt no-new-privileges:true --read-only --tmpfs /tmp --health-interval 3s \
+            claritynet:test --server --demo --data /data
+          for _ in $(seq 40); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' demo)" = healthy ] && break; sleep 3
+          done
+          docker inspect -f '{{.State.Health.Status}}' demo | grep -x healthy
+          docker logs demo 2>&1 | grep -F "enter the setup code"
+          pw=plum-vivid-otter-canal                       # docker exec -it ... --set-password needs a terminal: script(1)
+          if printf '%s\n%s\n' "$pw" "$pw" | script -qec "docker exec -it demo claritynet --set-password" /dev/null \
+              | grep -F "Password saved."; then echo "--set-password works"
+          else echo "::warning::docker exec -it claritynet claritynet --set-password could not be checked here"; fi
+          start=$(date +%s); docker stop demo; took=$(( $(date +%s) - start ))
+          echo "docker stop took $took s"; [ "$took" -lt 10 ]
+          docker logs demo 2>&1 | grep -F "Stopped, data saved."
+          docker run -d --name bridge claritynet:test     # no --network host: it must say so, not scan
+          for _ in $(seq 20); do
+            docker logs bridge 2>&1 | grep -qF "inside Docker's own network" && break; sleep 3
+          done
+          docker logs bridge 2>&1 | grep -F "inside Docker's own network"
+          docker rm -f demo bridge
+      - name: Build and push every platform
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          push: true
+          build-args: VERSION=${{ env.VERSION }}
+          cache-from: type=gha
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          provenance: mode=max
+          sbom: true
+      - uses: sigstore/cosign-installer@v3
+      - name: Sign the image, then check the signature as users will
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          cosign sign --yes "$IMAGE@$DIGEST"
+          cosign verify "$IMAGE:$VERSION" \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+      - name: Check that anyone can download the image
+        run: |
+          repo=${IMAGE#ghcr.io/}
+          token=$(curl -fsS "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r .token)
+          if ! curl -fsS -o /dev/null -H "Authorization: Bearer $token" \
+              -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" \
+              "https://ghcr.io/v2/$repo/manifests/$VERSION"; then
+            echo "::error::The image is private, so docker pull and the Home Assistant add-on fail. Make it public once: the organization's Packages > claritynet > Package settings > Change visibility > Public. Then choose Re-run failed jobs."
+            exit 1
+          fi
+      - name: Publish the Home Assistant add-on (branch home-assistant) with this version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          addon=$(mktemp -d)
+          cp -r ha-addon/. "$addon"
+          sed -i "s/^version: .*/version: \"$VERSION\"/" "$addon/claritynet/config.yaml"
+          grep -qx "version: \"$VERSION\"" "$addon/claritynet/config.yaml"
+          cd "$addon"
+          git init -q -b home-assistant
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "ClarityNet $VERSION for Home Assistant"
+          git push -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" HEAD:home-assistant

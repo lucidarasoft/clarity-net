@@ -1,0 +1,9 @@
+# ClarityNet by LucidaraSoft (https://lucidarasoft.com)
+# Author: Oshan Pitigala
+# SPDX-License-Identifier: Apache-2.0
+# The Home Assistant add-on repository. The release job (release.yml, "docker") copies this folder to the branch
+# home-assistant with each release's version, after its image is out; people add
+# https://github.com/lucidarasoft/clarity-net#home-assistant in Home Assistant (Add-on store > Repositories).
+name: ClarityNet by LucidaraSoft
+url: https://github.com/lucidarasoft/clarity-net
+maintainer: LucidaraSoft <https://lucidarasoft.com>

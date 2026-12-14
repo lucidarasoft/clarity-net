@@ -58,7 +58,7 @@ function clues(d) {
 
 /* ---------- open, close, move ---------- */
 function openWho(mode) {
-  if (SNAPSHOT || !S || shownAt === null) return;
+  if (readOnly() || !S || shownAt === null || viewingPast()) return;
   closeSettings();
   if (!whoOpen) whoBefore = document.activeElement;
   whoOpen = true;
@@ -134,7 +134,7 @@ function showCard(dir) {
     <div class="who-kinds" role="radiogroup" aria-label="Type">${Object.keys(KIND_SHORT).map(k =>
       `<button type="button" role="radio" aria-checked="${k === whoKind}" data-kind="${k}" aria-label="${KIND_SHORT[k]}" title="${KIND_SHORT[k]}">${kindIcon(k)}</button>`).join("")}</div>`;
   const findIcon = d.named || calm ? I.find : `<span class="find-hint">${I.find}</span>`;
-  const foot = `${whoFound ? "" : `<button class="link" type="button" data-who="find">${findIcon}Find it</button>`}<span class="grow"></span>
+  const foot = `${whoFound ? "" : `<button class="link" type="button" data-who="find">${findIcon}Find a device</button>`}<span class="grow"></span>
     <span class="who-hint"><kbd>Enter</kbd> saves</span>
     ${whoFound ? "" : '<button class="btn" type="button" data-who="skip">Skip</button>'}
     <button class="btn solid" type="button" data-who="save">${I.check}Save</button>`;
@@ -179,7 +179,7 @@ function showDone(dir) {
       <h3>${none ? "Every device has a name" : whoNamed ? "Nicely done" : "That's all for now"}</h3>
       <p>${none ? "Nothing new to look at. When a new device joins, it shows up here."
         : `${whoNamed} ${plural(whoNamed, "device", "devices")} named` + (left ? `, ${left} still without a name.` : ".")}</p>
-      <p class="who-tip">Not sure which device is which? Use <b>Find it</b>: turn a device off and on, and ClarityNet points to it.</p>
+      <p class="who-tip">Not sure which device is which? Use <b>Find a device</b>: turn a device off and on, and ClarityNet shows which one it is.</p>
     </div>`;
   const foot = `<button class="link" type="button" data-who="find">${I.find}Find a device</button><span class="grow"></span>
     <button class="btn solid" type="button" data-who="close">Close</button>`;

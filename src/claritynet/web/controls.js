@@ -27,11 +27,18 @@ rows.addEventListener("click", event => {
     else if (what === "known") change("/api/device", {key, known: !d.known}, d.known ? "Marked as unknown" : "Marked as known");
     else if (what === "wake") change("/api/wake", {key}, "Wake signal sent");
     else if (what === "ping") pingNow(key);
+    else if (what === "services") {
+      if (d.checking) return;                   // one check at a time; the line shows its progress
+      const deep = !!act.dataset.deep;
+      change("/api/services", deep ? {key, deep} : {key}, deep ? `Checking about 100 ports on ${d.name}, slowly` : `Checking ${d.name}, slowly`);
+    }
     else if (what === "clear-device") {
       if (act.dataset.sure) change("/api/clear", {what: "device", key}, "History cleared for " + d.name);
       else sure(act, "Click again to clear its history");
     }
-    else if (what === "watch") change("/api/device", {key, watch: !d.watch}, d.watch ? "Stopped watching " + d.name : `Watching ${d.name}` + (cfg().notify ? "" : ". Turn on desktop alerts with the bell"));
+    else if (what === "watch") change("/api/device", {key, watch: !d.watch}, d.watch ? "Stopped watching " + d.name : `Watching ${d.name}` + alertHint("watch"));
+    else if (what === "important") change("/api/device", {key, important: d.important ? 0 : 15}, d.important ? `${d.name} is no longer important` : `Alert if ${d.name} is offline for 15 min` + alertHint("important"));
+    else if (what === "important-time") change("/api/device", {key, important: +act.dataset.min}, `Alert if ${d.name} is offline for ${act.dataset.min} min`);
     else if (what === "open-files" || what === "open-rdp") openOnComputer(key, what === "open-files" ? "files" : "rdp");
     else if (what === "forget") {
       if (act.dataset.sure) { open.delete(key); change("/api/forget", {key}, "Forgot " + d.name); }
@@ -79,6 +86,7 @@ $("known-all").addEventListener("click", () => {
 });
 
 $("scan").innerHTML = I.refresh;
+$("ro-tag").innerHTML = `${I.eye}<span>Viewing only</span>${info("viewer")}`;
 $("scan").addEventListener("click", scan);
 /* A button that asks once more before doing something that can't be undone. */
 function sure(button, text) {
@@ -107,49 +115,67 @@ async function openOnComputer(key, what) {
   catch (err) { toast(err.fromScanner ? err.message : "The scanner has stopped"); }
 }
 
-function closeMenu() { $("export-menu").hidden = true; $("export").setAttribute("aria-expanded", "false"); }
+/* Menus (export, networks, view options) open under their button; one at a time. */
+function closeMenu() {
+  document.querySelectorAll(".drop > .menu").forEach(menu => { menu.hidden = true; menu.previousElementSibling.setAttribute("aria-expanded", "false"); });
+}
+function toggleMenu(button, fill) {
+  const menu = button.nextElementSibling, opening = menu.hidden;
+  closeMenu();
+  if (!opening) return;
+  if (fill) fill();
+  menu.hidden = false;
+  button.setAttribute("aria-expanded", "true");
+  const first = (finePointer && menu.querySelector("[data-autofocus]"))       // a search box: type at once (not on phones: no keyboard pop-up)
+    || menu.querySelector("[role=menuitemradio][aria-checked=true]") || menu.querySelector("[role^=menuitem]:not([hidden]), select");
+  if (first) first.focus();
+}
 $("export").innerHTML = I.down;
-$("export").addEventListener("click", () => {
-  const menu = $("export-menu");
-  menu.hidden = !menu.hidden;
-  $("export").setAttribute("aria-expanded", String(!menu.hidden));
-  if (!menu.hidden) menu.querySelector("button:not([hidden])").focus();
+$("export").addEventListener("click", () => toggleMenu($("export")));
+$("net").addEventListener("click", () => toggleMenu($("net"), networkMenu));
+$("net-menu").addEventListener("click", event => {
+  const t = event.target, pick = t.closest("[data-net]"), rename = t.closest("[data-rename]"), forget = t.closest("[data-forget]"), bell = t.closest("[data-bell]");
+  if (t.closest(".nm-input, .nm-search")) return;
+  if (bell) ringBell(bell.dataset.bell);
+  else if (t.closest("[data-notify]")) alertsOn();
+  else if (rename) renameInPlace(rename.dataset.rename, $("net-menu").querySelector(".nm-list"), networkMenu);
+  else if (forget) forgetNetwork(forget);
+  else if (t.closest("[data-manage]")) { const q = $("nm-q") ? $("nm-q").value : ""; closeMenu(); openSettings("networks", {query: q}); }
+  else if (pick) { closeMenu(); if (pick.dataset.net !== S.viewing) showNetwork(pick.dataset.net); }
 });
+$("net-menu").addEventListener("input", event => { if (event.target.id === "nm-q") networkMenu(); });
+$("net-menu").addEventListener("keydown", event => {           // Enter in the search box opens the first match
+  const first = event.key === "Enter" && event.target.id === "nm-q" && $("net-menu").querySelector(".nm-list [data-net]");
+  if (first) { event.preventDefault(); first.click(); }
+});
+$("net-on").addEventListener("click", () => change("/api/network", {id: S.viewing, alerts: true}, "Alerts on for this network"));
+$("net-off").addEventListener("click", () => change("/api/network", {id: S.viewing, alerts: false}));
+$("back-net").addEventListener("click", () => showNetwork(""));
 $("export-menu").addEventListener("click", async event => {
   const item = event.target.closest("[data-export]");
   if (!item) return;
   closeMenu();
-  const at = new Date((S.finished || Date.now() / 1000) * 1000), two = n => String(n).padStart(2, "0");
-  const stamp = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}`;
   let blob;
   if (item.dataset.export === "csv") {
-    const cell = v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
     const iso = t => t ? new Date(t * 1000).toISOString() : "";
-    const lines = [["Name", "Type", "Group", "Status", "IP address", "Hardware address", "Maker", "Host name", "Answer ms", "Known", "First seen", "Last seen", "Note"]]
+    blob = csv([["Name", "Type", "Group", "Status", "IP address", "Hardware address", "Maker", "Host name", "Answer ms", "Known", "First seen", "Last seen", "Note"]]
       .concat(S.devices.map(d => [d.name, kindName(d.kind), d.group, d.self ? "This computer" : d.away ? "Away" : d.responding ? "Online" : "Quiet",
-        d.ip, d.mac, d.vendor, d.host, d.ms == null ? "" : d.ms, d.known ? "yes" : "no", iso(d.first_seen), iso(d.last_seen), d.note]));
-    blob = new Blob(["﻿" + lines.map(line => line.map(cell).join(",")).join("\r\n")], {type: "text/csv"});
+        d.ip, d.mac, d.vendor, d.host, d.ms == null ? "" : d.ms, d.known ? "yes" : "no", iso(d.first_seen), iso(d.last_seen), d.note])));
   } else {
     try {
-      const res = await fetch("/api/export", {headers: {"X-ClarityNet": "1"}, cache: "no-store"});
+      const res = await fetch(BASE + "/api/export", {headers: Object.assign({"X-ClarityNet": "1"}, viewNet ? {"X-ClarityNet-Net": viewNet} : {}), cache: "no-store"});
+      if (res.status === 401) return signedOut();
       if (!res.ok) throw new Error("export failed");
       blob = new Blob([await res.text()], {type: "text/html"});
     } catch (err) { halted(); return toast("The scanner has stopped"); }
   }
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = `claritynet-${stamp}.${item.dataset.export}`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(link.href), 4000);
-  toast("Saved " + link.download, I.check);
+  saveFile(blob, "", item.dataset.export);
 });
 
 $("get-makers").addEventListener("click", async event => {
   const button = event.currentTarget;
   button.disabled = true;
-  button.textContent = "Downloading…";
+  button.textContent = "Downloading";
   try {
     S = await api("/api/makers", "POST");
     render(true);
@@ -162,9 +188,17 @@ $("get-makers").addEventListener("click", async event => {
 });
 
 document.addEventListener("keydown", event => {
+  if (locked) return;                                           // the sign-in card: keys are for its form
   const typing = event.target.matches("input, textarea, select");
   if (event.key === "Escape") {
+    const tipShown = pop.classList.contains("show");
     hideTip();
+    if (document.querySelector("dialog[open]")) return;          // the dialog closes itself; what is under it stays
+    if (settingsOpen) {                                          // a tip, then a menu, then Settings' own steps (settings.js)
+      if (tipShown) return;
+      if (document.querySelector(".drop > .menu:not([hidden])")) return closeMenu();
+      return settingsEscape(event);
+    }
     closeMenu();
     closeSettings();
     closeWho();
@@ -173,23 +207,25 @@ document.addEventListener("keydown", event => {
     return;
   }
   if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (settingsOpen && event.key !== ",") return;                // Settings is a dialog: the page's keys wait
   if (event.key === "/") { event.preventDefault(); $("q").focus(); }
   else if (event.key === "r" || event.key === "R") scan();
-  else if (event.key === "," && !SNAPSHOT) settingsOpen ? closeSettings() : openSettings();
+  else if (event.key === "," && !SNAPSHOT) settingsOpen ? closeAsked() : openSettings();
   else if ((event.key === "n" || event.key === "N") && !whoOpen) openWho("review");
   else if ((event.key === "f" || event.key === "F") && !whoOpen) openWho("find");
   else if (event.key >= "1" && event.key <= "3") showView(VIEWS[+event.key - 1]);
 });
 
 /* Once a second: count down. Every few seconds: pick up scans the scanner started on its own. */
-if (!SNAPSHOT) setInterval(() => { if (!document.hidden) bar(); }, 1000);
-/* Once stopped, look for the scanner every 12 seconds, so a restart brings the page back to life. */
+if (!SNAPSHOT) setInterval(() => { if (!document.hidden) { bar(); tickUpdate(); } }, 1000);
+/* Once stopped, look for the scanner every 12 seconds (every 3 during an update), so a restart brings the page back to life. */
 let tick = 0;
-if (!SNAPSHOT) setInterval(() => { if (!polling && !document.hidden && (!stopped || ++tick % 4 === 0)) poll(); }, 3000);
+if (!SNAPSHOT) setInterval(() => { if (!polling && !document.hidden && (!stopped || updating || ++tick % 4 === 0)) poll(); }, 3000);
+/* Keep the "away 5 min ago" times fresh without disturbing anyone: once a minute, and when the tab is shown again. */
+function freshAway() { if (S && !S.scanning && S.devices && S.devices.some(d => d.away)) render(); }
 /* Back on the tab: catch up at once instead of at the next tick. */
-if (!SNAPSHOT) document.addEventListener("visibilitychange", () => { if (!document.hidden) { bar(); if (!stopped) poll(); } });
-/* Keep the "away 5 min ago" times fresh without disturbing anyone. */
-if (!SNAPSHOT) setInterval(() => { if (S && !S.scanning && S.devices && S.devices.some(d => d.away)) render(); }, 60000);
+if (!SNAPSHOT) document.addEventListener("visibilitychange", () => { if (!document.hidden) { bar(); freshAway(); if (!stopped) poll(); } });
+if (!SNAPSHOT) setInterval(() => { if (!document.hidden) freshAway(); }, 60000);
 
 fillInfo(document);
 $("q").insertAdjacentHTML("afterend", I.search);
@@ -205,11 +241,13 @@ $("group").addEventListener("change", event => { groupSel = event.target.value; 
 let compact = keep.get("density", "roomy") === "compact";
 function paintDensity() {
   document.querySelector(".list").classList.toggle("compact", compact);
-  $("density").innerHTML = compact ? I.roomy : I.dense;
-  $("density").setAttribute("aria-pressed", String(compact));
-  $("density").title = $("density").ariaLabel = compact ? "Roomy rows" : "Compact rows";
+  $("density").setAttribute("aria-checked", String(compact));
 }
 $("density").addEventListener("click", () => { compact = !compact; keep.set("density", compact ? "compact" : "roomy"); paintDensity(); });
+/* The View button: group, sort and row size. A group that filters the list also shows as a chip beside it. */
+$("view-btn").innerHTML = `${I.sliders}<span>View</span>`;
+$("view-btn").addEventListener("click", () => toggleMenu($("view-btn")));
+$("chips").addEventListener("click", event => { if (event.target.closest("[data-chip]")) { groupSel = ""; $("group").value = ""; renderList(); } });
 paintDensity();
 
 /* Phones show a mini radar next to the count; a tap grows it to full size, another tap shrinks it. */
@@ -232,7 +270,17 @@ $("gear").innerHTML = I.gear;
 const THEMES = ["auto", "light", "dark"];
 $("theme").hidden = !SNAPSHOT;
 $("theme").addEventListener("click", event => setTheme(THEMES[(THEMES.indexOf(theme) + 1) % 3], event.currentTarget));
-$("set-close").innerHTML = I.close;
 $("settings").inert = true;
 if (!calm) startRadar();
 if (SNAPSHOT) { S = SNAPSHOT; draw(SNAPSHOT); } else { bar(); poll(); }
+/* The page reloaded itself on a new version (updates.js), or after setup (auth.js): say so once. */
+try {
+  const updated = sessionStorage.getItem("claritynet:updated");
+  if (updated) { sessionStorage.removeItem("claritynet:updated"); toast(`Updated to ${updated}`, I.check); }
+  if (sessionStorage.getItem("claritynet:welcome")) {
+    sessionStorage.removeItem("claritynet:welcome");
+    toast(homeTipWanted() ? "You're all set" : "Bookmark this page, or add it to your home screen.", I.star, 7000);   // phones get the home screen tip
+  }
+} catch (err) { /* private mode */ }
+/* Server mode, back to this page after signing out: never show a stale copy. */
+if (!SNAPSHOT) addEventListener("pageshow", event => { if (event.persisted) location.reload(); });

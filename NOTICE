@@ -8,3 +8,17 @@ does not grant permission to use them (see section 6 of the License).
 This product includes the Inter typeface (src/claritynet/web/fonts/inter-latin.woff2),
 Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter), licensed under the
 SIL Open Font License, Version 1.1 (src/claritynet/web/fonts/OFL.txt).
+
+src/claritynet/ed25519.py is based on the Python code in RFC 8032, section 6.
+Copyright (c) 2017 IETF Trust and the persons identified as authors of the code. All rights reserved.
+Redistribution and use in source and binary forms, with or without modification, is permitted pursuant to,
+and subject to the license terms contained in, the Simplified BSD License set forth in Section 4.c of the
+IETF Trust's Legal Provisions Relating to IETF Documents (https://trustee.ietf.org/license-info).
+
+src/claritynet/web/words.txt is the EFF short word list 1 (https://www.eff.org/dice), by the Electronic
+Frontier Foundation, licensed under the Creative Commons Attribution 3.0 License
+(https://creativecommons.org/licenses/by/3.0/). Changed: the word "yo-yo" is left out.
+
+src/claritynet/web/common-passwords.txt is taken from xato-net-10-million-passwords-100000.txt in SecLists
+(https://github.com/danielmiessler/SecLists), Copyright (c) 2018 Daniel Miessler, licensed under the MIT License
+(https://opensource.org/license/mit). Changed: only the entries of 15 or more characters are kept, in lower case.

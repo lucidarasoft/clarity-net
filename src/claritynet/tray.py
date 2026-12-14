@@ -1,9 +1,11 @@
 # ClarityNet by LucidaraSoft (https://lucidarasoft.com)
 # Author: Oshan Pitigala
 # SPDX-License-Identifier: Apache-2.0
-"""The ClarityNet icon in the Windows notification area of the taskbar: click it to
-open the dashboard; right-click for Open, Scan now and Quit. Hovering it shows how many devices are here; a small
-orange dot on it means there are new devices nobody looked at yet. Windows only, through ctypes (standard library).
+"""The ClarityNet icon in the Windows notification area of the taskbar: click it to open the dashboard; right-click
+for Open ClarityNet, Scan now (and Update to X.Y.Z when there is one) and Quit ClarityNet. Hovering it shows how many
+devices are here; a small orange dot on it means there are new devices nobody looked at yet. Windows only, through
+ctypes (standard library). In server mode (Companion, ClarityNet --tray) the menu is Open ClarityNet, Scan now, Hide
+this icon and Stop ClarityNet.
 
 One thread runs the icon's message loop. It waits inside Windows until something happens to the icon, so it
 uses no CPU while nobody touches it."""
@@ -17,7 +19,15 @@ from .system import SYSTEM
 from .vendors import cache_dir
 
 WEB = Path(__file__).parent / "web"
-MENU = (("Open ClarityNet", "open"), ("Scan now", "scan"), None, ("Quit", "quit"))   # None: a line
+MENU = (("Open ClarityNet", "open"), ("Scan now", "scan"), None, ("Quit ClarityNet", "quit"))   # None: a line
+SERVER_MENU = (("Open ClarityNet", "open"), ("Scan now", "scan"), None, ("Hide this icon", "hide"),
+               ("Stop ClarityNet", "stop"))    # Companion: the server keeps running unless the last one is chosen
+ASK_EVERY = 10                                  # Companion: seconds before it asks again a server that didn't answer
+TRAY_WAIT = 50                                  # Companion: the server answers at once on a change, else after this (s)
+WAIT_FIRST = 180                                # Companion: at sign-in, the server at boot may answer this much later (s)
+MB_YESNO, MB_ICONWARNING, MB_DEFBUTTON2, IDYES = 0x4, 0x30, 0x100, 6
+STOP_TITLE = "Stop ClarityNet?"
+STOP_TEXT = "Other devices cannot open ClarityNet until it starts again. It starts again when Windows restarts."
 TRAY_MESSAGE = 0x8000 + 1                       # WM_APP + 1: what Windows sends when the icon is clicked
 TRAY_UPDATE = 0x8000 + 2                        # WM_APP + 2: new counts to show (sent by show())
 WM_NULL, WM_DESTROY, WM_CLOSE, WM_LBUTTONUP, WM_RBUTTONUP = 0x0000, 0x0002, 0x0010, 0x0202, 0x0205
@@ -26,11 +36,12 @@ MF_SEPARATOR, TPM_RIGHTBUTTON, TPM_RETURNCMD = 0x800, 0x2, 0x100
 IMAGE_ICON, LR_LOADFROMFILE, SM_CXSMICON = 1, 0x10, 49
 
 
-def tip_text(started, status=None):
-    """What hovering the icon says: 'ClarityNet · 12 devices, 9 online · 2 new', then 'Running since 1 Dec, 09:42'.
-    `status` is (devices here, online, new), or None before the first scan."""
+def tip_text(started, status=None, update=""):
+    """What hovering the icon says: 'ClarityNet · 12 devices, 9 online · 2 new', then 'Running since 1 Dec, 09:42',
+    and 'Update available: 1.2.0' when there is one. `status` is (devices here, online, new), or None before the
+    first scan. Windows shows at most 127 characters."""
     then = time.localtime(started)
-    since = f"Running since {then.tm_mday} {time.strftime('%b, %H:%M', then)}"
+    since = f"Running since {then.tm_mday} {time.strftime('%b, %H:%M', then)}" + (f"\nUpdate available: {update}" if update else "")
     if status is None:
         return f"ClarityNet\n{since}"
     here, online, new = status
@@ -52,10 +63,11 @@ def icon_file(name="claritynet.ico"):
 
 
 class Tray:
-    """`actions` maps "open", "scan" and "quit" to what they do; they run on the icon's thread."""
+    """`actions` maps each choice of `menu` ("open", "scan", "quit"; Companion: "hide", "stop"), and "update" when this
+    copy can update, to what it does; they run on the icon's thread."""
 
-    def __init__(self, actions, started):
-        self.actions, self.started, self.status = actions, started, None
+    def __init__(self, actions, started, menu=MENU):
+        self.actions, self.started, self.menu, self.status, self.update = actions, started, menu, None, ""
         self.hwnd, self.thread, self.ready = None, None, threading.Event()
 
     def start(self):
@@ -73,19 +85,26 @@ class Tray:
             ctypes.windll.user32.PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
             self.thread.join(3)
 
-    def show(self, here, online, new):
-        """New counts, after a scan or a change. Called from any thread; the icon's own thread draws them, and
-        only when they changed, so this costs nothing between scans."""
+    def show(self, here, online, new, update=""):
+        """New counts (and the version an update would bring, or ""), after a scan or a change. Called from any
+        thread; the icon's own thread draws them, and only when they changed, so this costs nothing between scans."""
         status = (here, online, new)
-        if status == self.status:
+        if status == self.status and update == self.update:
             return
-        self.status = status
+        self.status, self.update = status, update
         if self.hwnd:
             ctypes.windll.user32.PostMessageW(self.hwnd, TRAY_UPDATE, 0, 0)
 
+    def entries(self):
+        """The menu now: `menu`, with "Update to X.Y.Z" after "Scan now" while an update waits."""
+        menu = list(self.menu)
+        if self.update and "update" in self.actions:
+            menu.insert(2, (f"Update to {self.update}", "update"))
+        return menu
+
     def choose(self, number):
         """A menu choice by its number (1 = the first entry); unknown numbers do nothing."""
-        entries = [entry for entry in MENU if entry]
+        entries = [entry for entry in self.entries() if entry]
         if 1 <= number <= len(entries):
             self.actions[entries[number - 1][1]]()
 
@@ -124,13 +143,13 @@ class Tray:
 
         def describe():
             data.hIcon = icons[bool(self.status and self.status[2])]
-            data.szTip = tip_text(self.started, self.status)
+            data.szTip = tip_text(self.started, self.status, self.update)[:127]
         describe()
 
         def menu(hwnd):
             popup = user32.CreatePopupMenu()
             number = 0
-            for entry in MENU:
+            for entry in self.entries():
                 if entry:
                     number += 1
                     user32.AppendMenuW(popup, 0, number, entry[0])
@@ -175,3 +194,80 @@ class Tray:
         while self.hwnd and user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
             user32.TranslateMessage(ctypes.byref(message))
             user32.DispatchMessageW(ctypes.byref(message))
+
+
+def only_one():
+    """Windows: no other notification area icon of ClarityNet --tray runs for this person (a named mutex, held until
+    this process ends). Returns False when one does."""
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    return bool(kernel32.CreateMutexW(None, False, "Local\\ClarityNetTray")) and kernel32.GetLastError() != 183   # ERROR_ALREADY_EXISTS
+
+
+def sure_to_stop():
+    """Ask first, in a Windows box: other devices lose the dashboard. True for Yes (No is the default button)."""
+    return ctypes.windll.user32.MessageBoxW(None, STOP_TEXT, STOP_TITLE, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES
+
+
+class Companion:
+    """ClarityNet --tray, from the sign-in entry (actions.set_tray): only the notification area icon, for the server at
+    boot on this computer, which has no desktop to show one. It never scans and opens no port. It asks the server
+    (`ask(path, data, timeout)`: the answer, or None; on 127.0.0.1 with the key in running.json, like --quit) for the
+    tooltip's counts, and the server answers when they change or after TRAY_WAIT seconds; a server that doesn't answer
+    is asked again after ASK_EVERY seconds. The icon goes while the server doesn't answer (an update, a restart) and
+    comes back with it. It ends when its option is off, after Hide this icon or Stop ClarityNet, or once the
+    server is gone with its sign-in entry (`entry_gone()`). `open_page()` opens the dashboard; `notify(title, body)`
+    a desktop notice."""
+
+    def __init__(self, ask, open_page, entry_gone, notify):
+        self.ask, self.open_page, self.entry_gone, self.notify = ask, open_page, entry_gone, notify
+        self.done, self.icon, self.seen, self.rev = threading.Event(), None, False, None
+
+    def run(self):
+        since = time.monotonic()
+        while self.step(since) and not self.done.wait(0 if self.rev is not None else ASK_EVERY):
+            pass
+        self.hide()
+
+    def step(self, since):
+        """One look at the server. False when the icon has nothing more to do."""
+        answer = self.ask("/api/tray", {"after": self.rev, "wait": TRAY_WAIT}, TRAY_WAIT + 10)
+        self.rev = answer.get("rev") if isinstance(answer, dict) and type(answer.get("rev")) is int else None   # None: wait first
+        if not isinstance(answer, dict):
+            self.hide()
+            return not (self.entry_gone() and (self.seen or time.monotonic() - since > WAIT_FIRST))
+        self.seen = True
+        if not answer.get("tray"):                # Settings > General: the icon is off
+            return False
+        if self.icon and self.icon.started != answer.get("started"):
+            self.hide()                           # a new start of the server (an update): its own "Running since"
+        if not self.icon:
+            self.icon = Tray({"open": self.open_page, "scan": self.scan, "hide": self.hide_icon, "stop": self.stop},
+                             answer.get("started") or time.time(), SERVER_MENU)
+            if not self.icon.start():
+                return False
+        counts = answer.get("counts")
+        if counts:
+            self.icon.show(*counts)
+        return True
+
+    def hide(self):
+        if self.icon:
+            self.icon.stop()
+            self.icon = None
+
+    def scan(self):
+        self.ask("/api/scan", {})
+
+    def hide_icon(self):
+        """Hide this icon: also at the next sign-in (the option goes off), and say how to show it again."""
+        self.ask("/api/settings", {"tray": False})
+        self.notify("The ClarityNet icon is hidden", "The server keeps running. To show the icon again, open ClarityNet, "
+                                                     "then Settings > General.")
+        self.done.set()
+
+    def stop(self):
+        """Stop ClarityNet: the server saves and stops (--quit); the task starts it again at the next boot."""
+        if sure_to_stop():
+            self.ask("/api/quit", {})
+            self.done.set()

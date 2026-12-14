@@ -1,0 +1,24 @@
+# ClarityNet by LucidaraSoft (https://lucidarasoft.com)
+# Author: Oshan Pitigala
+# SPDX-License-Identifier: Apache-2.0
+name: Feature request
+description: An idea to make ClarityNet better
+labels: [enhancement]
+type: Feature
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: The problem or need, in your own words.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How ClarityNet could help. A sketch or an example from another app is welcome.
+  - type: textarea
+    id: other
+    attributes:
+      label: What else have you tried?

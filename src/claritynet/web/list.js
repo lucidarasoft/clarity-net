@@ -1,11 +1,15 @@
 /* ClarityNet by LucidaraSoft (https://lucidarasoft.com). Author: Oshan Pitigala. SPDX-License-Identifier: Apache-2.0 */
 /* ---------- drawing ---------- */
+let roleShown = null;                  // server mode: "owner" or "viewer", as the page was drawn
 function draw(state) {
+  if (roleShown && state.role !== roleShown) return location.reload();   // signed in again as someone else: draw it all anew
+  roleShown = state.role || null;
   S = state;
-  if (stopped) { stopped = false; scope.classList.remove("off"); toast("Scanner is running again"); }
+  if (stopped) { stopped = false; scope.classList.remove("off"); if (!updating) toast("Scanner is running again"); }
+  watchUpdate();
+  if (linkedSettings !== null && !locked) { const page = linkedSettings; linkedSettings = null; openSettings(page); }   // a #settings/ link (views.js)
   const net = S.network || {};
-  $("brand").textContent = S.demo ? "ClarityNet demo" : "ClarityNet";
-  $("net").textContent = net.cidr || "";
+  setHTML($("brand"), S.demo ? 'ClarityNet<span class="brand-demo"> demo</span>' : "ClarityNet");
   if ($("net-info").dataset.cidr !== (net.cidr || "")) {      // only when it changes, so an open "i" stays put
     $("net-info").dataset.cidr = net.cidr || "";
     $("net-info").innerHTML = net.cidr ? info("net") : "";
@@ -30,6 +34,7 @@ function draw(state) {
     render(true);
     announce();
     notifyWatched();
+    if (linkedDevice) { openDevice(linkedDevice); linkedDevice = ""; }      // an alert's link (views.js)
   } else if (shownAt === null) {
     showWaiting();
   } else if (!S.scanning) {
@@ -40,7 +45,7 @@ function draw(state) {
 
 function showWaiting() {
   $("first").hidden = !!SNAPSHOT;
-  setHTML($("first"), `<b>Looking around your network</b>${S && S.phase ? `<small>${esc(S.phase)}</small>` : ""}`);
+  setHTML($("first"), `<b>Scanning your network</b>${S && S.phase ? `<small>${esc(S.phase)}</small>` : ""}`);
   if (!rows.children.length) {
     rows.innerHTML = [46, 62, 38, 54, 44].map((width, i) => `<li class="row wait" style="--i:${i}"><div class="cols main">
       <span class="ico"></span>
@@ -76,13 +81,18 @@ function render(force) {
   if (S.error) return showError();
   $("err").hidden = true;
   $("first").hidden = true;
+  networkChip();                       // here, not in draw: a rename or forget from this page only renders
+  const past = viewingPast(), shown = shownNetwork();
   const devs = S.devices, present = devs.filter(d => !d.away), others = present.filter(d => !d.self);
   const counts = Object.fromEntries(Object.entries(FILTERS).map(([key, [, fn]]) => [key, devs.filter(fn).length]));
 
   $("count").classList.remove("wait");
-  number($("n-total"), present.length);
-  $("n-label").innerHTML = plural(present.length, "device", "devices") + (present.length <= 1 ? info("alone") : "");
-  $("stats").hidden = false;
+  number($("n-total"), past ? devs.length : present.length);
+  $("n-label").innerHTML = past ? `${plural(devs.length, "device", "devices")} seen on ${esc(shown.name)}`
+    : plural(present.length, "device", "devices") + (present.length <= 1 ? info("alone") : "");
+  $("stats").hidden = past;
+  scope.classList.toggle("off", past);
+  $("dial").classList.toggle("past", past);
   $("n-on").textContent = others.filter(d => d.responding).length;
   for (const key of ["quiet", "away", "new"]) {
     $("n-" + key).textContent = counts[key];
@@ -90,7 +100,8 @@ function render(force) {
   }
 
   const router = present.find(d => d.gateway);
-  $("hero-acts").hidden = !!SNAPSHOT;
+  $("hero-acts").hidden = !!SNAPSHOT || past || (viewer() && !router);
+  $("find-btn").hidden = viewer();
   $("router").hidden = !router;
   if (router) {
     $("router").href = router.web || `http://${router.ip}/`;
@@ -101,20 +112,29 @@ function render(force) {
 
   const fresh = devs.filter(d => d.new), nameless = toReview().filter(d => !d.away && !d.new);
   const later = keep.get("later", "").split(","), askNames = nameless.some(d => !later.includes(d.key));
-  $("notice").hidden = (!fresh.length && !askNames) || !!SNAPSHOT;
-  $("notice").classList.toggle("new", !!fresh.length);
-  $("notice-text").innerHTML = fresh.length === 1 ? `New device: ${esc(fresh[0].name)}${info("new")}`
+  const ask = !past && !!shown && !shown.asked && !readOnly() && alertsAny();    // a new network: may it send alerts? (only asked while alerts go somewhere)
+  const mode = past ? "past" : ask ? "ask" : fresh.length ? "new" : askNames ? "names" : "";
+  $("notice").hidden = !mode || (readOnly() && !past);         // family view: no naming or marking; only "Viewing <network>"
+  $("notice").className = "notice " + mode;
+  const here = connectedNetwork();
+  $("notice-text").innerHTML = mode === "past" ? `Viewing ${esc(shown.name)}<span class="nt-sub">Last seen ${esc(when(shown.last_seen))}</span>${info("viewing")}`
+    : mode === "ask" ? `New network: ${esc(shown.name)}<span class="nt-sub">Alerts for it?</span>${info("newnet")}`
+    : fresh.length === 1 ? `New device: ${esc(fresh[0].name)}${info("new")}`
     : fresh.length ? `${fresh.length} new devices${info("new")}`
     : `${nameless.length} ${plural(nameless.length, "device has", "devices have")} no name${info("noname")}`;
-  $("known-all").hidden = !fresh.length;
-  $("later").hidden = !!fresh.length;
-  document.title = (fresh.length ? `(${fresh.length}) ` : "") + "ClarityNet";
+  $("known-all").hidden = mode !== "new";
+  $("review").hidden = mode !== "new" && mode !== "names";
+  $("later").hidden = mode !== "names";
+  $("net-off").hidden = $("net-on").hidden = mode !== "ask";
+  $("back-net").hidden = mode !== "past" || !here || !!SNAPSHOT;
+  if (here) setText($("back-net"), `Back to ${here.name}`);
+  document.title = past ? `${shown.name} · ClarityNet` : fresh.length ? `${fresh.length} new · ClarityNet` : "ClarityNet";   // say what the number is
 
   $("tools").hidden = false;
-  $("makers").hidden = !!SNAPSHOT || S.vendors;
+  $("makers").hidden = readOnly() || S.vendors;
   if (!counts[filter]) filter = "all";
   setHTML($("seg"), Object.entries(FILTERS).filter(([key]) => key === "all" || counts[key])
-    .map(([key, [label]]) => `<button type="button" data-filter="${key}" aria-pressed="${key === filter}">${label}<i>${counts[key]}</i></button>`).join(""));
+    .map(([key, [label]]) => `<button type="button" data-filter="${key}" aria-pressed="${key === filter}"${counts[key] >= 1000 ? ` title="${counts[key]}"` : ""}>${label}<i>${short(counts[key])}</i></button>`).join(""));
 
   const groups = [...new Set(devs.map(d => d.group).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   if (groupSel && !groups.includes(groupSel)) groupSel = "";
@@ -124,28 +144,29 @@ function render(force) {
 
   mixedLinks = new Set(present.map(d => d.link).filter(Boolean)).size > 1;
   $("views").hidden = false;
-  $("t-devices").textContent = present.length;
-  $("views-mini").textContent = `${present.length} ${plural(present.length, "device", "devices")} · ${others.filter(d => d.responding).length} online`;
-  moveInk();
+  $("t-devices").textContent = past ? devs.length : present.length;
+  $("views-mini").textContent = past ? `${shown.name} · ${devs.length} ${plural(devs.length, "device", "devices")}`
+    : `${present.length} ${plural(present.length, "device", "devices")} · ${others.filter(d => d.responding).length} online`;
 
   renderList();
   renderView();
   activityBadge();
+  moveInk();                           // the tab badges may have changed width
   plot(present);
   plotInternet();
   offerWatch();
   if (settingsOpen) renderSettings();
 }
 
-/* Alerts for devices someone chose to watch: they came online or went away since the last scan. */
-let lastEvent = null;
+/* Alerts for devices someone chose to watch: they came online or went away since the last scan. Events are told
+   apart by what they are, not only their time: "left" carries the time a device was last seen, which can be older. */
+let toldEvents = null;
 function notifyWatched() {
   if (SNAPSHOT || !S.events) return;
-  const newest = S.events.length ? S.events[0].t : 0;
-  if (lastEvent === null) { lastEvent = newest; return; }      // don't replay what happened before this page opened
-  const fresh = S.events.filter(e => e.t > lastEvent && e.what !== "joined");
-  lastEvent = Math.max(lastEvent, newest);
-  fresh.forEach(e => {
+  const id = e => `${e.t} ${e.key} ${e.what}`, before = toldEvents;
+  toldEvents = new Set(S.events.map(id));
+  if (!before) return;                                           // don't replay what happened before this page opened
+  S.events.filter(e => !before.has(id(e)) && (e.what === "back" || e.what === "left")).forEach(e => {
     const d = device(e.key);
     if (!d || !d.watch) return;
     const text = `${d.name} ${EVENT_TEXT[e.what]}`;  // EVENT_TEXT lives in views.js
@@ -170,7 +191,7 @@ function openDevice(key) {
 let awayOpen = keep.get("away-open", "no") === "yes";
 function renderList() {
   const list = visible();
-  const folded = filter !== "away" && !query ? list.filter(d => d.away) : [];
+  const folded = filter !== "away" && !query && !viewingPast() ? list.filter(d => d.away) : [];
   const main = folded.length ? list.filter(d => !d.away) : list;
   const before = new Set([...rows.children].map(el => el.dataset && el.dataset.key).filter(Boolean));
   let fresh = 0;
@@ -183,6 +204,7 @@ function renderList() {
     if (awayOpen) items.push(...folded.map(item));
   }
   patchList(rows, items);
+  setHTML($("chips"), groupSel ? chip(`Group: ${groupSel}`, "group") : "");
   $("empty").hidden = !!list.length;
   const shown = new Set(list.map(d => d.key));
   arms.forEach((arm, key) => arm.el.classList.toggle("dim", !shown.has(key)));
@@ -225,6 +247,7 @@ function rowHTML(d, entering) {
   const state = d.self ? '<i class="dot me"></i>This computer'
     : d.away ? `<i class="dot away"></i>Away <small>${d.last_seen ? ago(d.last_seen) : ""}</small>`
     : d.responding ? `<i class="dot on${d.gateway ? " gw" : ""}"></i>Online` + (d.ms == null ? "" : ` <small>${took(d.ms)}</small>`)
+    : d.missing && d.last_seen ? `<i class="dot"></i><span class="st-two"><span>Quiet${info("missing")}</span><small>Not seen ${dur(nowS() - d.last_seen)}</small></span>`
     : '<i class="dot"></i>Quiet';
   const isOpen = open.has(d.key);
   const cls = ["row", entering < 0 ? "" : "enter", isOpen ? "open" : "", d.away ? "away" : "", d.new ? "fresh" : "", d.self ? "me" : "", d.gateway ? "gw" : ""].filter(Boolean).join(" ");

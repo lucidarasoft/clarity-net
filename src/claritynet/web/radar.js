@@ -114,15 +114,15 @@ function sector(from, to, link) {
 /* The way to the internet: the line up from the middle and the chip at its end. Online or Offline is the
    system's own check; a time shows only when the person turned on the internet check (Settings). */
 function plotInternet() {
-  const net = S.internet, chip = $("inet");
+  const net = viewingPast() ? null : S.internet, chip = $("inet");
   chip.hidden = !net;
   if (!net) return;
   const timed = !!net.target && net.ms != null, off = net.online === false && !timed;
   const state = off ? " bad" : timed || net.online ? " on" : "";
   chip.className = "inet" + state;
   $("uplink").setAttribute("class", "uplink" + state);
-  chip.disabled = !!SNAPSHOT;
-  chip.title = net.target ? `Ping to ${net.target}` + (timed ? "" : ": no answer") : SNAPSHOT ? "" : "Measure how fast the internet answers";
+  chip.disabled = readOnly();                    // it opens Settings > Internet
+  chip.title = net.target ? `Ping to ${net.target}` + (timed ? "" : ": no answer") : readOnly() ? "" : "Measure how fast the internet answers";
   setHTML(chip, I.globe + `<span>${timed ? took(net.ms) : off ? "Offline" : net.online ? "Online" : net.target ? "No answer" : "Internet"}</span>`);
 }
 
@@ -151,7 +151,7 @@ function setHot(key) {
    When the scanner has stopped, the sweep slows to a halt, so it never looks like scanning.
    The turning is a Web Animation, so the compositor draws it with no script per frame. A light timer,
    four times a second, eases the speed and plans the blips of the next beat; it rests while the radar
-   is off screen or the tab is hidden. */
+   is off screen, under a panel or a dialog, or the tab is hidden. */
 const REST = 18, BUSY = 170, TURN = 360 / REST * 1000, BEAT = 250;   // degrees a second; ms per turn at rest
 let spin = null, rate = 0, planned = -Infinity, onScreen = true;
 
@@ -161,7 +161,7 @@ const heading = () => -90 + spin.currentTime / TURN * 360;
 function radarBeat() {
   const want = stopped ? 0 : S && S.scanning ? BUSY / REST : 1;
   rate = Math.abs(want - rate) < .01 ? want : rate + (want - rate) * .55;
-  const run = rate > 0 && onScreen && !document.hidden;
+  const run = rate > 0 && onScreen && !document.hidden && !panelOpen();
   if (!run) { if (spin.playState === "running") spin.pause(); return; }
   spin.updatePlaybackRate(rate);
   if (spin.playState !== "running") spin.play();

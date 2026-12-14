@@ -29,6 +29,29 @@ class Run(unittest.TestCase):
         self.assertEqual(system.run([sys.executable, "-c", "import time; time.sleep(5)"], timeout=0.5), (None, ""))
 
 
+class Owners(unittest.TestCase):
+    """sudo claritynet --set-password (or --restore) in the Linux service's folder: the files stay the service's."""
+
+    def owned(self, uid, folder_uid):
+        folder = support.SANDBOX / f"owners-{self.id()}"
+        folder.mkdir(parents=True, exist_ok=True)
+        real_stat = os.stat
+        with mock.patch.object(system.os, "geteuid", return_value=uid, create=True), \
+                mock.patch.object(system.os, "chown", create=True) as chown, \
+                mock.patch.object(system.os, "stat", lambda path: mock.Mock(st_uid=folder_uid, st_gid=folder_uid + 1)
+                                  if str(path) == str(folder) else real_stat(path)):
+            self.assertEqual(system.as_root(), uid == 0)
+            system.owned_like_folder(folder / "auth.json.tmp")
+        return chown
+
+    def test_root_gives_the_file_to_the_folders_user(self):
+        self.owned(0, 61234).assert_called_once_with(support.SANDBOX / f"owners-{self.id()}" / "auth.json.tmp", 61234, 61235)
+
+    def test_otherwise_nothing_changes(self):
+        self.owned(1000, 61234).assert_not_called()                 # not root: the file is this user's anyway
+        self.owned(0, 0).assert_not_called()                        # root's own folder
+
+
 class Addresses(unittest.TestCase):
     def test_mac_helpers(self):
         self.assertEqual(system.norm_mac("A4-83-E7-1-2-3"), "a4:83:e7:01:02:03")
@@ -43,6 +66,15 @@ class Addresses(unittest.TestCase):
     def test_mask_to_prefix(self):
         self.assertEqual(system.mask_to_prefix("255.255.252.0"), 22)
         self.assertEqual(system.mask_to_prefix("255.255.255.0"), 24)
+
+    def test_local_addresses(self):
+        """Private IPv4 addresses only, the one in use first; no loopback (a Raspberry Pi's name gives 127.0.1.1),
+        link-local or VPN range."""
+        found = [(socket.AF_INET, 1, 6, "", (ip, 0)) for ip in ("172.17.0.1", "127.0.1.1", "169.254.3.4", "100.101.102.103", "10.0.0.9", "8.8.4.4")]
+        with mock.patch.object(system.socket, "getaddrinfo", return_value=found), mock.patch.object(system, "local_ip", return_value="192.168.1.20"):
+            self.assertEqual(system.local_addresses(), ["192.168.1.20", "10.0.0.9", "172.17.0.1"])
+        with mock.patch.object(system.socket, "getaddrinfo", side_effect=socket.gaierror), mock.patch.object(system, "local_ip", return_value=None):
+            self.assertEqual(system.local_addresses(), [])                       # offline, and the name doesn't resolve
 
 
 class Online(unittest.TestCase):
@@ -134,6 +166,49 @@ class Interfaces(unittest.TestCase):
             self.assertEqual(system.link_type("en5"), "cable")
 
 
+def routes(*rows):
+    """linux_routes() rows from ("eth0", "172.17.0.0/16") networks, plus a default route on the first one."""
+    out = [(rows[0][0], IP("0.0.0.0"), IP("10.0.0.1"), IP("0.0.0.0"))]
+    for iface, net in rows:
+        net = ipaddress.ip_network(net)
+        out.append((iface, net.network_address, IP("0.0.0.0"), net.netmask))
+    return out + [("lo", IP("127.0.0.0"), IP("0.0.0.0"), IP("255.0.0.0"))]
+
+
+class Container(unittest.TestCase):
+    def bridge(self, rows, inside=True, os_name="Linux"):
+        with mock.patch.object(system, "SYSTEM", os_name), mock.patch.object(system, "in_container", return_value=inside), \
+                mock.patch.object(system, "linux_routes", return_value=routes(*rows)):
+            return system.in_docker_bridge()
+
+    def test_docker_and_podman_bridges(self):
+        for net in ("172.17.0.0/16", "172.18.0.0/16", "172.31.0.0/16", "192.168.32.0/20", "10.88.0.0/16"):
+            self.assertTrue(self.bridge([("eth0", net)]), net)
+
+    def test_host_network_sees_the_home_network(self):
+        self.assertFalse(self.bridge([("wlan0", "192.168.1.0/24"), ("docker0", "172.17.0.0/16")]))
+        self.assertFalse(self.bridge([("eth0", "192.168.1.0/24")]))         # Podman, host network, one card
+        self.assertFalse(self.bridge([("eth0", "172.16.0.0/24")]))          # a router that uses 172.16.0.x
+        self.assertFalse(self.bridge([("eth0", "172.16.0.0/16")]))          # Docker never hands this one out
+        self.assertFalse(self.bridge([("eth0", "192.168.0.0/24")]))
+        self.assertFalse(self.bridge([("eth0", "172.17.0.0/16"), ("eth0", "192.168.1.0/24")]))   # also a real network
+
+    def test_only_inside_a_container_on_linux(self):
+        self.assertFalse(self.bridge([("eth0", "172.17.0.0/16")], inside=False))
+        self.assertFalse(self.bridge([("eth0", "172.17.0.0/16")], os_name="Windows"))
+
+    def test_in_container_hints(self):
+        with mock.patch.object(system.Path, "exists", return_value=True):
+            self.assertTrue(system.in_container())                          # /.dockerenv
+        with mock.patch.object(system.Path, "exists", return_value=False):
+            for text, inside in (("0::/system.slice/docker-1f2e.scope\n", True), ("12:pids:/kubepods/pod1\n", True),
+                                 ("0::/init.scope\n", False), ("0::/\n", False)):
+                with mock.patch.object(system.Path, "read_text", return_value=text):
+                    self.assertEqual(system.in_container(), inside, text)
+            with mock.patch.object(system.Path, "read_text", side_effect=OSError):
+                self.assertFalse(system.in_container())
+
+
 class Neighbours(unittest.TestCase):
     def test_parse_arp_every_format(self):
         text = ("  192.168.1.1           00-04-0e-5a-1c-90     dynamic\n"
@@ -189,6 +264,45 @@ class Knock(unittest.TestCase):
     def test_worker_count(self):
         self.assertIn(system.worker_count(), (40, 96))
 
+
+
+class LimitedData(unittest.TestCase):
+    def test_windows_connection_cost(self):
+        self.assertTrue(system.parse_cost("Fixed False False False"))
+        self.assertTrue(system.parse_cost("Variable False False False"))
+        self.assertTrue(system.parse_cost("Unrestricted True False False"))        # roaming
+        self.assertTrue(system.parse_cost("Unrestricted False False True"))        # background data restricted
+        self.assertFalse(system.parse_cost("Unrestricted False False False"))
+        self.assertIsNone(system.parse_cost(""))
+
+    def test_network_manager_metered(self):
+        for text, answer in (("GENERAL.METERED:yes", True), ("GENERAL.METERED:yes (guessed)", True), ("GENERAL.METERED:no (guessed)", False),
+                             ("GENERAL.METERED:unknown", None), ("", None)):
+            self.assertEqual(system.parse_metered(text), answer, text)
+
+    def test_the_answer_is_kept_ten_minutes(self):
+        with mock.patch.dict(system._limited, at=None), mock.patch.object(system, "SYSTEM", "Windows"), \
+                mock.patch.object(system, "run", return_value=(0, "Fixed False False False\n")) as ran, \
+                mock.patch.object(system.time, "monotonic", side_effect=[100.0, 200.0, 800.0]):
+            self.assertEqual(system.limited(), (True, "Windows"))
+            self.assertEqual(system.limited(), (True, "Windows"))
+            system.limited()
+        self.assertEqual(ran.call_count, 2)
+
+    def test_linux_asks_network_manager_about_the_default_route(self):
+        routes = [("eth0", ipaddress.ip_address("192.168.1.0"), ipaddress.ip_address("0.0.0.0"), ipaddress.ip_address("255.255.255.0")),
+                  ("wlan0", ipaddress.ip_address("0.0.0.0"), ipaddress.ip_address("192.168.1.1"), ipaddress.ip_address("0.0.0.0"))]
+        with mock.patch.dict(system._limited, at=None), mock.patch.object(system, "SYSTEM", "Linux"), \
+                mock.patch.object(system, "linux_routes", return_value=routes), \
+                mock.patch.object(system, "run", return_value=(0, "GENERAL.METERED:yes (guessed)\n")) as ran:
+            self.assertEqual(system.limited(), (True, "NetworkManager"))
+        self.assertEqual(ran.call_args[0][0][-1], "wlan0")
+
+    def test_macos_knows_an_iphone_hotspot(self):
+        for ip, answer in (("172.20.10.3", True), ("192.168.1.9", None)):
+            with mock.patch.dict(system._limited, at=None), mock.patch.object(system, "SYSTEM", "Darwin"), \
+                    mock.patch.object(system, "local_ip", return_value=ip):
+                self.assertEqual(system.limited()[0], answer)
 
 if __name__ == "__main__":
     unittest.main()

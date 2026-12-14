@@ -1,0 +1,6 @@
+# ClarityNet by LucidaraSoft (https://lucidarasoft.com)
+# Author: Oshan Pitigala
+# SPDX-License-Identifier: Apache-2.0
+# The image needs only the release's wheel (Dockerfile); nothing else is sent to the build.
+*
+!dist/claritynet-*-py3-none-any.whl

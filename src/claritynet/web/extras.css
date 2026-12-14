@@ -5,13 +5,14 @@
 /* past hours in a soft tint, the current hour in full colour; hover brings an hour forward */
 .hbar b{display:block;width:100%;height:max(3px,calc(var(--h)*100%));border-radius:4px 4px 2px 2px;background:linear-gradient(0deg,color-mix(in srgb,var(--c-dev) 20%,var(--panel)),color-mix(in srgb,var(--c-dev) 42%,var(--panel)));transform-origin:bottom}
 .hbar.zero b{background:var(--line)}
+.hbar.off b{background:repeating-linear-gradient(135deg,var(--line) 0 2px,transparent 2px 6px);opacity:.7}
 .hbar.now b,.hbar:hover b{background:var(--c-dev)}
 .hbar small{position:absolute;left:50%;top:100%;margin-top:6px;transform:translateX(-50%);color:var(--muted);font-size:11px;white-space:nowrap}
 .hbar:first-child small{left:0;transform:none}
 .hbar:last-child small{left:auto;right:0;transform:none}
 .ins-week .tiles{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:0}
-.ins-week .tile{padding:12px 13px}
-.ins-week .tile b{display:block;margin-top:2px;font-size:24px;letter-spacing:-.02em}
+.ins-week .tile{padding:12px 13px;container-type:inline-size}
+.ins-week .tile b{display:block;margin-top:2px;font-size:clamp(15px,17cqi,24px);letter-spacing:-.02em}     /* "Wednesday" fits a narrow tile */
 .top{display:grid;gap:12px;margin:0;padding:0;list-style:none}
 .top li{display:grid;grid-template-columns:30px minmax(0,1fr) auto;align-items:center;gap:11px;font-size:13.5px;cursor:pointer}
 .top li.muted{display:block;cursor:default;color:var(--muted)}
@@ -19,8 +20,8 @@
 .top .ti svg{width:17px;height:17px}
 .top .tn{display:grid;gap:6px;min-width:0}
 .top .tn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
-.top .tn i{display:block;height:5px;border-radius:3px;background:color-mix(in srgb,var(--c-dev) 9%,var(--card));overflow:hidden}
-.top .tn i::after{content:"";display:block;width:calc(var(--w)*100%);height:100%;border-radius:3px;background:var(--c-dev);transform-origin:left}
+.top .tn>i{display:block;height:5px;border-radius:3px;background:color-mix(in srgb,var(--c-dev) 9%,var(--card));overflow:hidden}
+.top .tn>i::after{content:"";display:block;width:calc(var(--w)*100%);height:100%;border-radius:3px;background:var(--c-dev);transform-origin:left}
 .top li:hover .tn span{color:var(--c-dev)}
 .top.plain li{cursor:default}
 .top.plain li:hover .tn span{color:inherit}
@@ -101,6 +102,7 @@
   .search{flex-basis:100%;max-width:none}
   .seg{flex-wrap:nowrap;max-width:100%;overflow-x:auto;scrollbar-width:none}
   .seg button{flex:none}
+  .up-grid{grid-template-columns:minmax(0,1fr)}
   .c4,.c6,.c8{grid-column:1/-1}
   .detail{margin:0 8px 12px;padding:10px}
   .dhead .acts{margin-left:0}

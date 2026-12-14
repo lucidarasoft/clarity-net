@@ -37,36 +37,84 @@
 .list.compact .main .spark{height:18px}            /* rows only, not the chart in an open device */
 
 /* ---------- insights view ---------- */
+.ins-watched{display:flex;align-items:center;gap:6px;margin:0 0 12px;color:var(--muted);font-size:13px}
+.ins-watched:empty{display:none}
+.ins-new{display:block;margin-top:12px}
 .ins-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px}
-.ins-day{grid-column:span 8}.ins-week{grid-column:span 4}.ins-top{grid-column:span 7}.ins-mix{grid-column:span 5}
+.ins-day{grid-column:span 8}.ins-week{grid-column:span 4}.ins-top{grid-column:span 7}.ins-mix{grid-column:span 5}.ins-up{grid-column:1/-1}
+.up-list .ubar{margin-top:0;height:7px}
+.up-list em{min-width:58px;text-align:right}
+.anim .ubar{animation:reveal 1.1s var(--ease) .35s backwards}
 .bars .hbar b{transition:height .8s var(--ease)}
 .hbar small:empty{display:none}
-.top .tn i::after{transition:width .8s var(--ease)}
+.top .tn>i::after{transition:width .8s var(--ease)}
 .anim .card{animation:rise .6s var(--ease) backwards;animation-delay:calc(var(--i,0)*80ms)}
 .anim .hbar b{animation:grow-y .9s var(--ease) backwards;animation-delay:calc(var(--i)*22ms + .2s)}
-.anim .top .tn i::after{animation:grow 1s var(--ease) backwards;animation-delay:calc(var(--i)*90ms + .35s)}
+.anim .top .tn>i::after{animation:grow 1s var(--ease) backwards;animation-delay:calc(var(--i)*90ms + .35s)}
 
 /* ---------- activity view ---------- */
-.act-tools{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:0 0 12px}
-.act-card{padding:6px 16px 4px}
+.tools.act-tools{position:static}
+.act-export{flex:none}
+.card.act-card{padding:0 16px;overflow:clip}
 .day+.day{margin-top:6px}
-.day h4{position:sticky;top:62px;z-index:2;margin:0 -16px;padding:12px 16px 8px;background:var(--panel)}
+.act-card .day h4{position:sticky;top:62px;z-index:2;display:flex;align-items:center;gap:12px;margin:0 -16px;padding:9px 16px;
+  border-block:1px solid var(--line);background:color-mix(in srgb,var(--card) 72%,var(--panel));font-size:12.5px;letter-spacing:.02em}
+.day h4 .h4note{margin-left:0;padding-left:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.day-hours{display:grid;grid-template-columns:repeat(24,4px);gap:2px;align-items:end;flex:none;height:18px;margin-left:auto}
+.day-hours button{height:max(2px,calc(var(--h)*100%));padding:0;border:0;border-radius:1px;background:color-mix(in srgb,var(--c-dev) 55%,var(--line));cursor:pointer;transition:background-color .2s}
+.day-hours button.zero{height:2px;background:var(--line)}
+.day-hours button:hover,.day-hours button.on{background:var(--c-dev)}
+.day-hours button:focus-visible{outline:2px solid var(--navy);outline-offset:1px}
+.day:first-child h4{border-top-color:transparent}
 .day .events{margin:0 -16px}
+.day .events li:first-child{border-top:0}
 .day .events li{grid-template-columns:20px 22px minmax(0,1fr) auto}
 .ev-ico{display:grid;place-items:center;color:var(--muted)}
 .ev-ico svg{width:17px;height:17px}
-.act-empty{padding:28px 0}
+.act-empty{display:grid;justify-items:center;gap:10px;padding:28px 0;text-align:center}
+.act-empty p{margin:0}
 .act-more{display:block;margin:14px auto 0}
+.act-end{margin:14px 0 0;font-size:13px;text-align:center}
+.ev.net{width:10px;height:10px;border-radius:3px;background:var(--c-hub)}
+/* an important device offline or back, and the internet or the scans stopping (a ring) or working again (filled) */
+.ev.offline,.ev.internet_down,.ev.scans_failing{box-sizing:border-box;border:2px solid var(--bad)}
+.ev.online,.ev.internet_back,.ev.scans_ok{background:var(--c-you)}
+.ev.internet_down,.ev.internet_back,.ev.scans_failing,.ev.scans_ok{width:10px;height:10px;border-radius:3px}
+.ev-sys b{font-weight:500}
+.ev.fold{width:11px;height:11px;background:radial-gradient(circle,var(--muted) 2px,transparent 2.5px) 0 0/5.5px 5.5px;border-radius:2px;opacity:.8}
+.ev-stay{color:var(--muted);white-space:nowrap}
+.events [data-at]{border-radius:4px;cursor:default;-webkit-touch-callout:none;user-select:none;transition:color .15s}
+.events [data-at]:hover,.events [data-at]:focus-visible{color:var(--ink);text-decoration:underline dotted;text-underline-offset:3px}
+.day .events li>span:nth-child(3){font-weight:400}
+.day .events .evname{font-weight:600}
+.ev-net{background:color-mix(in srgb,var(--c-hub) 6%,transparent)}
+.ev-net b{font-weight:600}
+.ev-more{display:inline-flex;align-items:center;gap:4px;margin-left:8px;padding:0;border:0;background:none;color:var(--muted);font-size:13px;cursor:pointer}
+.ev-fold-txt{display:flex;align-items:center;gap:6px;min-width:0}
+.ev-fold .ev-more{margin:0;color:var(--ink);font-size:13.5px;text-align:left}
+.ev-fold .ev-more b{font-weight:500}
+.ev-more:hover{color:var(--navy)}
+.ev-more svg{width:15px;height:15px;transition:transform .3s var(--ease)}
+.ev-more[aria-expanded=true] svg{transform:rotate(180deg)}
+.ev-names{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px}
+.ev-names .evname{font-size:13px;color:var(--muted)}
+.ev-ico.stack{position:relative}
+.ev-ico.stack svg{position:absolute;width:15px;height:15px;background:var(--panel);border-radius:4px}
+.ev-ico.stack svg:nth-child(2){transform:translate(4px,3px)}
+.ev-ico.stack svg:nth-child(3){transform:translate(8px,6px)}
+.events li.ev-sub{padding-left:44px;background:color-mix(in srgb,var(--card) 35%,transparent)}
 .view .events li{animation:none}
 .view.enter .events li{animation:rise .45s var(--ease) backwards;animation-delay:calc(var(--i)*30ms + .1s)}
 
 @media (max-width:900px){
-  .ins-day,.ins-week,.ins-top,.ins-mix{grid-column:1/-1}
+  .ins-day,.ins-week,.ins-top,.ins-mix,.ins-up{grid-column:1/-1}
 }
 @media (max-width:760px){
   .views-mini{display:none}
   .tabs{flex:1}
   .tabs button{flex:1;justify-content:center;padding:0 8px}
   .tools{top:58px}
+  .day h4 .h4note{display:none}
+  .day-hours{grid-template-columns:repeat(24,3px)}
   .list.compact .cols{grid-template-columns:30px minmax(0,1fr) auto}
 }

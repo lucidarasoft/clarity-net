@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 import support
-from claritynet import devices, vendors
+from claritynet import devices, store, vendors
 from claritynet.system import ScanError
 from support import raw_device
 
@@ -73,8 +73,13 @@ class Links(unittest.TestCase):
 class Details(unittest.TestCase):
     def test_services_and_web_page(self):
         device = shown(ports=[443, 631, 9100])
-        self.assertEqual(device["services"], [{"label": "Secure web page", "port": 443}, {"label": "Printing", "port": 631}])
+        self.assertEqual(device["services"], [{"label": "Secure web page", "port": 443, "url": "https://192.168.1.50/"},
+                                              {"label": "Printing", "port": 631}])
         self.assertEqual(device["web"], "https://192.168.1.50/")
+        more = shown(ports=[8123, 9100, 40000])                         # found by "Check more ports"; a backup may hold any port
+        self.assertEqual(more["services"], [{"label": "Home Assistant", "port": 8123, "url": "http://192.168.1.50:8123/"},
+                                            {"label": "Printing", "port": 9100}, {"label": "Port 40000", "port": 40000}])
+        self.assertEqual(more["web"], "http://192.168.1.50:8123/")
         self.assertEqual(shown(ports=[80, 443])["web"], "http://192.168.1.50/")
         self.assertEqual(shown()["web"], "")
 
@@ -97,6 +102,12 @@ class Details(unittest.TestCase):
         self.assertTrue(away["away"])
         self.assertFalse(away["responding"])
         self.assertEqual(devices.describe(away, {})["name"], "Old-Laptop")
+        self.assertFalse(devices.describe(away, {})["missing"])
+
+    def test_missing_device_is_listed_with_the_ones_here(self):
+        rec = {"ip": "192.168.1.31", "mac": "f6:1b:2c:9d:40:7e", "missed": 1, "last_seen": 1_000_000}
+        shown = devices.describe(devices.away_device(rec, True), rec)
+        self.assertEqual((shown["away"], shown["missing"], shown["responding"], shown["last_seen"]), (False, True, False, 1_000_000))
 
     def test_name_and_system_given_when_joining(self):
         device = shown({"dhcp": "Galaxy-A54", "os": "Android 14"}, ttl=128)
@@ -118,7 +129,7 @@ class Vendors(unittest.TestCase):
         saved = dict(vendors.VENDORS)
         self.addCleanup(lambda: (vendors.VENDORS.clear(), vendors.VENDORS.update(saved)))
         self.file = support.SANDBOX / f"mac-prefixes-{self.id()}.txt"           # one file per test
-        patcher = mock.patch.object(vendors, "VENDOR_FILE", self.file)
+        patcher = mock.patch.object(vendors, "vendor_file", return_value=self.file)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -149,12 +160,24 @@ class Vendors(unittest.TestCase):
         self.assertEqual(curl.call_args[0][0][0], "curl")
         self.assertFalse(self.file.exists())
 
-    def test_cache_dir_per_os(self):
+    def test_default_dir_per_os(self):
         for os_name, part in (("Windows", "localappdata"), ("Linux", "xdg_cache_home"), ("Darwin", "Caches")):
             with mock.patch.object(vendors, "SYSTEM", os_name):
-                folder = vendors.cache_dir()
+                folder = vendors.default_dir()
             self.assertEqual(folder.name, "claritynet")
             self.assertIn(part, str(folder))
+
+
+class DataFolder(unittest.TestCase):
+    def test_data_dir_is_read_late(self):
+        """--data is set after every module is imported: each file follows it, and None goes back to the usual folder."""
+        before = vendors.cache_dir()
+        self.addCleanup(vendors.set_data_dir, before)
+        vendors.set_data_dir(support.SANDBOX / "other")
+        self.assertEqual((vendors.cache_dir(), vendors.vendor_file()), (support.SANDBOX / "other", support.SANDBOX / "other" / "mac-prefixes.txt"))
+        self.assertEqual(store.store_file(), support.SANDBOX / "other" / "devices.json")
+        vendors.set_data_dir(None)
+        self.assertEqual(vendors.cache_dir(), vendors.default_dir())
 
 
 if __name__ == "__main__":
