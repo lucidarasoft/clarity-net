@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import math
 import os
 import random
 import re
@@ -697,8 +698,10 @@ class Handler(BaseHTTPRequestHandler):
             self.scanner.start()                  # the internet check was turned on: measure it now
         if "updates" in data and self.scanner.updater:
             self.scanner.updater.wake()           # automatic updates turned on or off: look again now
-        if "tray" in data and self.scanner.switch:
-            self.scanner.switch.tray(store.settings["tray"])     # the sign-in entry of the icon
+        if "tray" in data:
+            self.scanner.tray_changed()           # the icon of a server at boot hears it at once
+            if self.scanner.switch:
+                self.scanner.switch.tray(store.settings["tray"])     # the sign-in entry of the icon
 
     def clear(self):
         data = self.body()
@@ -762,10 +765,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def tray(self):
         """The notification area icon of a Windows server at boot (ClarityNet --tray, tray.Companion): the counts for its
-        tooltip (scanner.counts), when the server started, and whether the icon is on. Its key only: no browser asks."""
+        tooltip (scanner.counts), when the server started, whether the icon is on, and "rev". {"after": rev, "wait": s}
+        answers when that changes, or after `wait` seconds (Scanner.tray_state). Its key only: no browser asks."""
         if not self.from_command_line():
             raise Forbidden("Not allowed")
-        return {"counts": self.scanner.counts, "started": self.scanner.started, "tray": self.scanner.store.settings["tray"]}
+        data = self.body()
+        after, wait = data.get("after"), data.get("wait", 0)
+        if (after is not None and type(after) is not int) or type(wait) not in (int, float) or not 0 <= wait:   # NaN too
+            raise ValueError
+        return self.scanner.tray_state(after, wait)
 
     def open_on(self):
         self.desktop_only()
@@ -996,7 +1004,7 @@ class Handler(BaseHTTPRequestHandler):
     def security_log(self):
         """Settings > Security > Activity: {"before"?: time} -> 20 entries older than that, newest first."""
         before = self.body().get("before")
-        if before is not None and (type(before) not in (int, float) or before != before):
+        if before is not None and (type(before) not in (int, float) or (type(before) is float and math.isnan(before))):
             raise ValueError
         entries, more = self.server.auth.security.page(before)
         return {"entries": entries, "more": more}
@@ -1070,7 +1078,7 @@ class Handler(BaseHTTPRequestHandler):
             since = float(parse_qs(urlsplit(self.path).query)["since"][-1])
         except (KeyError, ValueError):
             raise ValueError("Add ?since= and a time in seconds since 1970, like ?since=1767225600.") from None
-        if since != since:                        # NaN
+        if math.isnan(since):
             raise ValueError("Add ?since= and a time in seconds since 1970, like ?since=1767225600.")
         return {"events": [{"time": e["t"], "key": e["key"], "name": e["name"], "event": e["what"]}
                            for e in reversed(self.scanner.store.recent()) if e["t"] > since]}

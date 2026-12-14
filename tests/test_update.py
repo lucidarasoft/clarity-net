@@ -645,6 +645,22 @@ class Choices(Folder):
         self.assertIsNotNone(up.countdown_at)
         self.assertEqual(up.notice(up.latest()), "countdown")
 
+    def test_the_countdown_ends_on_time_when_the_clock_is_changed(self):
+        up = self.updater(m=manifest(published=time.time() - 5 * DAY))         # past any rollout slot, also an hour earlier
+        up.file = self.data / "new.pyz"
+        up.file.write_bytes(b"x")
+        now, mono = time.time(), time.monotonic()
+        up.last_view, up.ready_at = mono, mono - 3 * DAY                        # the page is open: a countdown first
+        with mock.patch.object(update, "limited", return_value=(None, "")), mock.patch.object(up, "_automatic_install") as install, \
+                mock.patch("builtins.print"):
+            up.step(now, mono)
+            self.assertEqual(up.countdown_at, round(now + update.COUNTDOWN))
+            up.last_view = mono + update.COUNTDOWN
+            up.step(now - 3600, mono + update.COUNTDOWN - 1)                     # the clock went back an hour: not yet
+            install.assert_not_called()
+            up.step(now - 3600, mono + update.COUNTDOWN + 1)                     # 60 seconds later all the same
+        install.assert_called_once_with()
+
     def test_security_fix_with_updates_off_alerts_once_a_day(self):
         up = self.updater(m=manifest(level="critical", reason="Fixes a security problem"))
         self.store.settings["updates"] = False

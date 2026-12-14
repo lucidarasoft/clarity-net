@@ -463,6 +463,9 @@ class SessionManagement(unittest.TestCase):
 
     def setUp(self):
         fast(self)
+        quiet = mock.patch.object(auth, "log")                                  # "Password changed" lines
+        quiet.start()
+        self.addCleanup(quiet.stop)
         self.clock = Clock(self)
         self.folder = folder_for(self)
         self.owner = Auth(self.folder)

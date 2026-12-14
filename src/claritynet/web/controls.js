@@ -221,10 +221,11 @@ if (!SNAPSHOT) setInterval(() => { if (!document.hidden) { bar(); tickUpdate(); 
 /* Once stopped, look for the scanner every 12 seconds (every 3 during an update), so a restart brings the page back to life. */
 let tick = 0;
 if (!SNAPSHOT) setInterval(() => { if (!polling && !document.hidden && (!stopped || updating || ++tick % 4 === 0)) poll(); }, 3000);
+/* Keep the "away 5 min ago" times fresh without disturbing anyone: once a minute, and when the tab is shown again. */
+function freshAway() { if (S && !S.scanning && S.devices && S.devices.some(d => d.away)) render(); }
 /* Back on the tab: catch up at once instead of at the next tick. */
-if (!SNAPSHOT) document.addEventListener("visibilitychange", () => { if (!document.hidden) { bar(); if (!stopped) poll(); } });
-/* Keep the "away 5 min ago" times fresh without disturbing anyone. */
-if (!SNAPSHOT) setInterval(() => { if (S && !S.scanning && S.devices && S.devices.some(d => d.away)) render(); }, 60000);
+if (!SNAPSHOT) document.addEventListener("visibilitychange", () => { if (!document.hidden) { bar(); freshAway(); if (!stopped) poll(); } });
+if (!SNAPSHOT) setInterval(() => { if (!document.hidden) freshAway(); }, 60000);
 
 fillInfo(document);
 $("q").insertAdjacentHTML("afterend", I.search);

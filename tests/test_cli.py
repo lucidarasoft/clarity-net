@@ -227,7 +227,7 @@ class StartAndStop(unittest.TestCase):
         thread = threading.Thread(target=main, daemon=True)
         thread.start()
         for _ in range(100):
-            line = next((l for l in out.getvalue().splitlines() if "Dashboard:" in l), "")
+            line = next((text for text in out.getvalue().splitlines() if "Dashboard:" in text), "")
             if line:
                 return int(line.rsplit(":", 1)[1].strip("/")), out, thread
             time.sleep(0.05)

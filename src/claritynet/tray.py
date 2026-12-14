@@ -22,7 +22,8 @@ WEB = Path(__file__).parent / "web"
 MENU = (("Open ClarityNet", "open"), ("Scan now", "scan"), None, ("Quit ClarityNet", "quit"))   # None: a line
 SERVER_MENU = (("Open ClarityNet", "open"), ("Scan now", "scan"), None, ("Hide this icon", "hide"),
                ("Stop ClarityNet", "stop"))    # Companion: the server keeps running unless the last one is chosen
-ASK_EVERY = 10                                  # Companion: seconds between two questions to the server
+ASK_EVERY = 10                                  # Companion: seconds before it asks again a server that didn't answer
+TRAY_WAIT = 50                                  # Companion: the server answers at once on a change, else after this (s)
 WAIT_FIRST = 180                                # Companion: at sign-in, the server at boot may answer this much later (s)
 MB_YESNO, MB_ICONWARNING, MB_DEFBUTTON2, IDYES = 0x4, 0x30, 0x100, 6
 STOP_TITLE = "Stop ClarityNet?"
@@ -210,26 +211,28 @@ def sure_to_stop():
 
 class Companion:
     """ClarityNet --tray, from the sign-in entry (actions.set_tray): only the notification area icon, for the server at
-    boot on this computer, which has no desktop to show one. It never scans and opens no port. Every ASK_EVERY
-    seconds it asks the server (`ask(path, data)`: the answer, or None; on 127.0.0.1 with the key in running.json,
-    like --quit) for the tooltip's counts; the icon goes while the server doesn't answer (an update, a restart) and
+    boot on this computer, which has no desktop to show one. It never scans and opens no port. It asks the server
+    (`ask(path, data, timeout)`: the answer, or None; on 127.0.0.1 with the key in running.json, like --quit) for the
+    tooltip's counts, and the server answers when they change or after TRAY_WAIT seconds; a server that doesn't answer
+    is asked again after ASK_EVERY seconds. The icon goes while the server doesn't answer (an update, a restart) and
     comes back with it. It ends when its option is off, after Hide this icon or Stop ClarityNet, or once the
     server is gone with its sign-in entry (`entry_gone()`). `open_page()` opens the dashboard; `notify(title, body)`
     a desktop notice."""
 
     def __init__(self, ask, open_page, entry_gone, notify):
         self.ask, self.open_page, self.entry_gone, self.notify = ask, open_page, entry_gone, notify
-        self.done, self.icon, self.seen = threading.Event(), None, False
+        self.done, self.icon, self.seen, self.rev = threading.Event(), None, False, None
 
     def run(self):
         since = time.monotonic()
-        while self.step(since) and not self.done.wait(ASK_EVERY):
+        while self.step(since) and not self.done.wait(0 if self.rev is not None else ASK_EVERY):
             pass
         self.hide()
 
     def step(self, since):
         """One look at the server. False when the icon has nothing more to do."""
-        answer = self.ask("/api/tray", {})
+        answer = self.ask("/api/tray", {"after": self.rev, "wait": TRAY_WAIT}, TRAY_WAIT + 10)
+        self.rev = answer.get("rev") if isinstance(answer, dict) and type(answer.get("rev")) is int else None   # None: wait first
         if not isinstance(answer, dict):
             self.hide()
             return not (self.entry_gone() and (self.seen or time.monotonic() - since > WAIT_FIRST))

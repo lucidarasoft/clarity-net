@@ -402,9 +402,9 @@ def tray_only():
     if not only_one():                            # it shows already
         return 0
 
-    def ask(path, data):
+    def ask(path, data, timeout=5):
         port = recorded_port()
-        return call(port, path, data, timeout=5) if port else None
+        return call(port, path, data, timeout=timeout) if port else None
 
     def open_page():
         entry = running_entry()
@@ -814,7 +814,10 @@ def main():
         if tray or switch and switch.by == "task":
             shot = scanner.snapshot()
             here, latest = [d for d in shot["devices"] if not d["away"]], (shot.get("update") or {}).get("latest")
-            scanner.counts = (len(here), sum(d["responding"] for d in here), sum(d["new"] for d in here))
+            counts = (len(here), sum(d["responding"] for d in here), sum(d["new"] for d in here))
+            if counts != scanner.counts:
+                scanner.counts = counts
+                scanner.tray_changed()            # the icon of a server at boot (/api/tray waits for this)
             if tray:
                 tray.show(*scanner.counts, latest["version"] if latest and shot["update"]["can"] else "")
 

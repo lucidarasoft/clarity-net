@@ -106,7 +106,7 @@ def web_address(text, field, most=300, example=""):
         text = "https://" + text
     try:
         parts = urlsplit(text)
-        parts.port                                # a port that is no number raises ValueError
+        parts.port  # noqa: B018                  # a port that is no number raises ValueError
     except ValueError:
         parts = None
     if (not parts or parts.scheme.lower() not in ("http", "https") or not parts.hostname or len(text) > most

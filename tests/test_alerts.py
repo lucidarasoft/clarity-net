@@ -86,35 +86,38 @@ class FakeSMTP:
         class Handler(socketserver.BaseRequestHandler):
             def handle(self):
                 conn = context.wrap_socket(self.request, server_side=True) if mode == "ssl" else self.request
-                stream = conn.makefile("rwb")
+                try:
+                    stream = conn.makefile("rwb")
 
-                def say(*lines):
-                    stream.write(b"".join(line.encode() + b"\r\n" for line in lines))
-                    stream.flush()
-                say("220 fake ESMTP")
-                while True:
-                    line = stream.readline().decode().strip()
-                    verb = line.split(" ", 1)[0].upper()
-                    if not line or verb == "QUIT":
-                        return say("221 bye") if line else None
-                    if verb in ("EHLO", "HELO"):
-                        tls = not isinstance(conn, ssl.SSLSocket) and mode == "starttls" and offer
-                        say(*["250-fake"] + (["250-STARTTLS"] if tls else []) + ["250 AUTH PLAIN"])
-                    elif verb == "STARTTLS":
-                        say("220 go ahead")
-                        conn = context.wrap_socket(conn, server_side=True)
-                        stream = conn.makefile("rwb")
-                    elif verb == "AUTH":
-                        fake.logins.append(tuple(part.decode() for part in base64.b64decode(line.split(" ")[2]).split(b"\0")[1:]))
-                        say("235 ok")
-                    elif verb == "DATA":
-                        say("354 go ahead")
-                        data = b"".join(iter(stream.readline, b".\r\n"))
-                        fake.mails.append(email.message_from_bytes(data, policy=email.policy.default))
-                        fake.secure.append(isinstance(conn, ssl.SSLSocket))
-                        say("250 queued")
-                    else:
-                        say("250 ok")
+                    def say(*lines):
+                        stream.write(b"".join(line.encode() + b"\r\n" for line in lines))
+                        stream.flush()
+                    say("220 fake ESMTP")
+                    while True:
+                        line = stream.readline().decode().strip()
+                        verb = line.split(" ", 1)[0].upper()
+                        if not line or verb == "QUIT":
+                            return say("221 bye") if line else None
+                        if verb in ("EHLO", "HELO"):
+                            tls = not isinstance(conn, ssl.SSLSocket) and mode == "starttls" and offer
+                            say(*["250-fake"] + (["250-STARTTLS"] if tls else []) + ["250 AUTH PLAIN"])
+                        elif verb == "STARTTLS":
+                            say("220 go ahead")
+                            conn = context.wrap_socket(conn, server_side=True)
+                            stream = conn.makefile("rwb")
+                        elif verb == "AUTH":
+                            fake.logins.append(tuple(part.decode() for part in base64.b64decode(line.split(" ")[2]).split(b"\0")[1:]))
+                            say("235 ok")
+                        elif verb == "DATA":
+                            say("354 go ahead")
+                            data = b"".join(iter(stream.readline, b".\r\n"))
+                            fake.mails.append(email.message_from_bytes(data, policy=email.policy.default))
+                            fake.secure.append(isinstance(conn, ssl.SSLSocket))
+                            say("250 queued")
+                        else:
+                            say("250 ok")
+                finally:
+                    conn.close()                             # the TLS socket that took over the connection
 
         self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True

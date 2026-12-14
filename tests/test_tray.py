@@ -98,7 +98,7 @@ class Companion(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.companion = tray.Companion(self.ask, mock.Mock(), lambda: self.gone, lambda *note: self.notes.append(note))
 
-    def ask(self, path, data):
+    def ask(self, path, data, timeout=5):
         self.asked.append((path, data))
         return self.answers.pop(0) if path == "/api/tray" else {}
 
@@ -114,7 +114,18 @@ class Companion(unittest.TestCase):
         self.assertTrue(first.stopped)
         self.assertTrue(self.companion.step(now))                  # back, with its new "Running since"
         self.assertEqual(FakeIcon.made[1].started, 200)
-        self.assertEqual(self.asked, [("/api/tray", {})] * 3)
+        self.assertEqual(self.asked, [("/api/tray", {"after": None, "wait": tray.TRAY_WAIT})] * 3)   # no "rev": an older server
+
+    def test_asks_again_at_once_while_the_server_holds_each_question(self):
+        """The server answers when something changes or after TRAY_WAIT seconds, so the icon asks again at once; a
+        server that does not answer is asked again only after ASK_EVERY seconds."""
+        self.answers[:] = [{"counts": [3, 3, 0], "started": 1, "tray": True, "rev": 7}, None,
+                           {"counts": [3, 3, 0], "started": 1, "tray": False, "rev": 8}]
+        waits = []
+        self.companion.done.wait = lambda seconds: waits.append(seconds) or False
+        self.companion.run()
+        self.assertEqual([data["after"] for _, data in self.asked], [None, 7, None])
+        self.assertEqual(waits, [0, tray.ASK_EVERY])
 
     def test_ends_when_the_option_is_off_or_the_server_is_gone_for_good(self):
         self.answers[:] = [{"counts": None, "started": 1, "tray": False}]
