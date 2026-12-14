@@ -781,6 +781,34 @@ class Page(unittest.TestCase):
         for name in server.JS_FILES + server.CSS_FILES:
             self.assertIn("SPDX-License-Identifier: Apache-2.0", server.read_web(name), name)
 
+    def test_bug_report_link_fills_only_fields_the_form_has(self):
+        # #81: "Report a bug" fills the GitHub form by its field ids; a renamed field or option would be left empty.
+        forms = support.ROOT / ".github" / "ISSUE_TEMPLATE"
+        form = (forms / "bug_report.yml").read_text(encoding="utf-8")
+        js = server.read_web("settings.js")
+        for name in re.findall(r"template[=:] ?\"?([\w.]+\.yml)", js):
+            self.assertTrue((forms / name).is_file(), name)
+        ids = set(re.findall(r"^\s+id: (\w+)$", form, re.M))
+        sent = {"version"} | set(re.findall(r'query\.set\("(\w+)"', js))
+        self.assertEqual({"version", "system", "install"}, sent)
+        self.assertLessEqual(sent, ids)
+        options = re.search(r"id: install\n.*?options:\n((?: +- [^\n]*\n)+)", form, re.S).group(1)
+        options = {line.strip()[2:] for line in options.splitlines()}
+        install = re.search(r"const FORM_INSTALL = \{(.*?)\};", js, re.S).group(1)
+        self.assertLessEqual(set(re.findall(r': "([^"]+)"', install)), options)
+        ways = set(re.findall(r'_way\("([a-z-]+)"', (support.ROOT / "src/claritynet/update.py").read_text(encoding="utf-8")))
+        ways |= {"installer-user", "installer-all"}
+        self.assertLessEqual(set(re.findall(r'"?([a-z-]+)"?: "', install)), ways)
+
+    def test_help_and_feedback_shows_in_about_and_family_view(self):
+        # #81: About and updates and Family view (flatPage) both show the help links and the star card.
+        js = server.read_web("settings.js")
+        self.assertIn('about: () => [group("about", "", aboutCard(), "", true), ...helpGroups()],', js)
+        self.assertRegex(re.search(r"function flatPage\(\) \{.*?\n\}", js, re.S).group(0), r"\.\.\.helpGroups\(\)")
+        page = server.page_for()
+        for text in ("Help and feedback", "Report a bug", "Star on GitHub", "Report it in private"):
+            self.assertIn(text, page)
+
     def test_windows_approval_is_never_promised_and_its_icon_shows_only_on_windows(self):
         # An administrator account with Windows' default settings may get no prompt: the page says "may ask".
         page = server.page_for()

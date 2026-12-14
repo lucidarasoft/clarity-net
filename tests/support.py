@@ -22,7 +22,8 @@ atexit.register(shutil.rmtree, SANDBOX, True)
 for _name in ("LOCALAPPDATA", "APPDATA", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "HOME", "USERPROFILE"):
     os.environ[_name] = str(SANDBOX / _name.lower())
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+ROOT = Path(__file__).resolve().parents[1]         # the checkout
+sys.path.insert(0, str(ROOT / "src"))
 
 from claritynet import names, vendors  # noqa: E402  (needs the path above)
 

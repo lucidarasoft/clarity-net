@@ -68,6 +68,10 @@ const I = {
   share:   glyph(`<path d="M12 3.5v11M8.5 7l3.5-3.5L15.5 7M9 10H7a1 1 0 0 0-1 1v8.5a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V11a1 1 0 0 0-1-1h-2"/>`, 15, 1.8),
   dots:    glyph(`<circle cx="12" cy="5.5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="18.5" r="1.4"/>`, 15, 1.4),
   find:    glyph(`<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12l6-6"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>`, 17, 1.8),
+  book:    glyph(`<path d="M12 6.8C10.4 5.4 8.2 4.8 4 4.8v13c4.2 0 6.4.6 8 2 1.6-1.4 3.8-2 8-2v-13c-4.2 0-6.4.6-8 2zM12 6.8v13"/>`, 17, 1.7),
+  bug:     glyph(`<rect x="7.5" y="8.5" width="9" height="11.5" rx="4.5"/><path d="M9.6 8.6a2.4 2.4 0 0 1 4.8 0M12 12v8M7.5 13.5H4M20 13.5h-3.5M7.9 10.4 5.2 8.6M16.1 10.4l2.7-1.8M7.9 17.2l-2.7 2M16.1 17.2l2.7 2"/>`, 17, 1.7),
+  bulb:    glyph(`<path d="M9.5 18h5M10.5 21h3M12 3.5a6 6 0 0 0-3.5 10.9c.5.4.8.9.8 1.5V18h5.4v-2.1c0-.6.3-1.1.8-1.5A6 6 0 0 0 12 3.5z"/>`, 17, 1.7),
+  starO:   glyph(`<path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/>`, 20, 1.6),   // GitHub's star: five points
 };
 
 /* ---------- the explanations behind each "i" ---------- */
@@ -227,6 +231,9 @@ const TIPS = {
             "4. Type that user and its password, then Test connection."],
   mqtttls: "TLS encrypts the connection and checks the broker's certificate. Brokers use port 8883 for it. Plain is fine on your home network.",
   mqttprefix: "Where Home Assistant looks for new devices. Keep homeassistant unless you changed it in Home Assistant's MQTT settings.",
+  feedback: ["Report a bug opens the form on GitHub with your ClarityNet version, how you installed it and your system filled in.",
+             "Nothing about your devices or your network is sent.", "You need a GitHub account to send a report or an idea.",
+             "For a security problem, do not use a public form. Report it in private."],
   homescreen: "Over plain HTTP your phone makes a shortcut. Over HTTPS it can install ClarityNet as an app.",
   restoresettings: "Also restore the backup's settings, like scan times, alert rules and quiet hours. Alert channels, passwords and sign-ins are never in a backup, so set them again here.",
   keys: () => "<kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>Devices, Insights, Activity\n<kbd>/</kbd>Search\n"

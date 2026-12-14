@@ -486,7 +486,7 @@ const PAGES = {
         + ((S.env || []).length ? `<p class="set-env">Settings from the environment: ${esc(S.env.join(", "))}${info("envvars")}</p>` : ""), "", true),
     ];
   },
-  about: () => [group("about", "", aboutCard(), "", true)],
+  about: () => [group("about", "", aboutCard(), "", true), ...helpGroups()],
   "alerts/add": () => [group("kinds", "", addChoice(), "", true)],
   "security/devices": () => devicesPage(),
   "security/log": () => logPage(),
@@ -509,22 +509,54 @@ function flatPage() {
     group("look", "", themeRow()),
     viewer() && group("viewer", "", setRow("Viewing only", "viewer", '<button class="btn sm" type="button" data-end="me" data-me="1">Sign out</button>', "You can look, not change")),
     group("about", "", aboutCard(), "", true),
+    ...helpGroups(),
   ];
 }
 
 /* One card: the version and build (what a bug report needs, one tap to copy), and under it the update status and the
-   automatic updates switch (updates.js), like "About" in a browser; the maker in a quiet line under the card. A source
-   build says so once, in the version line: it has no updates to show. Family view and saved reports: the version only. */
+   automatic updates switch (updates.js), like "About" in a browser. A source build says so once, in the version line:
+   it has no updates to show. Family view and saved reports: the version only. */
+const fullVersion = () => `ClarityNet ${S.version || ""}` + (S.build ? ` (build ${S.build})` : "");
 function aboutCard() {
-  const version = S.version || "", full = `ClarityNet ${version}` + (S.build ? ` (build ${S.build})` : "");
   const u = readOnly() ? null : upd(), rows = u ? updateBlock(u) : "";
   const built = S.build ? "Build " + esc(S.build) : u && u.how === "home-assistant" ? "Updated by Home Assistant"
     : "Built from source" + (u && u.how === "source" ? " · update with git pull" : "");
   const since = !readOnly() && S.started ? `<small>Running since ${when(S.started).replace("Today", "today")}</small>` : "";
-  return `<div class="set-about"><div class="ab-top"><div class="ab-ver"><b>ClarityNet ${esc(version)}</b><small>${built}</small>${since}</div>`
-    + `<button class="copy" type="button" data-copy="${esc(full)}" aria-label="Copy version" title="Copy version">${I.copy}</button></div>${rows}</div>`
-    + `<p class="ab-by">by <a class="brandlink" href="https://lucidarasoft.com" target="_blank" rel="noopener">${I.star}LucidaraSoft</a> · `
-    + `<a class="lic" href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache 2.0</a></p>`;
+  return `<div class="set-about"><div class="ab-top"><div class="ab-ver"><b>ClarityNet ${esc(S.version || "")}</b><small>${built}</small>${since}</div>`
+    + `<button class="copy" type="button" data-copy="${esc(fullVersion())}" aria-label="Copy version" title="Copy version">${I.copy}</button></div>${rows}</div>`;
+}
+
+/* ---------- Help and feedback, under the version card (also in Family view) ----------
+   Links only: nothing is sent until the person sends the form on GitHub. "Report a bug" opens the bug report form
+   with the version, the install way and the system filled in, never anything from the scan. The star card is quiet:
+   it never pops up, counts nothing and stays the same after a click (GitHub forbids stars given for a reward). */
+const REPO = "https://github.com/lucidarasoft/clarity-net";
+/* The bug report form's fields (.github/ISSUE_TEMPLATE/bug_report.yml): "How you installed it" by update way
+   (update.how()), and the system by S.platform. A test keeps them in step with the form. */
+const FORM_INSTALL = {"installer-user": "Windows installer", "installer-all": "Windows installer", pip: "pipx or pip", managed: "pipx or pip",
+                      docker: "Docker", systemd: "Linux service", "home-assistant": "Home Assistant add-on", pyz: "Single file (.pyz)"};
+const FORM_SYSTEM = {Windows: "Windows", Darwin: "macOS", Linux: "Linux"};
+function bugURL() {
+  const u = upd(), query = new URLSearchParams({template: "bug_report.yml", version: fullVersion()});
+  if (FORM_SYSTEM[S.platform]) query.set("system", FORM_SYSTEM[S.platform]);
+  if (u && FORM_INSTALL[u.how]) query.set("install", FORM_INSTALL[u.how]);
+  return `${REPO}/issues/new?${query}`;
+}
+const NEW_TAB = '<span class="sr"> (opens in a new tab)</span>';
+const extRow = (href, icon, label, note) => `<a class="set-row set-go" href="${esc(href)}" target="_blank" rel="noopener">`
+  + `<span class="go-ico">${icon}</span><div><b>${label}</b><small>${note}</small></div>${I.ext}${NEW_TAB}</a>`;
+function helpGroups() {
+  return [
+    group("help", "Help and feedback",
+      extRow(`${REPO}/blob/main/docs/guide.md`, I.book, "User guide", "How to set up and use ClarityNet")
+      + extRow(bugURL(), I.bug, "Report a bug", "Opens a form on GitHub with your version filled in")
+      + extRow(`${REPO}/issues/new?template=feature_request.yml`, I.bulb, "Suggest a feature", "Share an idea on GitHub"), "feedback"),
+    group("private", "", `<p class="ab-sec">Found a security problem? <a href="${REPO}/blob/main/SECURITY.md" target="_blank" rel="noopener">Report it in private</a>.</p>`, "", true),
+    group("star", "", `<div class="ab-star"><span class="ab-star-ico">${I.starO}</span><div><b>Do you like ClarityNet?</b><small>A star on GitHub helps other people find it.</small></div>`
+      + `<a class="btn sm" href="${REPO}" target="_blank" rel="noopener">Star on GitHub${I.ext}${NEW_TAB}</a></div>`, "", true),
+    group("by", "", `<p class="ab-by">by <a class="brandlink" href="https://lucidarasoft.com" target="_blank" rel="noopener">${I.star}LucidaraSoft</a> · `
+      + `<a class="lic" href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache 2.0</a></p>`, "", true),
+  ];
 }
 
 /* ---------- Settings > General > Server mode (S.boot, actions.ServerSwitch) ----------
@@ -533,7 +565,7 @@ function aboutCard() {
    prompt is the real consent; then it opens the server. macOS and Linux: the command to copy. svAsked: "on" or "off"
    once Turn on or Turn off was clicked here; svOpen: set while this page waits for the new server ({late} after 30 s
    with no answer); svWatching: the loop that follows S.boot runs. */
-const SERVER_GUIDE = "https://github.com/lucidarasoft/clarity-net/blob/main/docs/server.md";
+const SERVER_GUIDE = REPO + "/blob/main/docs/server.md";
 const SERVER_ICON = `<rect x="4" y="4.5" width="16" height="6.5" rx="1.6"/><rect x="4" y="13" width="16" height="6.5" rx="1.6"/><circle cx="8" cy="7.75" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="16.25" r="1" fill="currentColor" stroke="none"/>`;
 let svAsked = "", svOpen = null, svWatching = false;
 let svBusy = "", svGone = "", svLost = false;     // a server: "off" or "stop" while it is asked, then once it stopped; svLost: no answer came
