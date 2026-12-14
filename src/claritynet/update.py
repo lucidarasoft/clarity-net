@@ -179,6 +179,19 @@ def newer(version, than):
     return bool(a and b and a > b)
 
 
+def note_groups(sections, notes):
+    """Release notes in groups, [{"title", "notes"}], at most 40 lines in all: the "###" groups of the release pull
+    request when it has them, else all the notes as one group with no title (the page never makes up a heading)."""
+    groups, left = [], 40
+    for group in sections if isinstance(sections, list) else []:
+        lines = group.get("notes") if isinstance(group, dict) else None
+        lines = [str(line)[:300] for line in lines[:left]] if isinstance(lines, list) else []
+        if lines:
+            groups.append({"title": str(group.get("title") or "")[:80], "notes": lines})
+            left -= len(lines)
+    return groups or ([{"title": "", "notes": list(notes)}] if notes else [])
+
+
 def read_manifest(data, sig):
     """The manifest from its bytes and signature file, checked and tidied. ValueError says why it isn't trusted."""
     if not data or len(data) > MAX_MANIFEST or not sig or len(sig) > MAX_SIG:
@@ -200,12 +213,12 @@ def read_manifest(data, sig):
                     and isinstance(f.get("size"), int) and 0 < f["size"] <= MAX_FILE
                     and isinstance(f.get("sha256"), str) and SHA256.fullmatch(f["sha256"]) for f in files.values())):
         raise ValueError("The update file is not in a known format.")
-    notes = manifest.get("notes") if isinstance(manifest.get("notes"), list) else []
+    notes = [str(line)[:300] for line in manifest["notes"][:40]] if isinstance(manifest.get("notes"), list) else []
     needed = manifest.get("needed") if isinstance(manifest.get("needed"), list) else []
     url = manifest.get("url") if isinstance(manifest.get("url"), str) and manifest["url"].startswith("https://") else ""
     return {"version": manifest["version"], "build": str(manifest.get("build", ""))[:40], "url": url,
             "published": manifest["published"] if isinstance(manifest.get("published"), (int, float)) else 0,
-            "notes": [str(line)[:300] for line in notes[:40]],
+            "notes": notes, "sections": note_groups(manifest.get("sections"), notes),
             "level": manifest.get("level") if manifest.get("level") in LEVELS else "normal",
             "reason": str(manifest.get("reason") or "")[:200],
             "needed": [{"below": n["below"], "level": n["level"], "reason": str(n.get("reason") or "")[:200]}
@@ -628,7 +641,7 @@ class Updater:
             return None
         level, reason = level_for(m, self.shown_version)
         entry = self.entry()
-        return {"version": m["version"], "published": m["published"], "notes": m["notes"], "url": m["url"],
+        return {"version": m["version"], "published": m["published"], "notes": m["notes"], "sections": m["sections"], "url": m["url"],
                 "size": entry["size"] if entry else 0, "level": level, "reason": reason}
 
     def slot(self):
@@ -681,14 +694,15 @@ class Updater:
     def state(self):
         with self.lock:
             latest, settings = self.latest(), self.store.settings
-            notes = self.manifest["notes"] if self.manifest and settings.get("updated_to") == self.manifest["version"] else []
+            updated = self.manifest if self.manifest and settings.get("updated_to") == self.manifest["version"] else None
             return {"how": self.way["how"], "command": self.way["command"], "tool": self.way["tool"], "also": self.way["also"],
                     "can": self.can(), "admin": self.way["how"] == "installer-all", "auto": self.auto(), "locked": self.locked is not None,
                     "server": self.server, "checks": self.checks and self.way["how"] != "home-assistant",
                     "checked": settings.get("update_checked", 0), "status": self.status,
                     "problem": self.problem, "progress": self.progress, "latest": latest, "ready": self.downloaded(),
                     "limited": self.limited_now(), "system_limited": list(self.system_limited), "later": settings.get("update_later"), "notice": self.notice(latest),
-                    "countdown": self.countdown_at, "updated": settings.get("updated_to", ""), "notes": notes}
+                    "countdown": self.countdown_at, "updated": settings.get("updated_to", ""),
+                    "notes": updated["notes"] if updated else [], "sections": updated["sections"] if updated else []}
 
     def viewed(self):
         """A page asked for the state (someone is looking)."""
@@ -1117,6 +1131,7 @@ class Updater:
                                    "Choose Later: in an hour, tomorrow, or skip a version",
                                    "Limited data: no automatic downloads on a phone hotspot"],
                          "files": {"pyz": {"name": "claritynet-1.2.0.pyz", "size": 11534336, "sha256": "0" * 64}}}
+        self.manifest["sections"] = note_groups(None, self.manifest["notes"])
         self.system_limited = (True, "Windows") if level == "limited" else (None, "")
         if level == "failed":
             self.problem = {"kind": "failed", "details": "Setup ended with exit code 2.",

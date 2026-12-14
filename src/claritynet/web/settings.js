@@ -522,7 +522,8 @@ function aboutCard() {
   const built = S.build ? "Build " + esc(S.build) : u && u.how === "home-assistant" ? "Updated by Home Assistant"
     : "Built from source" + (u && u.how === "source" ? " · update with git pull" : "");
   const since = !readOnly() && S.started ? `<small>Running since ${when(S.started).replace("Today", "today")}</small>` : "";
-  return `<div class="set-about"><div class="ab-top"><div class="ab-ver"><b>ClarityNet ${esc(S.version || "")}</b><small>${built}</small>${since}</div>`
+  const notes = NOTES.length ? `<button class="ab-notes" type="button" data-upd="mine" aria-haspopup="dialog">Release notes</button>` : "";
+  return `<div class="set-about"><div class="ab-top"><div class="ab-ver"><b>ClarityNet ${esc(S.version || "")}</b><small>${built}</small>${since}${notes}</div>`
     + `<button class="copy" type="button" data-copy="${esc(fullVersion())}" aria-label="Copy version" title="Copy version">${I.copy}</button></div>${rows}</div>`;
 }
 

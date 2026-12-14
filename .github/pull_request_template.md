@@ -1,6 +1,6 @@
 <!-- The body of a pull request merged into main becomes the release notes: write it for people who use ClarityNet. -->
 
-- <what changed for people, in simple words> (#PR)
+- <what changed for people, in simple words, with commands in `backticks`>
 
 Update: normal
 <!-- Does this change matter to people who already run ClarityNet? Keep "normal" for features and small fixes.

@@ -136,6 +136,10 @@ For more, see the [server guide](https://github.com/lucidarasoft/clarity-net/blo
 - Signed automatic updates that keep your names and history
 - Backup and restore
 
+### Low power use
+- ClarityNet uses very little CPU, memory and energy.
+- This means longer battery life on a laptop, and less power use on a Raspberry Pi or home server that runs all day.
+
 ## Integrations
 
 | Integration | What you get |

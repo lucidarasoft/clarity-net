@@ -77,16 +77,20 @@ Version and build ID are written into the release only, never committed. Merges 
 | Pull request | Tests on Linux, macOS and Windows (`test.yml`) |
 | Merge to `main` | Tests, then `release.yml`. It makes a draft GitHub Release with the one file and the package. A Windows job adds the installer. `publish` signs `claritynet-update.json` and makes the release public with the tag `vX.Y.Z`. Then the package goes to PyPI. Last, the `docker` job builds, tests, pushes and signs the image from the published wheel |
 
-The release notes are the body of the pull request merged into `main`, so write it for users. `Closes #N` and
-`Update:` lines are left out of the notes.
+The release notes are the body of the pull request merged into `main`, so write it for users. Write one `- ` line
+for each change, in simple English, with no pull request or issue numbers. Put commands and addresses in backticks,
+such as `/healthz`. `Closes #N` and `Update:` lines are left out of the notes. The `- ` lines (at most 40) also go
+inside every build, for Settings > About and updates > Release notes. `###` headings group the lines in the app
+too. Use them for a large release. A small release can be a plain list.
 
 PyPI uses trusted publishing, with no token. It is set up in pypi.org > Your account > Publishing, with the project
 `claritynet`, this repository, the workflow `release.yml` and the environment `pypi`.
 
 The Docker image is built for amd64, arm64 and arm/v7, tested (start, size under 80 MB, ping, health check, setup
 code, a clean stop), then pushed with SBOM and provenance and signed with cosign. A failure there never stops the
-release, and "Re-run failed jobs" tries it again. After the first push, make the package public once (organization >
-Packages > `claritynet` > Package settings > Change visibility).
+release, and "Re-run failed jobs" tries it again. A new GitHub package is private. After the first push, make the
+package public once (organization > Packages > `claritynet` > Package settings > Change visibility), then choose
+"Re-run failed jobs". The job checks that anyone can download the image before it publishes the Home Assistant add-on.
 
 ### Signed updates
 

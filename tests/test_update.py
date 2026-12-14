@@ -89,6 +89,16 @@ class Ed25519(unittest.TestCase):
 
 
 class Manifest(Keys):
+    def test_note_groups_are_tidied_and_kept_to_40_lines(self):
+        groups = [{"title": "Server mode", "notes": ["x"] * 30}, {"title": "T" * 200, "notes": ["y"] * 30}, "bad",
+                  {"title": "Empty", "notes": []}, {"title": "No list", "notes": "z"}]
+        got = update.note_groups(groups, ["ignored"])
+        self.assertEqual([(g["title"], len(g["notes"])) for g in got], [("Server mode", 30), ("T" * 80, 10)])
+        self.assertEqual(update.note_groups(None, ["One"]), [{"title": "", "notes": ["One"]}])
+        self.assertEqual(update.note_groups("bad", []), [])
+        got = update.read_manifest(*signed(manifest(notes=["One", "Two"], sections=[{"title": "Alerts", "notes": ["One", "Two"]}])))
+        self.assertEqual(got["sections"], [{"title": "Alerts", "notes": ["One", "Two"]}])
+
     def test_a_signed_manifest_is_read_and_tidied(self):
         got = update.read_manifest(*signed(manifest(level="loud", reason="x" * 500, notes=["a"] * 60,
                                                      needed=[{"below": "1.1.2", "level": "critical", "reason": "Fix"}, {"below": "x", "level": "critical"}])))
@@ -96,6 +106,7 @@ class Manifest(Keys):
         self.assertEqual(got["level"], "normal")                       # an unknown level counts as normal
         self.assertEqual(len(got["reason"]), 200)
         self.assertEqual(len(got["notes"]), 40)
+        self.assertEqual(got["sections"], [{"title": "", "notes": ["a"] * 40}])     # no groups: one list, no title made up
         self.assertEqual(got["needed"], [{"below": "1.1.2", "level": "critical", "reason": "Fix"}])
         self.assertEqual(set(got["files"]), {"installer", "pyz", "wheel"})
 

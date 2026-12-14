@@ -817,6 +817,33 @@ class Page(unittest.TestCase):
         for text in ("Help and feedback", "Report a bug", "Star on GitHub", "Report it in private"):
             self.assertIn(text, page)
 
+    def test_whats_new_in_this_version_is_inside_the_page(self):
+        # Settings > About and updates: the notes of the running version, from the build (web/release-notes.json).
+        def notes(data):
+            server.release_notes.cache_clear()
+            raw = data if isinstance(data, bytes) else json.dumps(data).encode("utf-8")
+            with mock.patch.object(server, "web_file", side_effect=lambda name: raw if name == "release-notes.json" else real(name)):
+                return server.page_for()
+        real = server.web_file
+        self.addCleanup(server.release_notes.cache_clear)
+        line = "Health check at `/healthz` </script>"
+        grouped = [{"title": "Server mode", "notes": [line]}]
+        page = notes({"version": server.__version__, "notes": [line], "sections": grouped})
+        self.assertIn("const NOTES = " + json.dumps(grouped).replace("<", "\\u003c") + ";", page)
+        self.assertNotIn("</script>\"", page)
+        plain = notes({"version": server.__version__, "notes": [line], "sections": []})     # no headings: no title made up
+        self.assertIn("const NOTES = " + json.dumps([{"title": "", "notes": [line]}]).replace("<", "\\u003c") + ";", plain)
+        for other in ({"version": "0.9.0", "notes": [line]}, {"version": server.__version__, "notes": "x"}, [line], b"{broken"):
+            self.assertIn("const NOTES = [];", notes(other))                    # another version's file, or a bad one
+        with mock.patch.object(server, "web_file", side_effect=FileNotFoundError):
+            server.release_notes.cache_clear()
+            self.assertEqual(server.release_notes(), [])                         # a source checkout has none
+        js = server.read_web("settings.js") + server.read_web("updates.js")
+        self.assertIn('NOTES.length ? `<button class="ab-notes" type="button" data-upd="mine" aria-haspopup="dialog">Release notes</button>`', js)
+        self.assertIn('(group.title ? `<h3>${esc(group.title)}</h3>` : "")', js)        # a heading only when the notes have one
+        self.assertIn('`<li>${noteHTML(n)}</li>`', js)
+        self.assertIn('esc(noteLine(line)).replace(/`([^`]+)`/g, "<code>$1</code>")', js)   # escaped first, then code
+
     def test_windows_approval_is_never_promised_and_its_icon_shows_only_on_windows(self):
         # An administrator account with Windows' default settings may get no prompt: the page says "may ask".
         page = server.page_for()
