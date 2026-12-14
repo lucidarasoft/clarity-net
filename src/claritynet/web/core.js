@@ -3,6 +3,14 @@ const SNAPSHOT = /*SNAPSHOT*/null;     // a saved report carries its results her
 const NS = "http://www.w3.org/2000/svg";
 const $ = id => document.getElementById(id);
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+/* The scrollbar gutter's width (0 with overlay scrollbars), for the scroll lock in base.css. Measured only while no
+   panel is open: the lock takes the gutter away. */
+function measureGutter() {
+  if (document.querySelector(".scrim.open, dialog[open]")) return;
+  document.documentElement.style.setProperty("--gutter", Math.max(0, innerWidth - document.documentElement.getBoundingClientRect().width) + "px");
+}
+measureGutter();
+addEventListener("resize", measureGutter);
 const finePointer = matchMedia("(hover: hover)").matches;
 const esc = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 const sleep = ms => new Promise(done => setTimeout(done, ms));
