@@ -591,7 +591,7 @@ class ServerMode(unittest.TestCase):
         opened.assert_not_called()
 
     def test_scans_cannot_be_turned_off_and_no_desktop_notice(self):
-        with mock.patch.object(server, "desktop_notify") as notify:
+        with mock.patch.object(server, "desktop_notify") as notify, mock.patch.object(server, "log"):
             self.assertEqual(self.client.post("/api/settings", {"every": 0})[0], 400)
             self.assertEqual(self.client.post("/api/settings", {"every": 900, "notify": True})[0], 200)
         notify.assert_not_called()
@@ -602,8 +602,10 @@ class ServerMode(unittest.TestCase):
         (--tray) asks for counts with the key only, and its option changes the sign-in entry."""
         switch = self.scanner.switch = mock.Mock(spec=actions_mod.ServerSwitch)
         switch.by, switch.state.return_value = "task", {"state": "server", "by": "task"}
+        switch.busy.return_value = False                                         # no new server waits: nothing starts
         self.scanner.counts = (5, 4, 1)
-        with mock.patch.object(self.dashboard, "shutdown") as shutdown, contextlib.redirect_stdout(io.StringIO()):
+        with mock.patch.object(self.dashboard, "shutdown") as shutdown, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(server, "log"):
             self.assertEqual(self.client.post("/api/service", {"on": False}), (200, {"off": True}))
             switch.turn_off_here.assert_called_once_with()
             self.assertEqual(self.client.post("/api/quit")[0], 200)              # Stop ClarityNet, after a confirm
@@ -614,8 +616,14 @@ class ServerMode(unittest.TestCase):
             self.assertEqual(shutdown.call_count, 2)
         self.assertEqual(self.client.post("/api/tray"), (403, {"error": "Not allowed"}))
         status, _, raw = self.client.call("POST", "/api/tray", {}, headers={"X-ClarityNet-Key": "local-key"})
-        self.assertEqual((status, json.loads(raw)), (200, {"counts": [5, 4, 1], "started": self.scanner.started, "tray": True}))
-        self.assertEqual(self.client.post("/api/settings", {"tray": False})[0], 200)
+        self.assertEqual((status, json.loads(raw)), (200, {"counts": [5, 4, 1], "started": self.scanner.started, "tray": True,
+                                                           "rev": self.scanner.tray_rev}))
+        for bad in ({"wait": -1}, {"wait": "5"}, {"after": "1"}, {"after": True}):
+            self.assertEqual(self.client.call("POST", "/api/tray", bad, headers={"X-ClarityNet-Key": "local-key"})[0], 400)
+        rev = self.scanner.tray_rev
+        with mock.patch.object(server, "log"):                                   # "Settings changed" line
+            self.assertEqual(self.client.post("/api/settings", {"tray": False})[0], 200)
+        self.assertEqual(self.scanner.tray_rev, rev + 1)                         # the icon's waiting question answers now
         switch.tray.assert_called_once_with(False)
         switch.by = "terminal"                                                   # started by hand: Ctrl+C there
         self.assertEqual(self.client.post("/api/quit"), (403, {"error": "Not on a server."}))
@@ -921,7 +929,8 @@ class SignIn(Signed):
         cookie = self.signed_in()
         for path in server.Handler.POST:
             if path not in server.OPEN:
-                with mock.patch.object(self.scanner, "start"), mock.patch.object(server, "download_vendors"):
+                with mock.patch.object(self.scanner, "start"), mock.patch.object(server, "download_vendors"), \
+                        mock.patch.object(server, "log"):
                     self.assertNotEqual(self.client.call("POST", path, {}, headers=cookie)[0], 401, path)
         for path in ("/api/state", "/api/export"):
             self.assertEqual(self.client.call("GET", path, headers=cookie)[0], 200, path)

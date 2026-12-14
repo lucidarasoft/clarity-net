@@ -3,10 +3,12 @@ const SNAPSHOT = /*SNAPSHOT*/null;     // a saved report carries its results her
 const NS = "http://www.w3.org/2000/svg";
 const $ = id => document.getElementById(id);
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+/* A panel (Settings, "Who's this?") or a dialog covers the page. */
+const panelOpen = () => !!document.querySelector(".scrim.open, dialog[open]");
 /* The scrollbar gutter's width (0 with overlay scrollbars), for the scroll lock in base.css. Measured only while no
    panel is open: the lock takes the gutter away. */
 function measureGutter() {
-  if (document.querySelector(".scrim.open, dialog[open]")) return;
+  if (panelOpen()) return;
   document.documentElement.style.setProperty("--gutter", Math.max(0, innerWidth - document.documentElement.getBoundingClientRect().width) + "px");
 }
 measureGutter();
@@ -324,7 +326,7 @@ async function poll() {
       if (S.scanning) await sleep(400);
       else if (updateBusy()) await sleep(500);           // an update downloads: show its progress
       else if (watchingCheck()) await sleep(1000);       // an open device's port check: show its progress
-    } while (S.scanning || updateBusy() || watchingCheck());
+    } while ((S.scanning && !document.hidden) || updateBusy() || watchingCheck());   // hidden: back on the tab polls again
   } catch (err) { halted(); }
   polling = false;
 }

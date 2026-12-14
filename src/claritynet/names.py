@@ -21,6 +21,7 @@ SSDP_GROUP = ("239.255.255.250", 1900)
 M_SEARCH = (b'M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 1\r\n'
             b'ST: ssdp:all\r\n\r\n')
 LOCATION_RE = re.compile(rb"^location:[ \t]*http://([0-9.]+)(?::(\d{1,5}))?(/\S*)?\s*$", re.IGNORECASE | re.MULTILINE)
+ADDRESS_LABEL = re.compile(r"[\d-]*")             # "192-168-1-4": an address, not a name
 UPNP_FIELDS = tuple((field, re.compile(rf"<{field}>([^<]{{1,120}})</{field}>".encode()))
                     for field in ("friendlyName", "manufacturer", "modelName"))
 DHCP_COOKIE = b"\x63\x82\x53\x63"
@@ -132,7 +133,7 @@ def bonjour_names(replies):
     """[(sender ip, records)] from multicast DNS -> {ip: name}. A friendly service name wins over
     a plain host name such as 'Sams-iPhone.local'."""
     friendly, hosts, where = {}, {}, {}           # friendly: ip -> (rank, name)
-    for sender, records in replies:
+    for _, records in replies:
         for kind, name, value in records:
             if kind == 1:
                 where[name.lower()] = value
@@ -413,4 +414,4 @@ def short_name(host):
     if " " in host.strip():                      # a name a person typed ("Sam's iPhone"), keep it whole
         return host.strip()
     label = host.strip().rstrip(".").split(".")[0].lstrip("_")
-    return "" if re.fullmatch(r"[\d-]*", label) else label
+    return "" if ADDRESS_LABEL.fullmatch(label) else label

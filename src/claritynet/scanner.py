@@ -26,6 +26,8 @@ FIND_FOR = 120          # a "Find it" watch ends after this many seconds
 FIND_EVERY = 2          # and checks the devices this often
 FIND_MISSES = 2         # checks in a row with no answer before a device counts as gone
 JOIN_SCAN_GAP = 60      # a device that joins starts a scan, at most once in this many seconds
+ROUND_MOST = 60         # the schedule looks again at least this often (seconds); with nothing due it sleeps that long
+TRAY_WAIT_MOST = 60     # /api/tray: the tray icon's question waits at most this long for a change (seconds)
 INTERNET_WAIT = 3       # at the end of a scan, the internet answers get at most this many more seconds
 CHECK_WORKERS = 32      # devices whose ports are checked at the same time (each one slowly, see PORT_GAP)
 DEMO_GAP = 0.35         # the demo's port checks: quicker, so the progress is easy to see
@@ -106,6 +108,7 @@ class Scanner:
         self.hearing = False                                      # listening for devices that join
         self.started = round(time.time())                         # when this program started, for "Running since"
         self.counts = None                                        # (devices here, online, new) after a scan: the tray's
+        self.tray_rev, self.tray_news = 0, threading.Condition()  # counts or the icon option changed (tray_changed)
         self._began = time.monotonic()                            # the same, for health()
         self.finding, self._find_stop = None, threading.Event()   # the "Find it" watch, see find()
         self.checking = {}                                        # key -> [ports knocked, of how many]: port checks running
@@ -139,6 +142,7 @@ class Scanner:
             self._find_stop.set()                 # ends a watch that is still running
             self.finding = None
             if not on:
+                self.wake.set()                   # background scans waited for the watch: look again now
                 return
             stop = self._find_stop = threading.Event()
             targets = {device["mac"] or device["ip"]: device["ip"] for device in self.devices
@@ -160,6 +164,7 @@ class Scanner:
                 return
         with self.lock:
             state["over"] = True
+        self.wake.set()                           # background scans waited for the watch: look again now
 
     def _find_round(self, targets, step):
         """The keys of the devices that answer a ping right now."""
@@ -213,6 +218,7 @@ class Scanner:
         if found is not None:
             self.plan_checks()
         self.share()
+        self.wake.set()                           # the schedule counts the next background scan from now
         if self.on_done:
             self.on_done(self)
 
@@ -403,10 +409,10 @@ class Scanner:
 
     def schedule(self):
         """Scan in the background every few minutes when that is turned on, so alerts arrive with no page open. Each
-        round (every 2 seconds, or at once when `wake` is set) also ticks the alerts: the end of quiet hours and the
-        daily summary don't wait for a scan."""
+        round (when work is due, see next_round, or at once when `wake` is set) also ticks the alerts: the end of quiet
+        hours and the daily summary don't wait for a scan. Between rounds the thread sleeps, which saves power."""
         while True:
-            self.wake.wait(2)
+            self.wake.wait(self.next_round())
             self.wake.clear()
             self.store.flush(SAVE_EVERY)
             if self.alerts and not self.demo:
@@ -418,6 +424,38 @@ class Scanner:
             finding = self.finding is not None and not self.finding["over"]
             if every and not self.scanning and not finding and self.scans and time.monotonic() - self._done_at >= every:
                 self.start()
+
+    def tray_changed(self):
+        """The tray icon's counts or its option changed: a waiting tray_state() answers now."""
+        with self.tray_news:
+            self.tray_rev += 1
+            self.tray_news.notify_all()
+
+    def tray_state(self, after=None, wait=0.0):
+        """What the tray icon of a server at boot shows (/api/tray, tray.Companion). When `after` is the revision the icon
+        has, wait up to `wait` seconds (at most TRAY_WAIT_MOST) for a change first, so the icon asks once a minute,
+        not every few seconds."""
+        deadline = time.monotonic() + min(wait, TRAY_WAIT_MOST)
+        with self.tray_news:
+            while self.tray_rev == after and self.tray_news.wait(max(0.0, deadline - time.monotonic())):
+                pass
+            rev = self.tray_rev
+        return {"counts": self.counts, "started": self.started, "tray": self.store.settings["tray"], "rev": rev}
+
+    def next_round(self):
+        """Seconds until the schedule has work: the next background scan, just after the next minute begins when alerts
+        are on (quiet hours and the daily summary are set in minutes), else ROUND_MOST. The end of a scan or of
+        "Find it", and a setting change, wake it sooner (`wake`)."""
+        wait = ROUND_MOST
+        if self.alerts and not self.demo:
+            wait = 60.5 - time.localtime().tm_sec    # the clock's minute, so not time.monotonic()
+        every = self.store.settings.get("every") or 0
+        with self.lock:
+            waiting = self.scanning or self.paused or not self.scans or (self.finding is not None and not self.finding["over"])
+            since = time.monotonic() - self._done_at
+        if every and not waiting:
+            wait = min(wait, every - since)
+        return max(1.0, wait)
 
     def snapshot(self, net=""):
         """Everything the dashboard needs, as plain data. `net`: the id of another network to show

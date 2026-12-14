@@ -151,7 +151,7 @@ function setHot(key) {
    When the scanner has stopped, the sweep slows to a halt, so it never looks like scanning.
    The turning is a Web Animation, so the compositor draws it with no script per frame. A light timer,
    four times a second, eases the speed and plans the blips of the next beat; it rests while the radar
-   is off screen or the tab is hidden. */
+   is off screen, under a panel or a dialog, or the tab is hidden. */
 const REST = 18, BUSY = 170, TURN = 360 / REST * 1000, BEAT = 250;   // degrees a second; ms per turn at rest
 let spin = null, rate = 0, planned = -Infinity, onScreen = true;
 
@@ -161,7 +161,7 @@ const heading = () => -90 + spin.currentTime / TURN * 360;
 function radarBeat() {
   const want = stopped ? 0 : S && S.scanning ? BUSY / REST : 1;
   rate = Math.abs(want - rate) < .01 ? want : rate + (want - rate) * .55;
-  const run = rate > 0 && onScreen && !document.hidden;
+  const run = rate > 0 && onScreen && !document.hidden && !panelOpen();
   if (!run) { if (spin.playState === "running") spin.pause(); return; }
   spin.updatePlaybackRate(rate);
   if (spin.playState !== "running") spin.play();

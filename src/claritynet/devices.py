@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Turning a raw scan result into what the dashboard shows: maker, type, name, services."""
 
+import functools
 import re
 
 from .names import short_name
@@ -21,6 +22,13 @@ KIND_HINTS = tuple((kind, re.compile(hint)) for kind, hint in (   # first match 
     ("plug",     r"espressif|tuya|shelly|tasmota|\besp[-_]?[0-9a-f]|\bhue\b|signify|philips lighting|wemo"
                  r"|kasa|tapo|\bring\b|\bnest\b|camera|doorbell|thermostat|plug|bulb|lamp"),
 ))
+
+
+@functools.lru_cache(maxsize=4096)
+def hinted_kind(text):
+    """The first KIND_HINTS kind that `text` ("label host maker model os", lower case) names, or "". Every poll of the
+    page describes every device, and names rarely change, so the answers are kept (a few thousand at most)."""
+    return next((kind for kind, hint in KIND_HINTS if hint.search(text)), "")
 
 
 PORT_HINTS = ((62078, "phone"), (9100, "printer"), (631, "printer"), (8009, "tv"), (8060, "tv"), (1400, "speaker"),
@@ -53,7 +61,7 @@ def describe(device, rec=None):
     elif device["self"]:
         guess = "computer"
     else:
-        guess = (next((kind for kind, hint in KIND_HINTS if hint.search(text)), "")
+        guess = (hinted_kind(text)
                  or next((kind for port, kind in PORT_HINTS if port in ports), "")
                  or ("phone" if private else "unknown"))  # made-up addresses are mostly phones and tablets
     chosen = rec.get("kind") if rec.get("kind") in KIND_NAMES else ""

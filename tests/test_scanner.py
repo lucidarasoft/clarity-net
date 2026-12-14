@@ -4,6 +4,7 @@
 """scanner.py: finding the network, the scan pipeline (on fakes), the demo, alerts and the schedule."""
 
 import ipaddress
+import threading
 import time
 import unittest
 from unittest import mock
@@ -736,10 +737,57 @@ class Schedule(unittest.TestCase):
         with mock.patch.object(scanner.time, "sleep", side_effect=AssertionError("slept")):
             with self.assertRaises(Wake.Stop):
                 sweep.schedule()
-        self.assertEqual(sweep.wake.waits, [2, 2, 2])
+        self.assertEqual(sweep.wake.waits, [scanner.ROUND_MOST] * 3)           # nothing due: one look a minute
         real = Scanner(store=Store(None)).wake                                   # a setting change ends the wait at once
         real.set()
         self.assertTrue(real.wait(2))
+
+    def round_wait(self, every=0, since=0, alerts=False, second=15, **state):
+        sweep = Scanner(store=Store(None), alerts=Channels(Store(None)) if alerts else None)
+        sweep.store.settings["every"] = every
+        sweep.scans, sweep._done_at = 1, time.monotonic() - since
+        for name, value in state.items():
+            setattr(sweep, name, value)
+        with mock.patch.object(scanner.time, "localtime", return_value=time.struct_time((2026, 12, 14, 9, 30, second, 0, 348, 0))):
+            return sweep.next_round()
+
+    def test_sleeps_until_the_next_background_scan(self):
+        self.assertAlmostEqual(self.round_wait(every=300, since=280), 20, delta=1)
+        self.assertEqual(self.round_wait(every=300, since=100), scanner.ROUND_MOST)                # due later: one look a minute
+        self.assertEqual(self.round_wait(every=300, since=400), 1.0)                 # due now: never a busy loop
+        self.assertEqual(self.round_wait(every=300, since=400, scanning=True), scanner.ROUND_MOST)   # its end wakes it
+        self.assertEqual(self.round_wait(every=300, since=400, paused=True), scanner.ROUND_MOST)
+        self.assertEqual(self.round_wait(every=300, since=400, finding={"over": False}), scanner.ROUND_MOST)
+        self.assertEqual(self.round_wait(every=300, since=400, scans=0), scanner.ROUND_MOST)      # the first scan wakes it
+
+    def test_alerts_look_again_just_after_each_minute(self):
+        self.assertEqual(self.round_wait(alerts=True, second=15), 45.5)
+        self.assertEqual(self.round_wait(alerts=True, second=59), 1.5)
+        self.assertAlmostEqual(self.round_wait(alerts=True, every=300, since=290), 10, delta=1)  # a scan due sooner
+
+    def test_the_tray_question_waits_for_a_change(self):
+        sweep = Scanner(store=Store(None))
+        began = time.monotonic()
+        self.assertEqual(sweep.tray_state(None, 5)["rev"], 0)                   # the first question: at once
+        self.assertEqual(sweep.tray_state(0, 0.05)["rev"], 0)                   # no change: after the wait
+        self.assertEqual(sweep.tray_state(3, 5)["rev"], 0)                      # another revision: at once
+        self.assertLess(time.monotonic() - began, 2)
+        threading.Timer(0.05, sweep.tray_changed).start()
+        answer = sweep.tray_state(0, 5)                                         # a change ends the wait
+        self.assertEqual((answer["rev"], answer["tray"]), (1, sweep.store.settings["tray"]))
+        self.assertLess(time.monotonic() - began, 2)
+        with mock.patch.object(scanner, "TRAY_WAIT_MOST", 0.05):
+            self.assertEqual(sweep.tray_state(1, 3600)["rev"], 1)              # never longer than TRAY_WAIT_MOST
+        self.assertLess(time.monotonic() - began, 2)
+
+    def test_the_end_of_a_scan_or_find_it_wakes_the_schedule(self):
+        sweep = Scanner(store=Store(None))
+        with mock.patch.object(sweep, "_scan", side_effect=ScanError("No network")):
+            sweep.run()
+        self.assertTrue(sweep.wake.is_set())
+        sweep.wake.clear()
+        sweep.find(False)
+        self.assertTrue(sweep.wake.is_set())
 
     def test_the_tick_ends_quiet_hours_with_background_scans_off(self):
         store = Store(None)

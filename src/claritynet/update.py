@@ -437,7 +437,7 @@ def switch_plan(way, file, argv, here=None, restart=True):
     start = start_command(restart_args(argv)) if restart else None
     plan = {"wait": [os.getpid()], "replace": None, "run": None, "start": start, "log": log, "shell": None,
             "exec": restart and SYSTEM != "Windows" and way in ("pyz", "pip")}
-    kind, path = here or program()
+    _, path = here or program()
     if way in ("installer-user", "installer-all"):
         mode = "/CURRENTUSER" if way == "installer-user" else "/ALLUSERS"
         plan["shell"] = f'start "" /wait "{file}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /NOCANCEL {mode} /LOG="{log}"'
@@ -595,6 +595,7 @@ class Updater:
         self.status, self.problem, self.progress = "idle", None, None    # problem: {"kind", "text", "details"}
         self.manifest, self.file, self.ready_at = None, None, None
         self.failures, self.system_limited, self.countdown_at = 0, (None, ""), None
+        self.countdown_due = None                 # the same moment as countdown_at (shown), monotonic (for the waits)
         self.last_view = time.monotonic()
         self.busy = None                          # set by cli: True while a scan or "Find it" runs
         self.on_install = None                    # set by cli: stops the program cleanly (the server, then main)
@@ -853,6 +854,8 @@ class Updater:
             part.unlink(missing_ok=True)
             raise
         except OSError as problem:
+            if isinstance(problem, urllib.error.HTTPError):
+                problem.close()                   # an HTTP error holds its answer open
             part.unlink(missing_ok=True)
             space = getattr(problem, "errno", None) == 28 or getattr(problem, "winerror", None) == 112
             text = f"Not enough free space to download the update ({entry['size'] // 1048576 or 1} MB)." if space \
@@ -1025,7 +1028,7 @@ class Updater:
                 ok = self.check()
                 next_check = time.monotonic() + (DAY + random.uniform(0, HOUR) if ok else HOUR)
             self.step()
-            wait = 60 if self.countdown_at is None else max(1.0, min(60, self.countdown_at - time.time()))
+            wait = 60 if self.countdown_at is None else max(1.0, min(60, self.countdown_due - time.monotonic()))
             self._wake.wait(min(wait, max(1.0, next_check - time.monotonic())) if self.checks else wait)
             self._wake.clear()
 
@@ -1051,10 +1054,11 @@ class Updater:
         if decision == "download":
             self.begin(install=False)
         elif decision == "install" or (decision == "countdown" and self.countdown_at
-                                       and (now >= self.countdown_at or mono - self.last_view >= HIDDEN)):
+                                       and (mono >= self.countdown_due or mono - self.last_view >= HIDDEN)):
             self._automatic_install()
         elif decision == "countdown":
-            self.countdown_at = self.countdown_at or round(now + COUNTDOWN)
+            if not self.countdown_at:             # the page counts down to countdown_at; the program to countdown_due
+                self.countdown_at, self.countdown_due = round(now + COUNTDOWN), mono + COUNTDOWN
         else:
             self.countdown_at = None
 
