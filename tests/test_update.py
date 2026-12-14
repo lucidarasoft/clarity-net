@@ -646,7 +646,7 @@ class Choices(Folder):
         self.assertEqual(up.notice(up.latest()), "countdown")
 
     def test_the_countdown_ends_on_time_when_the_clock_is_changed(self):
-        up = self.updater(m=manifest(published=time.time() - 2 * DAY))
+        up = self.updater(m=manifest(published=time.time() - 5 * DAY))         # past any rollout slot, also an hour earlier
         up.file = self.data / "new.pyz"
         up.file.write_bytes(b"x")
         now, mono = time.time(), time.monotonic()
