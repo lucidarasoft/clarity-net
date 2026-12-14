@@ -75,7 +75,9 @@
 .pg-form .pw-form{background:var(--bg)}
 /* a row that opens a page: one big button with a chevron */
 .set-row.set-go,.pl-row.set-go{width:calc(100% + 28px);margin:0 -14px;padding:6px 14px;border:0;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer;transition:background-color .2s}
-.set-go:hover{background:color-mix(in srgb,var(--card) 55%,transparent)}
+.set-go:hover{background:color-mix(in srgb,var(--navy) 6%,transparent)}      /* a tint that reads in both themes */
+.set-go .go-ico{transition:box-shadow .2s}
+.set-go:hover .go-ico{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--navy) 28%,transparent)}
 .set-go:focus-visible{outline:2px solid var(--navy);outline-offset:-2px}
 .set-go>div{flex:1;min-width:0}
 .set-go>svg{flex:none;margin-left:-6px;color:var(--muted)}
@@ -111,7 +113,7 @@ a.set-go{text-decoration:none}
 @media (prefers-reduced-motion:reduce){
   .pg,.pg.on{transform:none!important;transition:opacity .12s,visibility 0s .12s!important}
   .pg.on{transition:opacity .12s!important}
-  .drawer.anim .sr-list>li,.sr-chip{animation:none}
+  .drawer.anim .sr-list>li,.sr-chip,.ab-star-ico svg{animation:none}
 }
 .set-row{position:relative;display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:46px;padding:6px 0}
 .set-row+.set-row{border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
@@ -154,6 +156,18 @@ a.set-go{text-decoration:none}
 .ab-by .brandlink{color:inherit;font-weight:500}
 .ab-by .brandlink:hover{color:var(--ink)}
 .ab-by .star{width:12px;height:12px;margin-right:4px}
+/* Help and feedback: the security line under the links, then the quiet star card (its star turns in once, on opening) */
+.ab-sec{margin:8px 2px 0;color:var(--muted);font-size:12.5px;line-height:1.45}
+.ab-sec a{color:inherit;font-weight:500;text-underline-offset:2px}
+.ab-sec a:hover{color:var(--ink)}
+.ab-star{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;margin-top:14px;padding:12px;border-radius:14px;background:color-mix(in srgb,var(--star-a) 8%,var(--bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--star-a) 22%,transparent)}
+.ab-star-ico{display:grid;place-items:center;width:38px;height:38px;border-radius:11px;background:color-mix(in srgb,var(--star-a) 15%,var(--panel));color:var(--star-a)}
+.ab-star-ico svg{fill:color-mix(in srgb,var(--star-b) 30%,transparent);transition:fill .3s;animation:star-in .7s var(--ease) .15s backwards}
+.ab-star:hover .ab-star-ico svg,.ab-star:focus-within .ab-star-ico svg{fill:var(--star-b)}
+.ab-star b{display:block;font-weight:600;font-size:14px}
+.ab-star small{display:block;margin-top:2px;color:var(--muted);font-size:12.5px;line-height:1.4;text-wrap:balance}   /* two even lines, never one word alone */
+.ab-star .btn svg{margin-right:-2px;color:var(--muted)}
+@media (max-width:520px){.ab-star .btn{grid-column:2;justify-self:start}}
 /* Settings > Security (server mode): the password form in place, and one compact row per signed-in device */
 .pw-form{margin:0 0 12px;padding:2px 14px 14px;border-radius:12px;background:var(--bg);animation:rise .35s var(--ease)}
 .pw-form .a-label{margin-top:12px;font-size:13.5px}
